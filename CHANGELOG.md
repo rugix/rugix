@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Rugix Apps is stable. Its commands, app manifest, bundle payloads, and orchestrator interfaces no longer change in breaking ways, and Rugix Ctrl no longer warns that app management is experimental. Component compatibility checks and the `--components` option of `rugix-bundler apps pack` remain experimental.
+- Deactivate both generations of an interrupted or failed switch in `rugix-ctrl apps remove`. Previously, removing an app in the `switching` or `error` state deleted its files without deactivating it, which could leave its workload running.
 - Keep the log records of the containers of a failed Docker Compose activation. Rugix Ctrl saves them to `.rugix/activation-logs.jsonl` in the generation directory before it removes the containers, and `rugix-ctrl apps logs` includes them until the generation is removed. Previously, the output of a failed update was gone from `rugix-ctrl apps logs` after the rollback.
 - Print the generation of each record as `#N` in the text output of `rugix-ctrl apps logs`, so that records of several generations can be told apart.
 

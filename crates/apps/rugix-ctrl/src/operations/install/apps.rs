@@ -26,6 +26,7 @@ use rugix_common::pipe::buffered_pipe;
 use rugix_store::DEFAULT_CHUNKER;
 use rugix_store::DEFAULT_HASH_ALGORITHM;
 use si_crypto_hashes::HashDigest;
+use tracing::debug;
 use tracing::info;
 use tracing::warn;
 
@@ -486,7 +487,9 @@ fn check_app_bundle_compatibility(
     let bundle_components = bundle_reader.header().components.as_ref();
     enforce_bundle_component_policy(config, bundle_components.is_some(), "app")?;
     if bundle_components.is_none() {
-        warn!("app bundle does not declare components, checking removal of touched app components");
+        debug!(
+            "app bundle does not declare components, checking removal of touched app components"
+        );
     }
     let installed = crate::components::InstalledComponents::load()
         .whatever("unable to load installed components")?;
