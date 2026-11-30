@@ -86,7 +86,7 @@ record AppFileDeliveryConfig {
     app: string,
     /// Relative path within the generation directory.
     path: string,
-    /// Unix file mode (e.g., `755` for executables).
+    /// Unix file mode as an integer (e.g., `0o755` in TOML for executables).
     ///
     /// Not supported for stored files.
     mode?: u32,

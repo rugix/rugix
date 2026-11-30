@@ -1515,17 +1515,12 @@ impl AppManager {
             }
             state @ (AppState::Switching(_) | AppState::Error(_)) => {
                 // An interrupted or failed transition may have left the workload of either
-                // deployment running. Deactivating one that never started can fail, which must
-                // not prevent the removal.
+                // deployment running. If deactivation fails, the files stay so that removal
+                // can be retried.
                 for deployment in state_deployments(&state) {
-                    if let Err(error) = self.run_deactivate(app_name, deployment, true) {
-                        warn!(
-                            app = app_name,
-                            generation = deployment.generation,
-                            "unable to deactivate generation before removal: {error:?}"
-                        );
-                    }
+                    self.run_deactivate(app_name, deployment, true)?;
                 }
+                self.write_state(app_name, &AppState::Inactive)?;
             }
         }
         let app_dir = self.app_dir(app_name);
@@ -2199,8 +2194,8 @@ exit 0
         );
     }
 
-    /// Verifies removal deactivates both deployments of an interrupted switch, even if
-    /// one of them fails to deactivate.
+    /// Verifies removal deactivates both deployments of an interrupted switch, and keeps
+    /// the app for a retry if a deactivation fails.
     #[test]
     fn removal_deactivates_the_deployments_of_an_interrupted_switch() {
         let tempdir = tempfile::tempdir().unwrap();
@@ -2210,13 +2205,15 @@ exit 0
             AppsConfig::new(),
         );
         let log = tempdir.path().join("deactivations");
+        let failure = tempdir.path().join("fail");
         let script = format!(
             r#"#!/bin/sh
-generation=$(basename "$RUGIX_APP_GENERATION_DIR")
-[ "$1" = deactivate ] && echo "$generation" >> "{}"
-[ "$generation" = 1 ]
+[ "$1" = deactivate ] || exit 0
+basename "$RUGIX_APP_GENERATION_DIR" >> "{}"
+[ ! -e "{}" ]
 "#,
-            log.display()
+            log.display(),
+            failure.display()
         );
         for generation in 1..=2 {
             setup_generation(&manager, "example", generation, &script);
@@ -2229,8 +2226,16 @@ generation=$(basename "$RUGIX_APP_GENERATION_DIR")
             .unwrap();
 
         let lock = manager.lock_app("example").unwrap();
+        std::fs::write(&failure, "").unwrap();
+        manager.remove_app(&lock, "example").unwrap_err();
+        assert!(matches!(
+            manager.read_state("example").unwrap(),
+            AppState::Switching(_)
+        ));
+
+        std::fs::remove_file(&failure).unwrap();
         manager.remove_app(&lock, "example").unwrap();
-        assert_eq!(std::fs::read_to_string(&log).unwrap(), "1\n2\n");
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "1\n1\n2\n");
         assert!(!manager.app_dir("example").exists());
     }
 
