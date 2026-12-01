@@ -2,11 +2,35 @@
 
 ## Unreleased
 
+## Version 1.5.0
+
+Rugix 1.5.0 declares Rugix Apps stable. Component compatibility checks remain
+experimental.
+
+### Rugix Apps
+
+- Rugix Apps is stable: its commands and their JSON output, the app manifest,
+  app bundles, and the orchestrator interfaces no longer change in breaking ways.
+  The documentation lists what the stability covers.
+- Keep the logs of a failed Docker Compose update, so that `rugix-ctrl apps logs`
+  still shows why it failed after the rollback.
+- `rugix-ctrl apps remove` deactivates an app whose last update was interrupted
+  or failed before removing it.
+
+**Upgrade guidance:** `rugix-ctrl apps remove` now fails for an app in the
+`switching` or `error` state if its orchestrator cannot deactivate it, instead
+of deleting the app while its workload may still run. Fix the cause and retry.
+
+<details>
+<summary>Detailed changes and compatibility notes</summary>
+
 - Rugix Apps is stable. Its commands, app manifest, bundle payloads, and orchestrator interfaces no longer change in breaking ways, and Rugix Ctrl no longer warns that app management is experimental. Component compatibility checks and the `--components` option of `rugix-bundler apps pack` remain experimental.
 - Deactivate both generations of an interrupted or failed switch in `rugix-ctrl apps remove`. Previously, removing an app in the `switching` or `error` state deleted its files without deactivating it, which could leave its workload running. Rugix Ctrl attempts to deactivate both generations even if one fails. If an orchestrator reports a failed deactivation, the app stays installed so that the removal can be retried.
 - Deactivating a binary app whose systemd unit is not installed succeeds. Previously, it failed because `systemctl stop` did not find the unit, for example, after a reboot on a system without `rugix-apps-restore-units.service`.
 - Keep the log records of the containers of a failed Docker Compose activation. Rugix Ctrl saves them to `.rugix/activation-logs.jsonl` in the generation directory before it removes the containers, and `rugix-ctrl apps logs` includes them until the generation is removed. Previously, the output of a failed update was gone from `rugix-ctrl apps logs` after the rollback.
 - Print the generation of each record as `#N` in the text output of `rugix-ctrl apps logs`, so that records of several generations can be told apart.
+
+</details>
 
 ## Version 1.4.1
 
