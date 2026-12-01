@@ -122,17 +122,22 @@ impl Orchestrator for Binary {
         Self::require_systemd(ctx)?;
 
         let service = Self::service_name(ctx.app_name);
+        let runtime_path = Self::runtime_unit_path(ctx.app_name);
+        // Without the runtime unit, systemd has no unit to stop. This makes deactivation
+        // idempotent, for example, after a previous deactivation or a reboot. Reloading
+        // completes a previous deactivation that failed after removing the unit.
+        if !runtime_path.exists() {
+            info!(app = ctx.app_name, service = %service, "service not installed");
+            return systemd::daemon_reload();
+        }
 
         systemd::stop(&service)?;
         systemd::disable_runtime(&service)?;
         info!(app = ctx.app_name, service = %service, "stopped and disabled");
 
-        let runtime_path = Self::runtime_unit_path(ctx.app_name);
-        if runtime_path.exists() {
-            info!(app = ctx.app_name, unit = ?runtime_path, "removing runtime unit");
-            fs::remove_file(&runtime_path).whatever("unable to remove runtime unit")?;
-            systemd::daemon_reload()?;
-        }
+        info!(app = ctx.app_name, unit = ?runtime_path, "removing runtime unit");
+        fs::remove_file(&runtime_path).whatever("unable to remove runtime unit")?;
+        systemd::daemon_reload()?;
         Ok(())
     }
 

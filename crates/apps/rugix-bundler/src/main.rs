@@ -128,7 +128,8 @@ pub struct PackDockerComposeCmd {
     /// Each entry is added at the same relative path inside the generation directory.
     #[clap(long = "include")]
     includes: Vec<PathBuf>,
-    /// Component TOML/JSON files or directories to include in the bundle metadata.
+    /// Component TOML/JSON files or directories to include in the bundle metadata
+    /// (experimental).
     #[clap(long = "components")]
     components: Vec<PathBuf>,
     /// Health check timeout in seconds.  During activation, `docker compose up`
@@ -185,7 +186,8 @@ pub struct PackBinaryCmd {
     /// Extra files or directories to include in the archive.
     #[clap(long = "include")]
     includes: Vec<PathBuf>,
-    /// Component TOML/JSON files or directories to include in the bundle metadata.
+    /// Component TOML/JSON files or directories to include in the bundle metadata
+    /// (experimental).
     #[clap(long = "components")]
     components: Vec<PathBuf>,
     /// Application configuration files included in the app bundle.
@@ -211,7 +213,8 @@ pub struct PackGenericCmd {
     /// Extra files or directories to include in the archive.
     #[clap(long = "include")]
     includes: Vec<PathBuf>,
-    /// Component TOML/JSON files or directories to include in the bundle metadata.
+    /// Component TOML/JSON files or directories to include in the bundle metadata
+    /// (experimental).
     #[clap(long = "components")]
     components: Vec<PathBuf>,
     /// Application configuration files included in the app bundle.

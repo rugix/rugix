@@ -14,7 +14,14 @@ from pathlib import Path
 import pytest
 from rugix_testkit import Bundler, VMHandle
 
-from support import app_info, apps, exists, install_app, wait_for_app_state
+from support import (
+    app_info,
+    apps,
+    exists,
+    install_app,
+    wait_for_app_state,
+    wait_until,
+)
 
 BINARY_APP = "hello-binary"
 GENERIC_APP = "hello-generic"
@@ -146,6 +153,44 @@ def test_staged_app_install(
     [generation] = app_info(vm, GENERIC_APP)["generations"]
     assert generation["active"]
     assert generation["origin"] == origin
+
+    _apps_command(vm, "remove", GENERIC_APP)
+
+
+def test_interrupted_switch_recovery_at_boot(
+    vm: VMHandle, generic_app_bundle: Path, bundle_url: Callable[[Path], str]
+) -> None:
+    """A generation switch that a power loss interrupted completes on the next
+    boot, because the recovery service activates the generation that the switch
+    was going to activate."""
+    install_app(vm, bundle_url(generic_app_bundle))
+    vm.run(
+        [
+            "rugix-ctrl",
+            "apps",
+            "install",
+            "--insecure-skip-bundle-verification",
+            "--no-activate",
+            bundle_url(generic_app_bundle),
+        ],
+        timeout=600,
+        hide=True,
+    )
+    # This is the state that Rugix Ctrl persists before it deactivates the old
+    # generation, so the power loss happens before anything else changed.
+    state = json.dumps({"state": "switching", "from": 1, "to": 2, "recovery": False})
+    state_path = f"/run/rugix/state/apps/{GENERIC_APP}/.rugix/state.json"
+    vm.run(["sh", "-c", f"printf '%s' '{state}' > {state_path} && sync"], hide=True)
+
+    vm.reboot()
+
+    def recovered() -> bool:
+        lifecycle = app_info(vm, GENERIC_APP)["lifecycle"]
+        return (lifecycle["state"], lifecycle.get("generation")) == ("active", 2)
+
+    wait_until(recovered, "the interrupted switch is recovered")
+    wait_for_app_state(vm, GENERIC_APP, "running")
+    vm.run(["systemctl", "is-active", "rugix-apps-recover.service"], hide=True)
 
     _apps_command(vm, "remove", GENERIC_APP)
 

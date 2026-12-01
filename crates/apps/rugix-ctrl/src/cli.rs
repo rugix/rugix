@@ -428,7 +428,6 @@ pub fn main() -> SystemResult<()> {
             None => crate::daemon::run()?,
         },
         Command::Apps(cmd) => {
-            warn!("edge application orchestration is experimental");
             match cmd {
                 AppsCommand::Install {
                     bundle,
@@ -1399,8 +1398,7 @@ pub enum AppsCommand {
         ///
         /// The document is validated against the schema declared by the new app
         /// generation, which makes it possible to install a generation whose schema no
-        /// longer accepts the configuration currently stored on the device. Only
-        /// supported for bundles that install a single app.
+        /// longer accepts the configuration currently stored on the device.
         #[clap(long = "config")]
         config: Option<PathBuf>,
         /// JSON document describing where the bundle came from.

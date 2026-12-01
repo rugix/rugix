@@ -1506,11 +1506,33 @@ impl AppManager {
     ///
     /// Stored files remain in the store until its next garbage collection.
     /// The caller must hold the [`AppLock`] for this app.
-    pub fn remove_app(&self, _lock: &AppLock, app_name: &str) -> AppsResult<()> {
+    pub fn remove_app(&self, lock: &AppLock, app_name: &str) -> AppsResult<()> {
         validate_app_name(app_name)?;
-        // Deactivate if active (stops workload + cleans up orchestrator resources).
-        if self.current_generation(app_name)?.is_some() {
-            self.deactivate(_lock, app_name)?;
+        match self.read_state(app_name)? {
+            AppState::Inactive => {}
+            AppState::Active(_) | AppState::Starting(_) | AppState::Stopping(_) => {
+                self.deactivate(lock, app_name)?;
+            }
+            state @ (AppState::Switching(_) | AppState::Error(_)) => {
+                // An interrupted or failed transition may have left the workload of either
+                // deployment running, so both are deactivated even if one fails. If any fails,
+                // the files stay so that removal can be retried.
+                let mut failure = None;
+                for deployment in state_deployments(&state) {
+                    if let Err(error) = self.run_deactivate(app_name, deployment, true) {
+                        warn!(
+                            app = app_name,
+                            generation = deployment.generation,
+                            "unable to deactivate generation for removal: {error:?}"
+                        );
+                        failure.get_or_insert(error);
+                    }
+                }
+                if let Some(error) = failure {
+                    return Err(error);
+                }
+                self.write_state(app_name, &AppState::Inactive)?;
+            }
         }
         let app_dir = self.app_dir(app_name);
         if app_dir.exists() {
@@ -2181,6 +2203,53 @@ exit 0
             std::fs::read_link(manager.app_dir("example").join("current")).unwrap(),
             std::path::Path::new("generations/2")
         );
+    }
+
+    /// Verifies removal deactivates both deployments of an interrupted switch, even if
+    /// the first fails, and keeps the app for a retry if a deactivation fails.
+    #[test]
+    fn removal_deactivates_the_deployments_of_an_interrupted_switch() {
+        let tempdir = tempfile::tempdir().unwrap();
+        let manager = AppManager::new(
+            tempdir.path().join("apps"),
+            Store::new(tempdir.path().join("store")),
+            AppsConfig::new(),
+        );
+        let log = tempdir.path().join("deactivations");
+        let failure = tempdir.path().join("fail");
+        let script = format!(
+            r#"#!/bin/sh
+[ "$1" = deactivate ] || exit 0
+generation=$(basename "$RUGIX_APP_GENERATION_DIR")
+echo "$generation" >> "{}"
+[ "$generation" != 1 ] || [ ! -e "{}" ]
+"#,
+            log.display(),
+            failure.display()
+        );
+        for generation in 1..=2 {
+            setup_generation(&manager, "example", generation, &script);
+        }
+        manager
+            .write_state(
+                "example",
+                &AppState::Switching(AppStateSwitching::new().with_from(Some(1)).with_to(Some(2))),
+            )
+            .unwrap();
+
+        let lock = manager.lock_app("example").unwrap();
+        std::fs::write(&failure, "").unwrap();
+        manager.remove_app(&lock, "example").unwrap_err();
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "1\n2\n");
+        assert!(matches!(
+            manager.read_state("example").unwrap(),
+            AppState::Switching(_)
+        ));
+
+        std::fs::remove_file(&failure).unwrap();
+        manager.remove_app(&lock, "example").unwrap();
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "1\n2\n1\n2\n");
+        assert!(!manager.app_dir("example").exists());
     }
 
     /// Verifies updates use desired configuration and rollback restores the old pairing.
