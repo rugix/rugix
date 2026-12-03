@@ -1,9 +1,9 @@
 //! Operations concerning persistent Rugix state.
 
+use crate::hooks::HooksLoader;
 use reportify::ResultExt;
 use reportify::bail;
 use rugix_common::path::ValidatedRelativePath;
-use rugix_hooks::HooksLoader;
 use serde::Deserialize;
 use serde::Serialize;
 use xscript::Vars;

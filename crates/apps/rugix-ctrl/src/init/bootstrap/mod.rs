@@ -8,6 +8,8 @@ use std::io;
 use std::path::Path;
 use std::path::PathBuf;
 
+use crate::hooks::HooksLoader;
+use crate::hooks::RunOptions;
 use byte_calc::NumBytes;
 use reportify::ResultExt;
 use reportify::bail;
@@ -21,8 +23,6 @@ use rugix_common::disk::repart::generic_efi_partition_schema;
 use rugix_common::disk::repart::generic_mbr_partition_schema;
 use rugix_common::disk::repart::repart;
 use rugix_common::partitions::mkfs_ext4;
-use rugix_hooks::HooksLoader;
-use rugix_hooks::RunOptions;
 use sha2::Digest;
 use tracing::info;
 use tracing::warn;

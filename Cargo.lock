@@ -1816,10 +1816,8 @@ dependencies = [
  "rugix-cli",
  "rugix-common",
  "rugix-component-set",
- "rugix-hooks",
  "rugix-pki",
  "rugix-store",
- "rugix-tasks",
  "rugix-version",
  "rustls",
  "serde",
@@ -1848,16 +1846,6 @@ dependencies = [
  "tempfile",
  "tracing",
  "walkdir",
-]
-
-[[package]]
-name = "rugix-hooks"
-version = "0.1.0"
-dependencies = [
- "reportify",
- "rugix-tasks",
- "tracing",
- "xscript",
 ]
 
 [[package]]
