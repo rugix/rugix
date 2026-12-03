@@ -1788,7 +1788,7 @@ mod tests {
     #[test]
     fn failed_link_publication_restores_transition_state() {
         // Root bypasses the directory permissions used to inject this failure.
-        if unsafe { libc::geteuid() } == 0 {
+        if nix::unistd::geteuid().is_root() {
             return;
         }
         for recovering_error in [false, true] {

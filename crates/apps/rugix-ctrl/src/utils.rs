@@ -30,8 +30,9 @@ pub fn reboot() -> SystemResult<()> {
     if is_init_process() {
         // Make sure that no data is lost.
         nix::unistd::sync();
+        // SAFETY: The arguments are valid for `LINUX_REBOOT_CMD_RESTART2`, which takes a
+        // `\0`-terminated string.
         unsafe {
-            // SAFETY: The provided arguments are proper `\0`-terminated strings.
             nix::libc::syscall(
                 nix::libc::SYS_reboot,
                 nix::libc::LINUX_REBOOT_MAGIC1,

@@ -121,8 +121,8 @@ impl BlockDevice {
 
         let file = fs::File::open(&self.path)?;
         let mut size = 0;
+        // SAFETY: The file is open and `size` is a valid `u64` for the ioctl to write.
         unsafe {
-            // SAFETY: The file points to a block device.
             ioctl_get_size64(file.as_raw_fd(), &mut size)?;
         }
         Ok(size)

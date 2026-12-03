@@ -84,6 +84,7 @@ fn blkpg_command(
         datalen: std::mem::size_of::<BlkpgPartition>() as c_int,
         data: partition as *const _ as *const c_void,
     };
+    // SAFETY: `ioctl_arg` and the partition it points to outlive the call.
     unsafe {
         ioctl_blkpg(fd, &ioctl_arg).whatever("unable to issue blkpg ioctl")?;
     }
