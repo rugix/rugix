@@ -18,6 +18,7 @@ use rugix_bundle::format;
 use rugix_bundle::reader::BundleProgress;
 use rugix_bundle::reader::BundleReader;
 use rugix_bundle::reader::DecodedPayloadInfo;
+use rugix_bundle::reader::PayloadReader;
 use rugix_bundle::reader::PayloadTarget;
 use rugix_bundle::reader::StoredBlockProvider;
 use rugix_bundle::xdelta::xdelta_decompress;
@@ -164,230 +165,12 @@ pub(crate) fn install_payloads(
             })?;
         match destination {
             SystemPayloadDestination::Slot(slot_idx) => {
-                let slot = &system.slots()[slot_idx];
-                info!(
-                    "installing bundle payload {} to slot {}",
-                    payload.idx(),
-                    slot.name()
-                );
-                let block_provider = if let Some(block_encoding) = block_encoding {
-                    Some(prepare_block_provider(
-                        system,
-                        slot_idx,
-                        block_encoding,
-                        compute_missing_block_indices,
-                    )?)
-                } else {
-                    None
-                };
-                payload_db::erase(slot.name())?;
-                let _write_guard = if let SlotKind::File { path } = slot.kind() {
-                    system
-                        .config_partition()
-                        .filter(|partition| path.starts_with(partition.path()))
-                        .map(|partition| partition.acquire_write_guard())
-                        .transpose()
-                        .whatever("unable to make config partition writable")?
-                } else {
-                    None
-                };
-                let delta_encoding = payload_entry.delta_encoding.clone();
-                finalize_payload_and_record(
-                    || {
-                        let decoded_payload_info = if let Some(delta_encoding) = &delta_encoding {
-                            let delta_encoding = delta_encoding.clone();
-                            if delta_encoding.inputs.len() != 1 {
-                                bail!("unsupported number of delta encoding inputs");
-                            }
-                            let input = &delta_encoding.inputs[0];
-                            let mut source = None;
-                            'slots: for (_, delta_slot) in system.slots().iter() {
-                                let Ok(Some(slot_state)) =
-                                    payload_db::get_stored_state(delta_slot.name())
-                                else {
-                                    continue;
-                                };
-                                for input_hash in &input.hashes {
-                                    let Some(slot_hash) =
-                                        slot_state.hashes.get(&input_hash.algorithm())
-                                    else {
-                                        trace!(
-                                            slot_name = delta_slot.name(),
-                                            algorithm = ?input_hash.algorithm(),
-                                            "no hash found"
-                                        );
-                                        continue;
-                                    };
-                                    if slot_hash == input_hash {
-                                        source = Some(delta_slot);
-                                        trace!(slot_name = delta_slot.name(), "delta source found");
-                                        break 'slots;
-                                    }
-                                    trace!(
-                                        slot_name = delta_slot.name(),
-                                        %slot_hash,
-                                        %input_hash,
-                                        "hash does not match"
-                                    );
-                                }
-                            }
-                            let Some(source) = source else {
-                                bail!("no slot suitable delta source found");
-                            };
-                            match delta_encoding.format {
-                                rugix_bundle::manifest::DeltaEncodingFormat::Xdelta => {}
-                            }
-                            let source = match source.kind() {
-                                SlotKind::Block(_) => {
-                                    source.require_available_block()?.path().to_owned()
-                                }
-                                SlotKind::File { path } => path.to_owned(),
-                                SlotKind::Custom { .. } => {
-                                    bail!("source slot must not be a custom slot");
-                                }
-                            };
-                            let target = match slot.kind() {
-                                SlotKind::Block(_) => {
-                                    let device = slot.require_available_block()?;
-                                    fs::OpenOptions::new()
-                                        .read(true)
-                                        .write(true)
-                                        .open(device)
-                                        .whatever("unable to open payload target")?
-                                }
-                                SlotKind::File { path } => fs::OpenOptions::new()
-                                    .read(true)
-                                    .write(true)
-                                    .create(true)
-                                    .truncate(true)
-                                    .open(path)
-                                    .whatever("unable to open payload target")?,
-                                SlotKind::Custom { .. } => {
-                                    bail!("custom slots do not support delta updates yet")
-                                }
-                            };
-                            let mut target_writer =
-                                HashWriter::new(delta_encoding.original_hash.algorithm(), target);
-                            let (mut patch_reader, patch_writer) = std::io::pipe()
-                                .whatever("unable to create pipe for delta payload")?;
-                            let (decode_result, xdelta_result) = std::thread::scope(|scope| {
-                                let target_writer = &mut target_writer;
-                                let handle = scope.spawn(move || {
-                                    trace!("starting xdelta");
-                                    let result = xdelta_decompress(
-                                        &source,
-                                        &mut patch_reader,
-                                        target_writer,
-                                    );
-                                    trace!(?result, "xdelta terminated");
-                                    result
-                                });
-                                let decode_result = payload.decode_into(
-                                    BufferedPipeTarget::new(patch_writer),
-                                    block_provider
-                                        .as_ref()
-                                        .map(|provider| provider as &dyn StoredBlockProvider),
-                                    &mut progress,
-                                );
-                                trace!("finished decoding payload into pipe");
-                                (decode_result, handle.join())
-                            });
-                            decode_result.whatever("unable to decode payload")?;
-                            let xdelta_result = xdelta_result.map_err(|_| {
-                                whatever!("delta payload worker terminated unexpectedly")
-                            })?;
-                            xdelta_result.whatever("unable to decode delta update")?;
-                            let (target_hash, target_size) = target_writer
-                                .finalize_synced()
-                                .whatever("unable to synchronize delta payload target")?;
-                            if target_hash != delta_encoding.original_hash {
-                                bail!("decoded slot data does not match hash");
-                            }
-                            DecodedPayloadInfo {
-                                hash: target_hash,
-                                size: target_size.into(),
-                                block_index: None,
-                            }
-                        } else {
-                            match slot.kind() {
-                                SlotKind::Block(_) => {
-                                    let device = slot.require_available_block()?;
-                                    let target = fs::OpenOptions::new()
-                                        .read(true)
-                                        .write(true)
-                                        .open(device)
-                                        .whatever("unable to open payload target")?;
-                                    payload
-                                        .decode_into(
-                                            target,
-                                            block_provider.as_ref().map(|provider| {
-                                                provider as &dyn StoredBlockProvider
-                                            }),
-                                            &mut progress,
-                                        )
-                                        .whatever("unable to decode payload")?
-                                }
-                                SlotKind::File { path } => {
-                                    let target = fs::OpenOptions::new()
-                                        .read(true)
-                                        .write(true)
-                                        .create(true)
-                                        .truncate(true)
-                                        .open(path)
-                                        .whatever("unable to open payload target")?;
-                                    payload
-                                        .decode_into(
-                                            target,
-                                            block_provider.as_ref().map(|provider| {
-                                                provider as &dyn StoredBlockProvider
-                                            }),
-                                            &mut progress,
-                                        )
-                                        .whatever("unable to decode payload")?
-                                }
-                                SlotKind::Custom { handler } => {
-                                    let target = CustomTarget::new(
-                                        handler.iter().map(|argument| argument.as_str()),
-                                    )?;
-                                    payload
-                                        .decode_into(
-                                            target,
-                                            block_provider.as_ref().map(|provider| {
-                                                provider as &dyn StoredBlockProvider
-                                            }),
-                                            &mut progress,
-                                        )
-                                        .whatever("unable to decode payload")?
-                                }
-                            }
-                        };
-                        Ok(decoded_payload_info)
-                    },
-                    |decoded_payload_info| {
-                        store_installed_block_index(slot, &decoded_payload_info)?;
-                        payload_db::save_slot_state(
-                            slot.name(),
-                            &SlotState {
-                                hashes: if slot.is_immutable() {
-                                    [(
-                                        decoded_payload_info.hash.algorithm(),
-                                        decoded_payload_info.hash,
-                                    )]
-                                    .into_iter()
-                                    .collect()
-                                } else {
-                                    Default::default()
-                                },
-                                size: if slot.is_immutable() {
-                                    Some(decoded_payload_info.size)
-                                } else {
-                                    None
-                                },
-                                updated_at: Some(jiff::Timestamp::now()),
-                            },
-                        )
-                        .whatever("unable to save slot state")
-                    },
+                install_slot_payload(
+                    system,
+                    slot_idx,
+                    payload,
+                    compute_missing_block_indices,
+                    &mut progress,
                 )?;
             }
             SystemPayloadDestination::Execute => {
@@ -395,7 +178,7 @@ pub(crate) fn install_payloads(
                     .type_execute
                     .as_ref()
                     .ok_or_else(|| whatever!("execute delivery disappeared after preflight"))?;
-                eprintln!("executing update payload {}", payload.idx());
+                info!("executing update payload {}", payload.idx());
                 let target = CustomTarget::new(
                     type_execute
                         .handler
@@ -415,21 +198,233 @@ pub(crate) fn install_payloads(
     drop(progress);
     emit_progress(100.0, latest_bytes_read, latest_bytes_total);
 
-    let reboot_mode = if !bundle_reader.header().is_incremental {
-        let (target, _) =
-            boot_group.ok_or_else(|| whatever!("full update requires a target boot group"))?;
-        system
-            .boot_flow()
-            .post_install(system, *target)
-            .whatever("error executing post-install step")?;
-        SystemRebootMode::Yes
-    } else {
-        SystemRebootMode::No
-    };
+    let reboot_mode = prepare_boot(system, bundle_reader.header().is_incremental, boot_group)?;
     update_hooks
         .run_hooks("post-update", hook_vars, &Default::default())
         .whatever("error running `post-update` hooks")?;
     Ok(reboot_mode)
+}
+
+/// Prepare the boot flow to boot the updated boot group and decide whether to reboot.
+///
+/// Incremental updates change the running system in place and need no reboot.
+fn prepare_boot(
+    system: &System,
+    is_incremental: bool,
+    boot_group: Option<&(BootGroupIdx, &BootGroup)>,
+) -> SystemResult<SystemRebootMode> {
+    if is_incremental {
+        return Ok(SystemRebootMode::No);
+    }
+    let (target, _) =
+        boot_group.ok_or_else(|| whatever!("full update requires a target boot group"))?;
+    system
+        .boot_flow()
+        .post_install(system, *target)
+        .whatever("error executing post-install step")?;
+    Ok(SystemRebootMode::Yes)
+}
+
+/// Write a payload to a slot and record the slot's new state.
+fn install_slot_payload<F: FnMut(&BundleProgress)>(
+    system: &System,
+    slot_idx: SlotIdx,
+    payload: PayloadReader<'_>,
+    compute_missing_block_indices: bool,
+    progress: &mut F,
+) -> SystemResult<()> {
+    let slot = &system.slots()[slot_idx];
+    info!(
+        "installing bundle payload {} to slot {}",
+        payload.idx(),
+        slot.name()
+    );
+    let block_provider = payload
+        .header()
+        .block_encoding
+        .as_ref()
+        .map(|block_encoding| {
+            prepare_block_provider(
+                system,
+                slot_idx,
+                block_encoding,
+                compute_missing_block_indices,
+            )
+        })
+        .transpose()?;
+    let provider = block_provider
+        .as_ref()
+        .map(|provider| provider as &dyn StoredBlockProvider);
+    payload_db::erase(slot.name())?;
+    let _write_guard = if let SlotKind::File { path } = slot.kind() {
+        system
+            .config_partition()
+            .filter(|partition| path.starts_with(partition.path()))
+            .map(|partition| partition.acquire_write_guard())
+            .transpose()
+            .whatever("unable to make config partition writable")?
+    } else {
+        None
+    };
+    let delta_encoding = payload.entry().delta_encoding.clone();
+    finalize_payload_and_record(
+        || match &delta_encoding {
+            Some(delta_encoding) => {
+                decode_delta_payload(system, slot, delta_encoding, payload, provider, progress)
+            }
+            None => decode_full_payload(slot, payload, provider, progress),
+        },
+        |decoded_payload_info| record_slot_state(slot, &decoded_payload_info),
+    )
+}
+
+/// Decode a payload containing the full content of a slot into the slot.
+fn decode_full_payload<F: FnMut(&BundleProgress)>(
+    slot: &Slot,
+    payload: PayloadReader<'_>,
+    provider: Option<&dyn StoredBlockProvider>,
+    progress: &mut F,
+) -> SystemResult<DecodedPayloadInfo> {
+    let decoded = match slot.kind() {
+        SlotKind::Block(_) | SlotKind::File { .. } => {
+            payload.decode_into(open_slot_target(slot)?, provider, progress)
+        }
+        SlotKind::Custom { handler } => {
+            let target = CustomTarget::new(handler.iter().map(|argument| argument.as_str()))?;
+            payload.decode_into(target, provider, progress)
+        }
+    };
+    decoded.whatever("unable to decode payload")
+}
+
+/// Decode a delta payload against the slot whose content it was computed from.
+fn decode_delta_payload<F: FnMut(&BundleProgress)>(
+    system: &System,
+    slot: &Slot,
+    delta_encoding: &format::DeltaEncoding,
+    payload: PayloadReader<'_>,
+    provider: Option<&dyn StoredBlockProvider>,
+    progress: &mut F,
+) -> SystemResult<DecodedPayloadInfo> {
+    if delta_encoding.inputs.len() != 1 {
+        bail!("unsupported number of delta encoding inputs");
+    }
+    let source = find_delta_source(system, &delta_encoding.inputs[0])?;
+    match delta_encoding.format {
+        rugix_bundle::manifest::DeltaEncodingFormat::Xdelta => {}
+    }
+    let source = match source.kind() {
+        SlotKind::Block(_) => source.require_available_block()?.path().to_owned(),
+        SlotKind::File { path } => path.to_owned(),
+        SlotKind::Custom { .. } => {
+            bail!("source slot must not be a custom slot");
+        }
+    };
+    if let SlotKind::Custom { .. } = slot.kind() {
+        bail!("custom slots do not support delta updates yet")
+    }
+    let target = open_slot_target(slot)?;
+    let mut target_writer = HashWriter::new(delta_encoding.original_hash.algorithm(), target);
+    let (mut patch_reader, patch_writer) =
+        std::io::pipe().whatever("unable to create pipe for delta payload")?;
+    let (decode_result, xdelta_result) = std::thread::scope(|scope| {
+        let target_writer = &mut target_writer;
+        let handle = scope.spawn(move || {
+            trace!("starting xdelta");
+            let result = xdelta_decompress(&source, &mut patch_reader, target_writer);
+            trace!(?result, "xdelta terminated");
+            result
+        });
+        let decode_result =
+            payload.decode_into(BufferedPipeTarget::new(patch_writer), provider, progress);
+        trace!("finished decoding payload into pipe");
+        (decode_result, handle.join())
+    });
+    decode_result.whatever("unable to decode payload")?;
+    let xdelta_result =
+        xdelta_result.map_err(|_| whatever!("delta payload worker terminated unexpectedly"))?;
+    xdelta_result.whatever("unable to decode delta update")?;
+    let (target_hash, target_size) = target_writer
+        .finalize_synced()
+        .whatever("unable to synchronize delta payload target")?;
+    if target_hash != delta_encoding.original_hash {
+        bail!("decoded slot data does not match hash");
+    }
+    Ok(DecodedPayloadInfo {
+        hash: target_hash,
+        size: target_size.into(),
+        block_index: None,
+    })
+}
+
+/// Find a slot whose recorded content matches one of the hashes of a delta input.
+fn find_delta_source<'system>(
+    system: &'system System,
+    input: &format::DeltaEncodingInput,
+) -> SystemResult<&'system Slot> {
+    for (_, slot) in system.slots().iter() {
+        let Ok(Some(slot_state)) = payload_db::get_stored_state(slot.name()) else {
+            continue;
+        };
+        for input_hash in &input.hashes {
+            let Some(slot_hash) = slot_state.hashes.get(&input_hash.algorithm()) else {
+                trace!(slot_name = slot.name(), algorithm = ?input_hash.algorithm(), "no hash found");
+                continue;
+            };
+            if slot_hash == input_hash {
+                trace!(slot_name = slot.name(), "delta source found");
+                return Ok(slot);
+            }
+            trace!(slot_name = slot.name(), %slot_hash, %input_hash, "hash does not match");
+        }
+    }
+    bail!("no slot suitable delta source found")
+}
+
+/// Open the block device or file backing a slot for writing its new content.
+fn open_slot_target(slot: &Slot) -> SystemResult<fs::File> {
+    match slot.kind() {
+        SlotKind::Block(_) => fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(slot.require_available_block()?)
+            .whatever("unable to open payload target"),
+        SlotKind::File { path } => fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(path)
+            .whatever("unable to open payload target"),
+        SlotKind::Custom { .. } => bail!("custom slots have no file to write to"),
+    }
+}
+
+/// Record the hash and size of a slot's new content.
+///
+/// Only immutable slots keep their recorded content, so only their hash and size are
+/// recorded for later delta updates.
+fn record_slot_state(slot: &Slot, decoded_payload_info: &DecodedPayloadInfo) -> SystemResult<()> {
+    store_installed_block_index(slot, decoded_payload_info)?;
+    let immutable = slot.is_immutable();
+    payload_db::save_slot_state(
+        slot.name(),
+        &SlotState {
+            hashes: if immutable {
+                [(
+                    decoded_payload_info.hash.algorithm(),
+                    decoded_payload_info.hash.clone(),
+                )]
+                .into_iter()
+                .collect()
+            } else {
+                Default::default()
+            },
+            size: immutable.then_some(decoded_payload_info.size),
+            updated_at: Some(jiff::Timestamp::now()),
+        },
+    )
+    .whatever("unable to save slot state")
 }
 
 /// Prepare locally indexed and stored blocks for decoding a payload.
