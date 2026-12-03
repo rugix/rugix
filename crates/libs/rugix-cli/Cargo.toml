@@ -10,9 +10,6 @@ publish = false
 
 [dependencies]
 console.workspace = true
-ctrlc.workspace = true
-flume.workspace = true
-rugix-tasks.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
