@@ -35,17 +35,6 @@ pub trait Operation: Serialize + DeserializeOwned {
     ) -> SystemResult<Self::Output>;
 }
 
-/// Executes typed operations.
-pub trait Executor {
-    /// Execute an operation.
-    fn execute<O: Operation>(
-        &self,
-        operation: O,
-        input: O::Input,
-        events: &mut dyn EventSink<O::Event>,
-    ) -> SystemResult<O::Output>;
-}
-
 /// Receives events of a specific type.
 pub trait EventSink<E> {
     /// Emit an event.

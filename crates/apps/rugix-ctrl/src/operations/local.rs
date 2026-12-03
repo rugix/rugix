@@ -3,7 +3,6 @@
 use reportify::ResultExt;
 
 use super::EventSink;
-use super::Executor;
 use super::Operation;
 use crate::apps::config::load_apps_config;
 use crate::apps::manager::AppManager;
@@ -63,10 +62,9 @@ impl<'a> LocalExecutor<'a> {
         self.context.app_manager = Some(app_manager);
         self
     }
-}
 
-impl Executor for LocalExecutor<'_> {
-    fn execute<O: Operation>(
+    /// Execute an operation on this host.
+    pub fn execute<O: Operation>(
         &self,
         operation: O,
         input: O::Input,

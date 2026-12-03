@@ -34,7 +34,6 @@ use crate::config::config::Config;
 use crate::config::daemon::DaemonInfo;
 use crate::config::load_ctrl_config;
 use crate::operations::EventSink;
-use crate::operations::Executor;
 use crate::operations::Operation;
 use crate::operations::install::BundleInput;
 use crate::operations::install::InstallSource;

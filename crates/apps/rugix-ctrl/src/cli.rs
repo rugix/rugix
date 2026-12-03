@@ -52,7 +52,6 @@ use crate::http_source::HttpFetchConfig;
 use crate::http_source::RetryConfig;
 use crate::http_source::parse_max_range_size;
 use crate::operations::EventSink;
-use crate::operations::Executor;
 use crate::operations::NoEvent;
 use crate::operations::Operation;
 use crate::operations::apps::ActivateApp;
