@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixes
+
+- Rugix Bundler writes bundles to bare output file names, such as
+  `rugix-bundler signatures sign BUNDLE CERT KEY out.rugixb`. Previously, it
+  wrote the bundle but then failed with "unable to open bundle output directory".
+
 ## Version 1.5.1
 
 Rugix 1.5.1 adds post-quantum ML-DSA signatures for update bundles and a setting
