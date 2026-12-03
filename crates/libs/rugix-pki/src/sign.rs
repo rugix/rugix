@@ -5,6 +5,7 @@ use aws_lc_rs::signature::ECDSA_P384_SHA384_ASN1_SIGNING;
 use aws_lc_rs::signature::EcdsaKeyPair;
 use aws_lc_rs::signature::Ed25519KeyPair;
 use aws_lc_rs::signature::KeyPair;
+use aws_lc_rs::signature::PqdsaKeyPair;
 use aws_lc_rs::signature::RsaKeyPair;
 use cms::cert::CertificateChoices;
 use cms::content_info::CmsVersion;
@@ -47,6 +48,7 @@ use crate::PkiResult;
 use crate::RsaPssParams;
 use crate::SignatureAlgorithm;
 use crate::compute_digest;
+use crate::ml_dsa::MlDsaParameterSet;
 use crate::pem;
 
 /// A CMS signer that can create CMS `SignedData`` structures.
@@ -61,7 +63,8 @@ pub struct CmsSigner {
 impl CmsSigner {
     /// Create a new CMS signer from PEM-encoded certificate and private key.
     ///
-    /// For RSA keys, this defaults to RSA-PSS with SHA-256.
+    /// For RSA keys, this defaults to RSA-PSS with SHA-256. ML-DSA keys must be
+    /// PKCS#8-encoded.
     ///
     /// Use [`CmsSignerBuilder`] to add intermediate certificates and customize the RSA
     /// signature mode.
@@ -111,6 +114,13 @@ impl CmsSigner {
             let key = Ed25519KeyPair::from_pkcs8(&builder.private_key_der)
                 .map_err(|e| PkiError::PrivateKeyParse(e.to_string()))?;
             SigningKey::Ed25519(key)
+        } else if let Some(parameter_set) = MlDsaParameterSet::from_oid(key_algorithm) {
+            let key = PqdsaKeyPair::from_pkcs8(
+                parameter_set.signing_algorithm(),
+                &builder.private_key_der,
+            )
+            .map_err(|e| PkiError::PrivateKeyParse(e.to_string()))?;
+            SigningKey::MlDsa(key, parameter_set)
         } else {
             return Err(PkiError::UnsupportedKeyAlgorithm(format!(
                 "unsupported key algorithm: {}",
@@ -322,6 +332,17 @@ impl CmsSigner {
                     },
                 ))
             }
+            // RFC 9882 Section 3.3 requires every verifier to support SHA-512.
+            SigningKey::MlDsa(_, parameter_set) => Ok((
+                AlgorithmIdentifierOwned {
+                    oid: ID_SHA_512,
+                    parameters: None,
+                },
+                AlgorithmIdentifierOwned {
+                    oid: parameter_set.oid(),
+                    parameters: None,
+                },
+            )),
         }
     }
 
@@ -370,6 +391,12 @@ impl CmsSigner {
             SigningKey::Ed25519(key) => {
                 let sig = key.sign(data);
                 Ok(sig.as_ref().to_vec())
+            }
+            SigningKey::MlDsa(key, _) => {
+                let mut signature = vec![0u8; key.algorithm().signature_len()];
+                key.sign(data, &mut signature)
+                    .map_err(|e| PkiError::SigningFailed(e.to_string()))?;
+                Ok(signature)
             }
         }
     }
@@ -489,6 +516,7 @@ enum SigningKey {
     EcdsaP384(EcdsaKeyPair),
     Rsa(RsaKeyPair, RsaSignatureMode, RsaHashAlgorithm),
     Ed25519(Ed25519KeyPair),
+    MlDsa(PqdsaKeyPair, MlDsaParameterSet),
 }
 
 impl SigningKey {
@@ -499,6 +527,7 @@ impl SigningKey {
             SigningKey::EcdsaP384(key) => key.public_key().as_ref(),
             SigningKey::Rsa(key, _, _) => key.public_key().as_ref(),
             SigningKey::Ed25519(key) => key.public_key().as_ref(),
+            SigningKey::MlDsa(key, _) => key.public_key().as_ref(),
         }
     }
 
@@ -528,6 +557,7 @@ impl SigningKey {
                 }
             },
             SigningKey::Ed25519(_) => SignatureAlgorithm::Ed25519,
+            SigningKey::MlDsa(_, parameter_set) => parameter_set.signature_algorithm(),
         }
     }
 }
