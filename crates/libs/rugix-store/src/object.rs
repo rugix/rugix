@@ -9,6 +9,7 @@ use rugix_bundle::format;
 use rugix_chunker::ChunkerAlgorithm;
 use si_crypto_hashes::HashAlgorithm;
 
+use crate::CHUNK_SIZE_LIMIT;
 use crate::ObjectId;
 use crate::StoreResult;
 use crate::layout::Layout;
@@ -50,7 +51,14 @@ impl Object {
         {
             bail!("object {id} is malformed");
         }
-        Ok(Self { index })
+        let object = Self { index };
+        if object
+            .chunks()
+            .any(|(_, size)| u64::from(size) > CHUNK_SIZE_LIMIT.raw)
+        {
+            bail!("object {id} has a chunk exceeding the {CHUNK_SIZE_LIMIT} limit");
+        }
+        Ok(object)
     }
 
     /// Encode the object and compute its ID.

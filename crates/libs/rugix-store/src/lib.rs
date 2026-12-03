@@ -106,6 +106,14 @@ pub const DEFAULT_CHUNKER: ChunkerAlgorithm = ChunkerAlgorithm::Casync {
 /// Hash algorithm used for files that do not arrive as blocks of a bundle.
 pub const DEFAULT_HASH_ALGORITHM: HashAlgorithm = HashAlgorithm::Sha512_256;
 
+/// Largest chunk the store accepts.
+///
+/// Bounds the memory reading a single chunk needs before its hash has been checked. The
+/// store takes over chunks from bundle blocks, which the same limit bounds. The store
+/// rejects objects with larger chunks, which earlier versions could store with custom
+/// chunkers.
+pub const CHUNK_SIZE_LIMIT: NumBytes = rugix_bundle::BLOCK_SIZE_LIMIT;
+
 /// Content-addressed file store rooted at a directory.
 ///
 /// Creating a store does not touch the file system. Directories are created when

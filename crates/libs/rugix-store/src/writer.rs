@@ -22,6 +22,7 @@ use si_crypto_hashes::HashAlgorithm;
 use tempfile::TempDir;
 use tracing::debug;
 
+use crate::CHUNK_SIZE_LIMIT;
 use crate::ObjectId;
 use crate::RefName;
 use crate::StoreResult;
@@ -162,7 +163,13 @@ impl ObjectWriter {
         data: &[u8],
         compressed: Option<(CompressionFormat, &[u8])>,
     ) -> StoreResult<()> {
-        let size = u32::try_from(data.len()).whatever("chunk is larger than 4 GiB")?;
+        if data.len() as u64 > CHUNK_SIZE_LIMIT.raw {
+            bail!(
+                "chunk of {} bytes exceeds the {CHUNK_SIZE_LIMIT} limit",
+                data.len()
+            );
+        }
+        let size = u32::try_from(data.len()).expect("the chunk size limit fits into `u32`");
         if !self.staged.contains_key(hash) && self.layout.find_chunk(self.algorithm, hash).is_none()
         {
             self.stage_chunk(hash, data, compressed)?;

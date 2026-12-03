@@ -113,11 +113,11 @@ const BUNDLE_HEADER_SIZE_LIMIT: NumBytes = NumBytes::kibibytes(128);
 // We need a large limit here as the payload header may contain a block index.
 const PAYLOAD_HEADER_SIZE_LIMIT: NumBytes = NumBytes::mebibytes(32);
 
-/// Largest encoded or decoded payload block that readers accept.
+/// Largest encoded or decoded payload block that bundles may contain.
 ///
 /// Bounds the memory a single block needs before its hash has been checked. The largest
 /// fixed-size blocks, `fixed-65535`, are just below this limit.
-const BLOCK_SIZE_LIMIT: NumBytes = NumBytes::mebibytes(64);
+pub const BLOCK_SIZE_LIMIT: NumBytes = NumBytes::mebibytes(64);
 
 // Signature metadata is attacker-controlled and must have a bounded parsing cost.
 const SIGNATURES_SIZE_LIMIT: NumBytes = NumBytes::kibibytes(256);

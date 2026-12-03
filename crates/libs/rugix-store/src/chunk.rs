@@ -10,6 +10,7 @@ use rugix_bundle::compression;
 use rugix_bundle::compression::CompressionFormat;
 use si_crypto_hashes::HashAlgorithm;
 
+use crate::CHUNK_SIZE_LIMIT;
 use crate::StoreResult;
 
 /// XZ preset for chunks compressed by the store.
@@ -32,7 +33,8 @@ pub(crate) fn compress(data: &[u8]) -> StoreResult<(Vec<u8>, Option<CompressionF
 /// Read a chunk file and check that its content has the expected size and hash.
 ///
 /// Neither the stored nor the decompressed content may exceed `size`, so a damaged
-/// chunk file cannot make the reader allocate more than the object declares.
+/// chunk file cannot make the reader allocate more than the object declares, and `size`
+/// may not exceed [`CHUNK_SIZE_LIMIT`].
 pub(crate) fn read(
     path: &Path,
     compression: Option<CompressionFormat>,
@@ -40,6 +42,9 @@ pub(crate) fn read(
     hash: &[u8],
     size: u32,
 ) -> StoreResult<Vec<u8>> {
+    if u64::from(size) > CHUNK_SIZE_LIMIT.raw {
+        bail!("chunk {path:?} of {size} bytes exceeds the {CHUNK_SIZE_LIMIT} limit");
+    }
     let size = size as usize;
     let mut file =
         fs::File::open(path).whatever_with(|_| format!("unable to open chunk {path:?}"))?;
@@ -63,4 +68,26 @@ pub(crate) fn read(
         bail!("chunk {path:?} does not match its hash");
     }
     Ok(data)
+}
+
+#[cfg(test)]
+mod tests {
+    use si_crypto_hashes::HashAlgorithm;
+
+    use super::read;
+    use crate::CHUNK_SIZE_LIMIT;
+
+    #[test]
+    fn chunks_above_the_limit_are_rejected_before_reading() {
+        let size = u32::try_from(CHUNK_SIZE_LIMIT.raw + 1).expect("the limit fits into `u32`");
+        let error = read(
+            std::path::Path::new("/nonexistent"),
+            None,
+            HashAlgorithm::Sha256,
+            &[],
+            size,
+        )
+        .unwrap_err();
+        assert!(format!("{error:?}").contains("exceeds"), "{error:?}");
+    }
 }
