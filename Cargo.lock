@@ -1530,6 +1530,7 @@ dependencies = [
  "hex",
  "nix",
  "reportify",
+ "rugix-fs",
  "serde",
  "sha1",
  "tempfile",

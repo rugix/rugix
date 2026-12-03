@@ -21,6 +21,9 @@
 - Error responses of the Rugix Ctrl daemon no longer include source locations
   or backtraces.
 
+- Rugix Bundler creates bundles with the usual permissions of new files again,
+  0666 restricted by the umask. Since 1.3.0, only their owner could read them.
+
 - Rugix Bundler writes bundles to bare output file names, such as
   `rugix-bundler signatures sign BUNDLE CERT KEY out.rugixb`. Previously, it
   wrote the bundle but then failed with "unable to open bundle output directory".

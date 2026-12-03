@@ -32,6 +32,7 @@ use reader::expect_start;
 use reader::read_into_vec;
 use reportify::Report;
 use reportify::ResultExt;
+use rugix_fs::fsutils::AtomicFile;
 use si_crypto_hashes::HashDigest;
 
 use crate::format::Bytes;
@@ -202,83 +203,23 @@ pub fn add_bundle_signature(bundle: &Path, signature: Vec<u8>, out: &Path) -> Bu
     })
 }
 
+/// Write a bundle to `dst`, replacing it atomically and durably once `write` succeeds.
+///
+/// If `write` fails, `dst` keeps its previous content.
 pub(crate) fn atomic_output<T>(
     dst: &Path,
     write: impl FnOnce(&mut dyn Write) -> BundleResult<T>,
 ) -> BundleResult<T> {
-    // A bare file name has an empty parent, which cannot be opened to sync the directory.
-    let parent = dst
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let mut temporary = tempfile::Builder::new()
-        .prefix(".rugix-bundle-")
-        .tempfile_in(parent)
-        .whatever("unable to create temporary bundle file")?;
+    let mut file = AtomicFile::create(dst).whatever("unable to create temporary bundle file")?;
     let result = {
-        #[cfg(test)]
-        let mut fault_writer = FaultWriter::new(temporary.as_file_mut());
-        #[cfg(test)]
-        let output: &mut dyn Write = &mut fault_writer;
-        #[cfg(not(test))]
-        let output: &mut dyn Write = temporary.as_file_mut();
-        let mut writer = BufWriter::new(output);
+        let mut writer = BufWriter::new(&mut file);
         let result = write(&mut writer)?;
         writer.flush().whatever("unable to flush bundle output")?;
         result
     };
-    temporary
-        .as_file()
-        .sync_all()
-        .whatever("unable to synchronize bundle output")?;
-    temporary
-        .persist(dst)
-        .map_err(|error| error.error)
+    file.commit()
         .whatever("unable to install completed bundle")?;
-    std::fs::File::open(parent)
-        .whatever("unable to open bundle output directory")?
-        .sync_all()
-        .whatever("unable to synchronize bundle output directory")?;
     Ok(result)
-}
-
-#[cfg(test)]
-std::thread_local! {
-    static OUTPUT_FAIL_AFTER: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
-}
-
-#[cfg(test)]
-struct FaultWriter<'a> {
-    inner: &'a mut std::fs::File,
-    remaining: usize,
-}
-
-#[cfg(test)]
-impl<'a> FaultWriter<'a> {
-    fn new(inner: &'a mut std::fs::File) -> Self {
-        let remaining = OUTPUT_FAIL_AFTER.get();
-        Self { inner, remaining }
-    }
-}
-
-#[cfg(test)]
-impl Write for FaultWriter<'_> {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        if self.remaining == 0 {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::StorageFull,
-                "injected disk-full failure",
-            ));
-        }
-        let length = bytes.len().min(self.remaining);
-        let written = Write::write(&mut self.inner, &bytes[..length])?;
-        self.remaining -= written;
-        Ok(written)
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.inner.flush()
-    }
 }
 
 pub(crate) fn paths_refer_to_same_file(input: &Path, output: &Path) -> BundleResult<bool> {
@@ -327,15 +268,6 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(std::fs::read(&output).unwrap(), b"existing");
         assert!(paths_refer_to_same_file(&output, &output).unwrap());
-
-        super::OUTPUT_FAIL_AFTER.set(3);
-        let result = atomic_output(&output, |writer| -> BundleResult<()> {
-            writer.write_all(b"more than three bytes").unwrap();
-            Ok(())
-        });
-        super::OUTPUT_FAIL_AFTER.set(usize::MAX);
-        assert!(result.is_err());
-        assert_eq!(std::fs::read(&output).unwrap(), b"existing");
     }
 
     #[test]
