@@ -150,7 +150,11 @@ pub(crate) fn atomic_output<T>(
     dst: &Path,
     write: impl FnOnce(&mut dyn Write) -> BundleResult<T>,
 ) -> BundleResult<T> {
-    let parent = dst.parent().unwrap_or_else(|| Path::new("."));
+    // A bare file name has an empty parent, which cannot be opened to sync the directory.
+    let parent = dst
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     let mut temporary = tempfile::Builder::new()
         .prefix(".rugix-bundle-")
         .tempfile_in(parent)
