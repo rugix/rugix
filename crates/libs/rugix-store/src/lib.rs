@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![warn(missing_docs)]
 
 //! Content-addressed file store that deduplicates and compresses chunks.
 //!

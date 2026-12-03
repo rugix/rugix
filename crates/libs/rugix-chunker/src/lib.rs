@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![warn(missing_docs)]
 
 //! Division of byte streams into blocks.
 //!
@@ -35,9 +36,15 @@ impl From<casync::errors::InvalidChunkerOptionsError> for InvalidChunkerAlgorith
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ChunkerAlgorithm {
     /// Content-defined blocks compatible with Casync, of the given average size.
-    Casync { avg_block_size_kib: u16 },
+    Casync {
+        /// Average block size in KiB.
+        avg_block_size_kib: u16,
+    },
     /// Blocks of the given fixed size.
-    Fixed { block_size_kib: u16 },
+    Fixed {
+        /// Block size in KiB.
+        block_size_kib: u16,
+    },
 }
 
 impl ChunkerAlgorithm {

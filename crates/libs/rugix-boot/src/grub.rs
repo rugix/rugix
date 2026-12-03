@@ -85,7 +85,9 @@ pub enum InvalidEnvblk {
     InvalidEscaped,
 }
 
+/// Variable of the redundant environment selecting the default boot partition.
 pub const RUGIX_BOOTPART: &str = "rugpi_bootpart";
+/// Variable of the spare environment requesting a one-time boot of the spare group.
 pub const RUGIX_BOOT_SPARE: &str = "rugpi_boot_spare";
 
 /// Encode a Grub environment block.
@@ -116,6 +118,7 @@ pub fn grub_envblk_encode(values: &HashMap<String, String>) -> Result<String, In
 }
 
 reportify::new_whatever_type! {
+    /// Error reading or writing a GRUB environment.
     pub GrubEnvError
 }
 
@@ -261,8 +264,10 @@ pub fn grub_write_defaults(config_path: &Path) -> Result<(), Report<GrubEnvError
     .whatever("unable to write Grub environment")
 }
 
+/// Variables of a GRUB environment block.
 pub type GrubEnv = HashMap<String, String>;
 
+/// Load a GRUB environment block without checking any digest.
 pub fn load_grub_env<P: AsRef<Path>>(path: P) -> Result<GrubEnv, Report<GrubEnvError>> {
     fn inner(path: &Path) -> Result<GrubEnv, Report<GrubEnvError>> {
         grub_envblk_decode(&fs::read_to_string(path).whatever("unable to read Grub environment")?)
