@@ -12,3 +12,9 @@
 *.cdx.json
 
 __pycache__/
+
+# Fuzzing
+/fuzz/target
+/fuzz/corpus
+/fuzz/artifacts
+/fuzz/coverage

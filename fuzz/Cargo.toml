@@ -1,0 +1,47 @@
+[package]
+name = "rugix-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+rcgen = "0.13"
+rugix-boot = { path = "../crates/libs/rugix-boot" }
+rugix-bundle = { path = "../crates/libs/rugix-bundle" }
+rugix-disk = { path = "../crates/libs/rugix-disk" }
+rugix-pki = { path = "../crates/libs/rugix-pki" }
+
+# Kept out of the main workspace, as fuzzing requires a nightly toolchain.
+[workspace]
+
+[[bin]]
+name = "bundle_reader"
+path = "fuzz_targets/bundle_reader.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cms_signature"
+path = "fuzz_targets/cms_signature.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "img_stream"
+path = "fuzz_targets/img_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "boot_env"
+path = "fuzz_targets/boot_env.rs"
+test = false
+doc = false
+bench = false

@@ -8,18 +8,20 @@ python = "3.11"
 uv = "latest"
 "github:silitics/sidex" = "0.6.2"
 "cargo:cargo-deny" = "latest"
+"cargo:cargo-fuzz" = "latest"
 "github:google/osv-scanner" = { version = "latest", bin = "osv-scanner" }
 "github:cross-rs/cross" = { version = "latest", os = ["linux/x64"] }
 "github:CycloneDX/cyclonedx-rust-cargo" = "latest"
 
 [env]
 RUST_BACKTRACE = "1"
-# Rustfmt options in `rustfmt.toml` are unstable, so formatting uses a pinned nightly.
-RUSTFMT_TOOLCHAIN = "nightly-2026-07-11"
+# Pinned nightly for Rustfmt, whose options in `rustfmt.toml` are unstable, and for
+# fuzzing.
+NIGHTLY_TOOLCHAIN = "nightly-2026-07-11"
 
 [tasks.codegen]
 description = "Regenerate Sidex-generated JSON schemas."
-depends = ["setup:rustfmt"]
+depends = ["setup:nightly"]
 run = "bash scripts/codegen.sh \"$@\""
 
 [tasks.doc]
@@ -29,12 +31,12 @@ run = "cargo doc --workspace --all-features --document-private-items"
 
 [tasks.fmt]
 description = "Format all Rust code with the pinned Rustfmt nightly."
-depends = ["setup:rustfmt"]
-run = "cargo +$RUSTFMT_TOOLCHAIN fmt"
+depends = ["setup:nightly"]
+run = "cargo +$NIGHTLY_TOOLCHAIN fmt"
 
-[tasks."setup:rustfmt"]
-description = "Install the pinned Rustfmt nightly."
-run = "rustup toolchain install $RUSTFMT_TOOLCHAIN --profile minimal --component rustfmt --no-self-update"
+[tasks."setup:nightly"]
+description = "Install the pinned nightly toolchain with Rustfmt."
+run = "rustup toolchain install $NIGHTLY_TOOLCHAIN --profile minimal --component rustfmt --no-self-update"
 
 [tasks.check]
 description = "Run the same formatting, lint, policy, and unit-test checks as CI."
@@ -42,8 +44,8 @@ depends = ["check:fmt", "check:clippy", "check:deny", "check:advisories", "test:
 
 [tasks."check:fmt"]
 description = "Verify that every Rust file is formatted by the pinned Rustfmt nightly."
-depends = ["setup:rustfmt"]
-run = "cargo +$RUSTFMT_TOOLCHAIN fmt --check"
+depends = ["setup:nightly"]
+run = "cargo +$NIGHTLY_TOOLCHAIN fmt --check"
 
 [tasks."check:clippy"]
 shell = "nix develop \"{{config_root}}\" --command bash -euo pipefail -c"
@@ -61,6 +63,16 @@ run = "osv-scanner scan source --lockfile Cargo.lock"
 [tasks.test]
 description = "Run unit tests."
 depends = ["test:unit"]
+
+[tasks.fuzz]
+shell = "nix develop \"{{config_root}}\" --command bash -euo pipefail -c"
+description = "Fuzz a target with the pinned nightly, for example `mise run fuzz bundle_reader -- -max_total_time=60`."
+depends = ["setup:nightly"]
+run = '''
+cd fuzz
+mkdir -p "corpus/$1"
+cargo +$NIGHTLY_TOOLCHAIN fuzz run "$1" "corpus/$1" "seeds/$1" "${@:2}"
+'''
 
 [tasks."test:unit"]
 shell = "nix develop \"{{config_root}}\" --command bash -euo pipefail -c"

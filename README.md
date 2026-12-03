@@ -79,9 +79,9 @@ Rugix uses [mise](https://mise.jdx.dev/) for development tools and tasks. Tool
 specifications stay intentionally loose where mise can resolve them; `mise.lock` records
 the exact versions and checksums used by developers and CI. Rust is managed separately
 by rustup through `rust-toolchain.toml`, so Cargo, rust-analyzer, and editors use the same
-pinned stable release without requiring mise activation. Formatting uses a pinned nightly
-Rustfmt, set by `RUSTFMT_TOOLCHAIN` in `mise.toml`, because `rustfmt.toml` uses unstable
-options. The `fmt` and `check:fmt` tasks install it on demand.
+pinned stable release without requiring mise activation. Formatting and fuzzing use a pinned
+nightly, set by `NIGHTLY_TOOLCHAIN` in `mise.toml`, because `rustfmt.toml` uses unstable
+options and cargo-fuzz requires nightly. The tasks that need it install it on demand.
 
 Install Nix with flakes enabled, mise, and rustup. Then install the locked
 non-Rust tools and inspect the available commands:
@@ -100,7 +100,12 @@ mise run codegen
 mise run build x86_64-unknown-linux-musl
 mise run package:deb x86_64-unknown-linux-musl
 mise run test:system -n 4
+mise run fuzz bundle_reader -- -max_total_time=60
 ```
+
+The fuzz targets in `fuzz/` feed arbitrary input to the parsers of untrusted data:
+bundles, CMS signatures, disk image streams, and boot environments. Fuzzing requires
+[cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz).
 
 Mise tasks enter the pinned Nix environment for native dependencies. Rustup reads
 the pinned release in `rust-toolchain.toml`. Cross-builds use Docker or Podman;
@@ -110,7 +115,7 @@ The [system test guide](tests/README.md) explains binary selection and image set
 
 To deliberately update the non-Rust toolchain, update the loose specifications if needed
 and run `mise lock`; commit `mise.toml` and `mise.lock` together. Update Rust by changing
-the release in `rust-toolchain.toml` and the Rustfmt nightly in `mise.toml`.
+the release in `rust-toolchain.toml` and the nightly in `mise.toml`.
 
 When a dependency advisory fails CI, update the affected crate in `Cargo.lock` with
 `cargo update -p <crate> --precise <fixed-version>`, then run `mise run check`. If the
