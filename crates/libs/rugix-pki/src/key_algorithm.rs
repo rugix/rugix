@@ -10,6 +10,7 @@ use rustls_pki_types::alg_id;
 /// [`CmsVerifier::with_allowed_key_algorithms`](crate::CmsVerifier::with_allowed_key_algorithms)
 /// applies to the CMS signature and to every certificate signature in the chain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum KeyAlgorithm {
     /// ECDSA with a P-256 key.
     EcdsaP256,
