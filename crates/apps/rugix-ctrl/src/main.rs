@@ -4,7 +4,6 @@
 //! and otherwise dispatches the Rugix Ctrl command-line interface.
 
 mod apps;
-mod boot;
 mod bundle;
 mod cli;
 mod component_format;

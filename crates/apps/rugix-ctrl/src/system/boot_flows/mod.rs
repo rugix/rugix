@@ -13,13 +13,13 @@ use rugix_disk::PartitionTable;
 use tempfile::tempdir;
 use xscript::Run;
 
+use self::env::fwenv::load_vars;
+use self::env::fwenv::set_vars;
 use super::ConfigPartition;
 use super::System;
 use super::boot_groups::BootGroupIdx;
 use super::boot_groups::BootGroups;
 use super::slots::SlotIdx;
-use crate::boot::fwenv::load_vars;
-use crate::boot::fwenv::set_vars;
 pub use crate::config::system::BootFlowCapabilities;
 use crate::config::system::BootFlowConfig;
 use crate::system::boot_flows::mender::MenderGrub;
@@ -41,6 +41,7 @@ use rugix_disk::get_disk_id;
 use rugix_fs::mount::Mounted;
 
 pub mod custom;
+mod env;
 pub mod mender;
 pub mod rauc;
 pub mod systemd_boot;
@@ -422,9 +423,9 @@ struct RpiUboot {
 impl BootFlow for RpiUboot {
     fn set_try_next(&self, system: &System, entry: BootGroupIdx) -> BootFlowResult<()> {
         if rugix_should_set_spare(&self.inner, self.get_default(system)?, entry)? {
-            crate::boot::uboot::set_spare_flag(system)?;
+            self::env::uboot::set_spare_flag(system)?;
         } else {
-            crate::boot::uboot::clear_spare_flag(system)?;
+            self::env::uboot::clear_spare_flag(system)?;
         }
         Ok(())
     }
@@ -604,9 +605,9 @@ struct GrubEfi {
 impl BootFlow for GrubEfi {
     fn set_try_next(&self, system: &System, entry: BootGroupIdx) -> BootFlowResult<()> {
         if rugix_should_set_spare(&self.inner, self.get_default(system)?, entry)? {
-            crate::boot::grub::set_spare_flag(system).whatever("unable to set spare flag")?;
+            self::env::grub::set_spare_flag(system).whatever("unable to set spare flag")?;
         } else {
-            crate::boot::grub::clear_spare_flag(system).whatever("unable to clear spare flag")?;
+            self::env::grub::clear_spare_flag(system).whatever("unable to clear spare flag")?;
         }
         Ok(())
     }
