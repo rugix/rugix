@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## Version 1.5.1
+
+Rugix 1.5.1 adds post-quantum ML-DSA signatures for update bundles and a setting
+that makes devices require them.
+
 ### Signed Updates
 
 - Sign and verify update bundles with ML-DSA (ML-DSA-44, ML-DSA-65, and
