@@ -1,3 +1,8 @@
+//! The system Rugix Ctrl manages: its configuration, slots, boot groups, and boot flow.
+//!
+//! [`System::initialize`] resolves the system from its configuration and the running
+//! root filesystem.
+
 use std::collections::HashSet;
 
 use boot_flows::BootFlow;

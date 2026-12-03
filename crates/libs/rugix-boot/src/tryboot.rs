@@ -1,3 +1,5 @@
+//! Raspberry Pi tryboot configuration and the one-time boot flag.
+
 use std::io;
 
 use crate::rpi;

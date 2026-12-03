@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! Division of byte streams into blocks.
 //!
 //! A [`ChunkerAlgorithm`] names a way of dividing content into blocks, such as

@@ -1,3 +1,5 @@
+//! Rugix's U-Boot environment files.
+
 use std::collections::HashMap;
 use std::io;
 use std::path::Path;

@@ -1,3 +1,5 @@
+//! Setting and clearing the GRUB spare flag that selects a one-time boot.
+
 use std::collections::HashMap;
 
 use reportify::Report;

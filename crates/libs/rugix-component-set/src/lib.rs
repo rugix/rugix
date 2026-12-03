@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! Component compatibility set evaluation for Rugix.
 //!
 //! This crate checks whether a set of system components is internally

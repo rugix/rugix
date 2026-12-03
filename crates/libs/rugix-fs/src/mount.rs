@@ -1,3 +1,5 @@
+//! Mounting filesystems with guards that unmount them when dropped.
+
 use std::ffi::OsStr;
 use std::os::linux::fs::MetadataExt;
 use std::path::Path;

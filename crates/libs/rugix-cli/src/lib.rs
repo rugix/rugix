@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! Common functionality for Rugix's various CLIs.
 
 use std::fmt;

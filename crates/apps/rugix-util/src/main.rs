@@ -1,3 +1,6 @@
+//! Rugix Util, a helper for Rugix Bakery that inspects and modifies disk images and
+//! boot environments inside build containers.
+
 mod maybe_compressed;
 
 use std::collections::HashMap;

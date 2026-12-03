@@ -1,3 +1,5 @@
+//! Setting and clearing the U-Boot spare flag that selects a one-time boot.
+
 use reportify::Report;
 use reportify::ResultExt;
 use rugix_boot::uboot::UBootEnv;

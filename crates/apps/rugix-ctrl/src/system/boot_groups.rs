@@ -1,3 +1,5 @@
+//! Boot groups, the sets of slots that boot together.
+
 use std::ops::Index;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{self};

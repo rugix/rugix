@@ -1,19 +1,5 @@
 //! Macros for dealing with limitations of constant functions.
 
-/// Constant unwrapping of options.
-#[expect(unused_macros, reason = "not currently used")]
-macro_rules! const_unwrap_option {
-    ($value:expr) => {
-        match $value {
-            Some(value) => value,
-            None => panic!("value is None"),
-        }
-    };
-}
-
-#[allow(unused_imports)]
-pub(crate) use const_unwrap_option;
-
 /// Constant unwrapping of results
 macro_rules! const_unwrap_result {
     ($value:expr) => {

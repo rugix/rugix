@@ -1,3 +1,5 @@
+//! Loading of the apps configuration and the defaults derived from it.
+
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;

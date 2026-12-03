@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! CMS signature creation and verification library.
 //!
 //! This library provides high-level operations for creating and verifying [CMS

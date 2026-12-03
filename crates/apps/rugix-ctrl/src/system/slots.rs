@@ -1,3 +1,5 @@
+//! Update slots and the devices or files that back them.
+
 use std::ops::Index;
 use std::path::PathBuf;
 use std::sync::Mutex;

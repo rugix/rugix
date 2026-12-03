@@ -1,3 +1,5 @@
+//! State configuration and runtime flags of the state management.
+
 use std::fs;
 use std::path::Path;
 

@@ -1,3 +1,6 @@
+//! Process-level helpers: init detection, rebooting, the update lock, and persistent
+//! flags.
+
 use std::fs;
 use std::path::Path;
 

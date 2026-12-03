@@ -1,3 +1,6 @@
+//! Reading and writing U-Boot environment variables with `fw_printenv` and
+//! `fw_setenv`.
+
 use hashbrown::HashMap;
 
 use reportify::ResultExt;

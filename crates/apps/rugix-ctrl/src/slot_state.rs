@@ -1,3 +1,5 @@
+//! Recorded state of an update slot, such as the hash of its installed content.
+
 use std::collections::HashMap;
 
 use byte_calc::NumBytes;

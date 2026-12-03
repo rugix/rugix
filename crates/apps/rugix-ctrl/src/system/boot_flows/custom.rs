@@ -1,3 +1,6 @@
+//! Boot flow delegating to a user-provided controller script, and the JSON output
+//! the script must produce.
+
 use std::path::PathBuf;
 
 use reportify::ResultExt;
