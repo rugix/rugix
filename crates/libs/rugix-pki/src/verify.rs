@@ -44,10 +44,12 @@ use x509_cert::ext::pkix::KeyUsage as X509KeyUsage;
 
 use std::time::SystemTime;
 
+use crate::KeyAlgorithm;
 use crate::PkiError;
 use crate::PkiResult;
 use crate::RsaPssParams;
 use crate::compute_digest;
+use crate::ml_dsa::MlDsaParameterSet;
 use crate::pem;
 
 /// OID for RSA-PSS signature algorithm (1.2.840.113549.1.1.10)
@@ -62,16 +64,15 @@ const ID_SIGNING_TIME: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.
 /// A CMS verifier that validates signatures against a trusted root certificate.
 pub struct CmsVerifier {
     root_cert: Certificate,
+    /// Key algorithms allowed for all signatures, or `None` to allow every supported one.
+    allowed_key_algorithms: Option<Vec<KeyAlgorithm>>,
 }
 
 impl CmsVerifier {
     /// Create a new CMS verifier with a PEM-encoded root certificate.
     pub fn new(root_cert_pem: &[u8]) -> PkiResult<Self> {
         let root_cert_der = pem::parse(root_cert_pem, "CERTIFICATE")?;
-        let root_cert = Certificate::from_der(&root_cert_der)
-            .map_err(|e| PkiError::CertificateParse(e.to_string()))?;
-
-        Ok(Self { root_cert })
+        Self::from_der(&root_cert_der)
     }
 
     /// Create a new CMS verifier from a DER-encoded root certificate.
@@ -79,7 +80,20 @@ impl CmsVerifier {
         let root_cert = Certificate::from_der(root_cert_der)
             .map_err(|e| PkiError::CertificateParse(e.to_string()))?;
 
-        Ok(Self { root_cert })
+        Ok(Self {
+            root_cert,
+            allowed_key_algorithms: None,
+        })
+    }
+
+    /// Accept only signatures made with keys of the given algorithms.
+    ///
+    /// This applies to the CMS signature and to every certificate signature in the
+    /// chain, including the root's signature on the next certificate. It does not apply
+    /// to the root's self-signature, which verification does not use.
+    pub fn with_allowed_key_algorithms(mut self, algorithms: &[KeyAlgorithm]) -> Self {
+        self.allowed_key_algorithms = Some(algorithms.to_vec());
+        self
     }
 
     /// Verify a DER-encoded CMS signature.
@@ -91,7 +105,7 @@ impl CmsVerifier {
     /// 3. Verifies the signature
     /// 4. Returns the encapsulated content if verification succeeds
     pub fn verify(&self, cms_der: &[u8]) -> PkiResult<VerificationResult> {
-        verify_cms(cms_der, VerificationPolicy::TrustedRoot(&self.root_cert))
+        verify_cms(cms_der, VerificationPolicy::TrustedRoot(self))
     }
 
     /// Verify against any configured root, decoding untrusted CMS only once.
@@ -102,10 +116,7 @@ impl CmsVerifier {
         let signed_data = crate::decode::decode_cms(cms_der)?;
         let mut last_error = PkiError::SignatureVerification("no trusted roots provided".into());
         for verifier in verifiers {
-            match verify_signed_data(
-                &signed_data,
-                VerificationPolicy::TrustedRoot(&verifier.root_cert),
-            ) {
+            match verify_signed_data(&signed_data, VerificationPolicy::TrustedRoot(verifier)) {
                 Ok(result) => return Ok(result),
                 Err(error) => last_error = error,
             }
@@ -141,7 +152,7 @@ pub fn verify_cms_with_certificate(cms_der: &[u8], signer_cert_pem: &[u8]) -> Pk
 /// Certificate validation required by the caller.
 #[derive(Clone, Copy)]
 enum VerificationPolicy<'a> {
-    TrustedRoot(&'a Certificate),
+    TrustedRoot(&'a CmsVerifier),
     SignerCertificate(&'a Certificate),
 }
 
@@ -200,6 +211,22 @@ fn verify_signer(
 
     validate_end_entity_key_usage(signer_cert)?;
 
+    if let VerificationPolicy::TrustedRoot(CmsVerifier {
+        allowed_key_algorithms: Some(allowed),
+        ..
+    }) = policy
+    {
+        let spki = &signer_cert.tbs_certificate.subject_public_key_info;
+        if !KeyAlgorithm::allows_spki(allowed, spki)
+            .map_err(|e| PkiError::DerParse(e.to_string()))?
+        {
+            return Err(PkiError::SignatureVerification(format!(
+                "signer key algorithm {} is not allowed",
+                spki.algorithm.oid
+            )));
+        }
+    }
+
     // RFC 5652 Section 5.3: The digest algorithm used by the signer should be
     // among those listed in the SignedData digestAlgorithms set.
     if !signed_data
@@ -230,9 +257,12 @@ fn verify_signer(
     verify_cms_signature(content, signer_info, signer_cert)?;
 
     let chain_der = match policy {
-        VerificationPolicy::TrustedRoot(root) => {
-            validate_certificate_chain(&signer_cert_der, embedded_certs, root)?
-        }
+        VerificationPolicy::TrustedRoot(verifier) => validate_certificate_chain(
+            &signer_cert_der,
+            embedded_certs,
+            &verifier.root_cert,
+            verifier.allowed_key_algorithms.as_deref(),
+        )?,
         VerificationPolicy::SignerCertificate(expected) => {
             if signer_cert != expected {
                 return Err(PkiError::SignatureVerification(
@@ -334,10 +364,14 @@ pub(crate) fn find_signer_certificate<'a>(
 }
 
 /// Build the certificate chain from signer to root.
+///
+/// With `allowed_key_algorithms`, every certificate signature in the chain must be made
+/// with a key of one of these algorithms.
 fn validate_certificate_chain(
     signer_cert_der: &[u8],
     embedded_certs: &[Certificate],
     root_cert: &Certificate,
+    allowed_key_algorithms: Option<&[KeyAlgorithm]>,
 ) -> PkiResult<Vec<Vec<u8>>> {
     let root_der = root_cert
         .to_der()
@@ -366,10 +400,15 @@ fn validate_certificate_chain(
         const_oid::db::rfc5280::ID_KP_CODE_SIGNING.as_bytes(),
     );
 
+    let verification_algorithms = match allowed_key_algorithms {
+        Some(allowed) => KeyAlgorithm::chain_verification_algorithms(allowed),
+        None => webpki::ALL_VERIFICATION_ALGS.to_vec(),
+    };
+
     let trust_anchors = [trust_anchor];
     let verified_path = end_entity
         .verify_for_usage(
-            webpki::ALL_VERIFICATION_ALGS,
+            &verification_algorithms,
             &trust_anchors,
             &intermediate_refs,
             time,
@@ -506,31 +545,41 @@ fn verify_cms_signature(
         *sig_alg
     };
 
-    let expected_digest = match resolved_sig_alg {
-        SHA_256_WITH_RSA_ENCRYPTION | ECDSA_WITH_SHA_256 => ID_SHA_256,
-        SHA_384_WITH_RSA_ENCRYPTION | ECDSA_WITH_SHA_384 => ID_SHA_384,
-        SHA_512_WITH_RSA_ENCRYPTION | ID_ED25519 => ID_SHA_512,
-        ID_RSASSA_PSS => {
-            let params = signer_info
-                .signature_algorithm
-                .parameters
-                .as_ref()
-                .ok_or_else(|| {
-                    PkiError::SignatureVerification("missing RSA-PSS parameters".into())
-                })?;
-            let pss = params
-                .decode_as::<RsaPssParams>()
-                .map_err(|e| PkiError::SignatureVerification(e.to_string()))?;
-            extract_pss_hash_oid(pss.hash_algorithm.as_ref())
-                .map_err(PkiError::SignatureVerification)?
-        }
-        _ => {
+    let digest_matches = if let Some(parameter_set) = MlDsaParameterSet::from_oid(sig_alg) {
+        if signer_info.signature_algorithm.parameters.is_some() {
             return Err(PkiError::SignatureVerification(
-                "unsupported signature algorithm".into(),
+                "ML-DSA signature parameters must be absent".into(),
             ));
         }
+        parameter_set.accepts_digest(digest_alg)
+    } else {
+        let expected_digest = match resolved_sig_alg {
+            SHA_256_WITH_RSA_ENCRYPTION | ECDSA_WITH_SHA_256 => ID_SHA_256,
+            SHA_384_WITH_RSA_ENCRYPTION | ECDSA_WITH_SHA_384 => ID_SHA_384,
+            SHA_512_WITH_RSA_ENCRYPTION | ID_ED25519 => ID_SHA_512,
+            ID_RSASSA_PSS => {
+                let params = signer_info
+                    .signature_algorithm
+                    .parameters
+                    .as_ref()
+                    .ok_or_else(|| {
+                        PkiError::SignatureVerification("missing RSA-PSS parameters".into())
+                    })?;
+                let pss = params
+                    .decode_as::<RsaPssParams>()
+                    .map_err(|e| PkiError::SignatureVerification(e.to_string()))?;
+                extract_pss_hash_oid(pss.hash_algorithm.as_ref())
+                    .map_err(PkiError::SignatureVerification)?
+            }
+            _ => {
+                return Err(PkiError::SignatureVerification(
+                    "unsupported signature algorithm".into(),
+                ));
+            }
+        };
+        *digest_alg == expected_digest
     };
-    if *digest_alg != expected_digest {
+    if !digest_matches {
         return Err(PkiError::SignatureVerification(
             "signature and digest algorithms do not match".into(),
         ));
@@ -771,6 +820,16 @@ fn verify_signature_with_algorithm_params(
         let key = UnparsedPublicKey::new(&ED25519, public_key);
         key.verify(data, signature)
             .map_err(|e| format!("Ed25519 verification failed: {}", e))
+    } else if let Some(parameter_set) = MlDsaParameterSet::from_oid(key_alg) {
+        if sig_alg_oid != key_alg {
+            return Err(format!(
+                "algorithm mismatch: {} key with {} signature",
+                key_alg, sig_alg_oid
+            ));
+        }
+        let key = UnparsedPublicKey::new(parameter_set.verification_algorithm(), public_key);
+        key.verify(data, signature)
+            .map_err(|e| format!("ML-DSA verification failed: {}", e))
     } else {
         Err(format!("unsupported key algorithm: {}", key_alg))
     }

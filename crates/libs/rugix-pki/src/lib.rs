@@ -9,7 +9,10 @@
 //! - Inspect encapsulated content and claimed signer subjects without verification
 //! - Verify CMS signatures against a trusted root certificate
 //! - Certificate chain validation
-//! - Support for ECDSA (P-256, P-384), RSA PKCS#1 v1.5, RSA-PSS, and Ed25519 signatures
+//! - Restriction of all signatures, including those in the certificate chain, to selected
+//!   key algorithms, for example, to require post-quantum ML-DSA
+//! - Support for ECDSA (P-256, P-384), RSA PKCS#1 v1.5, RSA-PSS, Ed25519, and ML-DSA
+//!   (ML-DSA-44, ML-DSA-65, ML-DSA-87) signatures
 //!
 //! # Resource Limits
 //!
@@ -49,12 +52,15 @@
 
 mod decode;
 mod inspect;
+mod key_algorithm;
+mod ml_dsa;
 mod pem;
 mod sign;
 mod verify;
 
 pub use inspect::CmsInspection;
 pub use inspect::inspect_cms;
+pub use key_algorithm::KeyAlgorithm;
 pub use sign::CmsSigner;
 pub use sign::CmsSignerBuilder;
 pub use sign::RsaHashAlgorithm;
@@ -153,6 +159,12 @@ pub enum SignatureAlgorithm {
     RsaPssSha512,
     /// Ed25519 (EdDSA with Curve25519).
     Ed25519,
+    /// ML-DSA-44 (FIPS 204).
+    MlDsa44,
+    /// ML-DSA-65 (FIPS 204).
+    MlDsa65,
+    /// ML-DSA-87 (FIPS 204).
+    MlDsa87,
 }
 
 /// RSA-PSS parameters as defined in RFC 4055.

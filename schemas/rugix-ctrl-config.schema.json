@@ -37,6 +37,19 @@
       "required": [],
       "unevaluatedProperties": false
     },
+    "rugix_ctrl.config.SignatureKeyAlgorithm": {
+      "enum": [
+        "ecdsa-p256",
+        "ecdsa-p384",
+        "ecdsa-p521",
+        "rsa",
+        "ed25519",
+        "ml-dsa-44",
+        "ml-dsa-65",
+        "ml-dsa-87"
+      ],
+      "description": "Public key algorithm of a signing key."
+    },
     "rugix_ctrl.config.SignaturesConfig": {
       "type": "object",
       "properties": {
@@ -44,6 +57,12 @@
           "type": "array",
           "items": {
             "type": "string"
+          }
+        },
+        "algorithms": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rugix_ctrl.config.SignatureKeyAlgorithm"
           }
         }
       },

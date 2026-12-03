@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### Signed Updates
+
+- Sign and verify update bundles with ML-DSA (ML-DSA-44, ML-DSA-65, and
+  ML-DSA-87), the post-quantum signature algorithm standardized in FIPS 204.
+- Require post-quantum signatures, or any other set of key algorithms, with
+  `signatures.algorithms` in `/etc/rugix/ctrl.toml`.
+
+**Upgrade guidance:** Rugix Ctrl 1.5 and earlier cannot verify ML-DSA
+signatures. Until all devices, including rollback images, run a version with
+ML-DSA support, also sign bundles with a classical key.
+
+<details>
+<summary>Detailed changes and compatibility notes</summary>
+
+- Support ML-DSA signers in CMS signatures following RFC 9882, and ML-DSA certificates following RFC 9881: pure ML-DSA with an empty context string and absent signature algorithm parameters. ML-DSA private keys must be PKCS#8-encoded, as written by OpenSSL 3.5 and later.
+- Sign ML-DSA with SHA-512 as the CMS digest algorithm. Verification accepts SHA-256, SHA-384, and SHA-512 for ML-DSA-44, SHA-384 and SHA-512 for ML-DSA-65, and only SHA-512 for ML-DSA-87.
+- With ML-DSA-87 throughout the chain, a signature with an intermediate certificate exceeds the 16 KiB limit per bundle CMS message.
+- `signatures.algorithms` restricts the key algorithms of the CMS signer and of every certificate signature in its chain. It also applies to roots given with `--root-cert`. Without it, Rugix Ctrl accepts all supported algorithms as before. `rugix-pki` exposes the restriction as `CmsVerifier::with_allowed_key_algorithms`.
+
+</details>
+
 ## Version 1.5.0
 
 Rugix 1.5.0 declares Rugix Apps stable. Component compatibility checks remain

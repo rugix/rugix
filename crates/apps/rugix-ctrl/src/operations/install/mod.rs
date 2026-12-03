@@ -34,6 +34,7 @@ use crate::apps::manager::AppManager;
 use crate::config::apps::AppConfiguration;
 use crate::config::apps::AppOrigin;
 use crate::config::config::Config;
+use crate::config::config::SignatureKeyAlgorithm;
 use crate::config::output::ComponentsCheckOutput;
 use crate::http_source::DownloadStats;
 use crate::http_source::HttpFetchConfig;
@@ -602,8 +603,13 @@ fn start_verified_bundle(
         }
     };
     let root_certs = configured_signature_roots(config, options.root_cert.as_deref());
-    let bundle_verified =
-        options.bundle_hash.is_some() || verify_bundle_signature(&root_certs, &bundle_reader)?;
+    let allowed_key_algorithms = configured_signature_key_algorithms(config);
+    let bundle_verified = options.bundle_hash.is_some()
+        || verify_bundle_signature(
+            &root_certs,
+            allowed_key_algorithms.as_deref(),
+            &bundle_reader,
+        )?;
     if !bundle_verified && !options.insecure_skip_bundle_verification {
         match kind {
             BundleKind::App => {
@@ -637,8 +643,29 @@ fn configured_signature_roots<'a>(
         .unwrap_or_default()
 }
 
+/// Key algorithms allowed for bundle signatures, or `None` to allow all supported ones.
+fn configured_signature_key_algorithms(config: &Config) -> Option<Vec<rugix_pki::KeyAlgorithm>> {
+    let algorithms = config.signatures.as_ref()?.algorithms.as_ref()?;
+    Some(
+        algorithms
+            .iter()
+            .map(|algorithm| match algorithm {
+                SignatureKeyAlgorithm::EcdsaP256 => rugix_pki::KeyAlgorithm::EcdsaP256,
+                SignatureKeyAlgorithm::EcdsaP384 => rugix_pki::KeyAlgorithm::EcdsaP384,
+                SignatureKeyAlgorithm::EcdsaP521 => rugix_pki::KeyAlgorithm::EcdsaP521,
+                SignatureKeyAlgorithm::Rsa => rugix_pki::KeyAlgorithm::Rsa,
+                SignatureKeyAlgorithm::Ed25519 => rugix_pki::KeyAlgorithm::Ed25519,
+                SignatureKeyAlgorithm::MlDsa44 => rugix_pki::KeyAlgorithm::MlDsa44,
+                SignatureKeyAlgorithm::MlDsa65 => rugix_pki::KeyAlgorithm::MlDsa65,
+                SignatureKeyAlgorithm::MlDsa87 => rugix_pki::KeyAlgorithm::MlDsa87,
+            })
+            .collect(),
+    )
+}
+
 fn verify_bundle_signature(
     root_certs: &[SignatureRoot<'_>],
+    allowed_key_algorithms: Option<&[rugix_pki::KeyAlgorithm]>,
     bundle_reader: &BundleReader,
 ) -> SystemResult<bool> {
     if root_certs.is_empty() {
@@ -665,7 +692,10 @@ fn verify_bundle_signature(
             }
         };
         match verifier {
-            Ok(verifier) => verifiers.push(verifier),
+            Ok(verifier) => verifiers.push(match allowed_key_algorithms {
+                Some(allowed) => verifier.with_allowed_key_algorithms(allowed),
+                None => verifier,
+            }),
             Err(error) => {
                 root_errors += 1;
                 warn!(root_index, error = ?error, "unable to load signature root");
@@ -728,9 +758,15 @@ mod tests {
     use std::io;
     use std::io::Write;
 
+    use rugix_bundle::reader::BundleReader;
+    use rugix_bundle::reader::BundleSource;
+
+    use super::configured_signature_key_algorithms;
+    use super::configured_signature_roots;
     use super::enforce_bundle_component_policy;
     use super::require_update_target;
     use super::requires_bundle_components;
+    use super::verify_bundle_signature;
     use super::HashWriter;
     use super::ProgressCursors;
     use crate::config::config::Config;
@@ -804,5 +840,90 @@ mod tests {
         assert!(enforce_bundle_component_policy(&required, true, "system").is_ok());
         assert!(enforce_bundle_component_policy(&required, false, "system").is_err());
         assert!(enforce_bundle_component_policy(&required, false, "app").is_err());
+    }
+
+    /// With `signatures.algorithms` set to ML-DSA, a bundle signed only with ECDSA is
+    /// rejected, while a bundle that also carries an ML-DSA signature is accepted. All
+    /// documented algorithm names are accepted.
+    #[test]
+    fn configured_algorithms_restrict_accepted_signatures() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        std::fs::create_dir_all(path("bundle/payloads")).unwrap();
+        std::fs::write(path("bundle/payloads/data"), b"payload").unwrap();
+        std::fs::write(
+            path("bundle/rugix-bundle.toml"),
+            "update-type = \"full\"\n[[payloads]]\nfilename = \"data\"\n\
+             delivery = { type = \"execute\", handler = [\"true\"] }\n",
+        )
+        .unwrap();
+        rugix_bundle::builder::pack(&path("bundle"), &path("unsigned.rugixb")).unwrap();
+        let metadata = rugix_bundle::signed_metadata(&path("unsigned.rugixb")).unwrap();
+
+        let sign = |key_algorithm: &str, prefix: &str, bundle: &str, out: &str| {
+            for command in [
+                format!("genpkey -algorithm {key_algorithm} -out {prefix}-root.key"),
+                format!("genpkey -algorithm {key_algorithm} -out {prefix}-signer.key"),
+                format!(
+                    "req -x509 -new -key {prefix}-root.key -out {prefix}-root.crt -subj /CN=Root \
+                     -addext basicConstraints=critical,CA:TRUE -addext keyUsage=keyCertSign"
+                ),
+                format!(
+                    "req -x509 -key {prefix}-signer.key -CA {prefix}-root.crt \
+                     -CAkey {prefix}-root.key -out {prefix}-signer.crt -subj /CN=Signer \
+                     -addext basicConstraints=critical,CA:FALSE \
+                     -addext keyUsage=digitalSignature"
+                ),
+            ] {
+                let status = std::process::Command::new("openssl")
+                    .current_dir(dir.path())
+                    .args(command.split_whitespace())
+                    .status()
+                    .unwrap();
+                assert!(status.success(), "openssl {command} failed");
+            }
+            let read = |name: String| std::fs::read(path(&name)).unwrap();
+            let signature = rugix_pki::CmsSigner::new(
+                &read(format!("{prefix}-signer.crt")),
+                &read(format!("{prefix}-signer.key")),
+            )
+            .unwrap()
+            .sign(&metadata)
+            .unwrap();
+            rugix_bundle::add_bundle_signature(&path(bundle), signature, &path(out)).unwrap();
+        };
+        sign(
+            "EC -pkeyopt ec_paramgen_curve:P-256",
+            "ecdsa",
+            "unsigned.rugixb",
+            "ecdsa.rugixb",
+        );
+        sign("ML-DSA-65", "ml-dsa", "ecdsa.rugixb", "both.rugixb");
+
+        let roots = format!(
+            "[signatures]\nroots = [{:?}, {:?}]\n",
+            path("ecdsa-root.crt"),
+            path("ml-dsa-root.crt"),
+        );
+        let verifies = |config: &str, bundle: &str| {
+            let config: Config = toml::from_str(config).unwrap();
+            let source =
+                BundleSource::from_seekable(std::fs::File::open(path(bundle)).unwrap()).unwrap();
+            verify_bundle_signature(
+                &configured_signature_roots(&config, None),
+                configured_signature_key_algorithms(&config).as_deref(),
+                &BundleReader::start(source, None).unwrap(),
+            )
+            .unwrap()
+        };
+        let ml_dsa_only = format!("{roots}algorithms = [\"ml-dsa-65\", \"ml-dsa-87\"]\n");
+        let all_documented = format!(
+            "{roots}algorithms = [\"ecdsa-p256\", \"ecdsa-p384\", \"ecdsa-p521\", \"rsa\", \
+             \"ed25519\", \"ml-dsa-44\", \"ml-dsa-65\", \"ml-dsa-87\"]\n"
+        );
+        assert!(verifies(&roots, "ecdsa.rugixb"));
+        assert!(verifies(&all_documented, "ecdsa.rugixb"));
+        assert!(!verifies(&ml_dsa_only, "ecdsa.rugixb"));
+        assert!(verifies(&ml_dsa_only, "both.rugixb"));
     }
 }
