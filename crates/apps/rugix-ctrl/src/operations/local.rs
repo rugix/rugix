@@ -57,12 +57,6 @@ impl<'a> LocalExecutor<'a> {
         }
     }
 
-    /// Reuse an application manager whose lifecycle is scoped by the caller.
-    pub fn with_app_manager(mut self, app_manager: &'a AppManager) -> Self {
-        self.context.app_manager = Some(app_manager);
-        self
-    }
-
     /// Execute an operation on this host.
     pub fn execute<O: Operation>(
         &self,

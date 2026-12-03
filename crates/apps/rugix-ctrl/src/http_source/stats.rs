@@ -12,7 +12,6 @@ use byte_calc::NumBytes;
 #[derive(Debug, Clone)]
 pub struct DownloadStats {
     pub bytes_read: NumBytes,
-    pub bytes_skipped: NumBytes,
     pub total_bytes: NumBytes,
 }
 
@@ -69,12 +68,10 @@ impl Counters {
             .coverage
             .lock()
             .expect("coverage is only locked around infallible interval operations");
-        let distinct = coverage.iter().map(|(start, end)| end - start).sum::<u64>();
         let total =
             total.unwrap_or_else(|| coverage.last_key_value().map(|(_, end)| *end).unwrap_or(0));
         DownloadStats {
             bytes_read: self.bytes_read.load(Ordering::Relaxed).into(),
-            bytes_skipped: total.saturating_sub(distinct).into(),
             total_bytes: total.into(),
         }
     }

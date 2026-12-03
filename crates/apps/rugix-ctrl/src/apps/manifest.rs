@@ -38,7 +38,7 @@ pub fn validate(generation_dir: &Path) -> AppsResult<()> {
         warn!(fields = ?unknown_fields, "unknown fields in app.toml");
     }
     orchestrators::get(&manifest.orchestrator)?;
-    configuration::load_effective(generation_dir, &manifest, None, None)?;
+    configuration::load_effective(generation_dir, &manifest, None)?;
     Ok(())
 }
 

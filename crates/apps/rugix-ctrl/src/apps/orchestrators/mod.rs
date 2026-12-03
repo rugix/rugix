@@ -45,9 +45,6 @@ pub struct AppContext<'cx> {
 
 /// Trait for app lifecycle orchestrators.
 pub trait Orchestrator: Send + Sync {
-    /// Unique identifier (e.g., "docker-compose").
-    fn name(&self) -> &str;
-
     /// Activate a generation: set up resources, start the workload, and register
     /// auto-start behavior.
     fn activate(&self, ctx: &AppContext) -> AppsResult<()>;

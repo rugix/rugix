@@ -10,8 +10,6 @@ use reportify::Report;
 use reportify::ResultExt;
 use reportify::bail;
 use rugix_disk::PartitionTable;
-use serde::Deserialize;
-use serde::Serialize;
 use tempfile::tempdir;
 use xscript::Run;
 
@@ -149,18 +147,6 @@ impl BootFlow for NoBootFlow {
     fn commit(&self, _system: &System) -> BootFlowResult<()> {
         bail!("no boot flow is configured")
     }
-}
-
-/// Boot group status.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-pub enum BootGroupStatus {
-    /// Status is unknown.
-    #[default]
-    Unknown,
-    /// Boot group is known to be good (bootable and working).
-    Good,
-    /// Boot group is known to be bad (should not be booted).
-    Bad,
 }
 
 pub fn from_config(

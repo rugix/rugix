@@ -335,7 +335,7 @@ impl AppManager {
         let manifest = manifest::load(&generation)?;
         let revision = self.read_configuration_revision(app_name)?;
         let revision_path = revision.map(|revision| self.configuration_path(app_name, revision));
-        Ok(configuration::load_effective(&generation, &manifest, revision, revision_path)?.value)
+        Ok(configuration::load_effective(&generation, &manifest, revision_path)?.value)
     }
 
     /// Return the JSON Schema declared by the current app generation.
@@ -1627,12 +1627,7 @@ impl AppManager {
         let revision_path = deployment
             .configuration_revision
             .map(|revision| self.configuration_path(app_name, revision));
-        configuration::load_effective(
-            &generation_dir,
-            &manifest,
-            deployment.configuration_revision,
-            revision_path,
-        )
+        configuration::load_effective(&generation_dir, &manifest, revision_path)
     }
 }
 

@@ -37,7 +37,6 @@ pub type SystemResult<T> = Result<T, Report<SystemError>>;
 
 pub struct System {
     pub config: SystemConfig,
-    pub device: Option<BlockDevice>,
     pub root: Option<SystemRoot>,
 
     slots: SystemSlots,
@@ -97,7 +96,6 @@ impl System {
         }
         Ok(Self {
             config: system_config,
-            device: system_device,
             root: system_root,
             slots,
             boot_entries,
@@ -189,7 +187,6 @@ impl System {
     ) -> Self {
         Self {
             config: SystemConfig::default(),
-            device: None,
             root: None,
             slots,
             boot_entries,

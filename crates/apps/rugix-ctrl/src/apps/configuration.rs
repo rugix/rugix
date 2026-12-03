@@ -34,8 +34,6 @@ impl AppConfiguration {
 
 /// Effective configuration resolved for an app generation.
 pub struct EffectiveConfiguration {
-    /// Device-specific configuration revision, if one is active.
-    pub revision: Option<u64>,
     /// Path to the effective JSON document, if one exists.
     pub path: Option<PathBuf>,
     /// Parsed effective JSON document, if one exists.
@@ -46,7 +44,6 @@ pub struct EffectiveConfiguration {
 pub fn load_effective(
     generation_dir: &Path,
     manifest: &AppManifest,
-    revision: Option<u64>,
     revision_path: Option<PathBuf>,
 ) -> AppsResult<EffectiveConfiguration> {
     let path = match revision_path {
@@ -65,11 +62,7 @@ pub fn load_effective(
     if let Some(value) = &value {
         validate(generation_dir, manifest, value)?;
     }
-    Ok(EffectiveConfiguration {
-        revision,
-        path,
-        value,
-    })
+    Ok(EffectiveConfiguration { path, value })
 }
 
 /// Load the optional JSON Schema declared by an app generation.
@@ -168,8 +161,8 @@ mod tests {
         let invalid_path = tempdir.path().join("invalid.json");
         std::fs::write(&invalid_path, r#"{"url":"not a URI"}"#).unwrap();
 
-        assert!(load_effective(tempdir.path(), &manifest, Some(1), Some(valid_path)).is_ok());
-        assert!(load_effective(tempdir.path(), &manifest, Some(2), Some(invalid_path)).is_err());
+        assert!(load_effective(tempdir.path(), &manifest, Some(valid_path)).is_ok());
+        assert!(load_effective(tempdir.path(), &manifest, Some(invalid_path)).is_err());
         assert!(parse("not json").is_err());
     }
 }

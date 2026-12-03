@@ -77,10 +77,6 @@ impl Binary {
 }
 
 impl Orchestrator for Binary {
-    fn name(&self) -> &str {
-        "binary"
-    }
-
     fn activate(&self, ctx: &AppContext) -> AppsResult<()> {
         Self::require_systemd(ctx)?;
 

@@ -36,17 +36,6 @@ pub fn resolve_data_partition(
     .flatten()
 }
 
-/// Resolve the config partition block device.
-pub fn resolve_config_partition(
-    root: Option<&SystemRoot>,
-    config: &PartitionConfig,
-) -> Option<BlockDevice> {
-    resolve_partition(root, config, || Ok(1))
-        .inspect_err(|error| error!("error resolving config partition: {error:?}"))
-        .ok()
-        .flatten()
-}
-
 /// Resolve a partition block device based on the given config and default.
 fn resolve_partition(
     root: Option<&SystemRoot>,
