@@ -18,7 +18,7 @@ rugix-chunker.workspace = true
 rugix-common.workspace = true
 rugix-compression.workspace = true
 si-crypto-hashes.workspace = true
-tempfile = "3.20.0"
+tempfile.workspace = true
 tracing.workspace = true
 
 [lints]

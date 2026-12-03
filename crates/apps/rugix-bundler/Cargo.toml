@@ -9,28 +9,26 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
+bytes.workspace = true
 clap.workspace = true
-hex.workspace = true
+cms.workspace = true
 jsonschema.workspace = true
 reportify.workspace = true
 rugix-bundle.workspace = true
+rugix-chunker.workspace = true
 rugix-common.workspace = true
-si-crypto-hashes.workspace = true
-rugix-cli.workspace = true
+rugix-compression.workspace = true
+rugix-pki.workspace = true
 rugix-version.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml_ng.workspace = true
+si-crypto-hashes.workspace = true
+si-observability.workspace = true
+tar.workspace = true
+tempfile.workspace = true
 toml.workspace = true
 tracing.workspace = true
-serde_json.workspace = true
-si-observability.workspace = true
-tempfile = "3.20.0"
-bytes.workspace = true
-tar = "0.4.44"
-rugix-chunker.workspace = true
-rugix-compression.workspace = true
-serde.workspace = true
-serde_yaml_ng = "0.10"
-cms = "0.2.3"
-rugix-pki.workspace = true
 
 [lints]
 workspace = true

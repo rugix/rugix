@@ -1696,22 +1696,18 @@ dependencies = [
  "console 0.15.11",
  "flume",
  "hashbrown 0.15.5",
- "libc",
  "reportify",
  "rugix-chunker",
  "rugix-common",
  "rugix-compression",
- "rugix-fs",
  "serde",
  "serde_json",
  "si-crypto-hashes",
  "sidex",
  "sidex-build-rs",
  "tempfile",
- "thiserror 2.0.18",
- "toml 0.8.23",
+ "toml",
  "tracing",
- "xz2",
 ]
 
 [[package]]
@@ -1721,12 +1717,10 @@ dependencies = [
  "bytes",
  "clap",
  "cms",
- "hex",
  "jsonschema",
  "reportify",
  "rugix-bundle",
  "rugix-chunker",
- "rugix-cli",
  "rugix-common",
  "rugix-compression",
  "rugix-pki",
@@ -1738,7 +1732,7 @@ dependencies = [
  "si-observability",
  "tar",
  "tempfile",
- "toml 0.8.23",
+ "toml",
  "tracing",
 ]
 
@@ -1763,7 +1757,6 @@ dependencies = [
  "rugix-tasks",
  "serde",
  "serde_json",
- "tokio",
  "tracing",
  "tracing-subscriber",
 ]
@@ -1773,14 +1766,8 @@ name = "rugix-common"
 version = "0.1.0"
 dependencies = [
  "byte-calc",
- "bytes",
- "clap",
- "console 0.15.11",
  "crc32fast",
  "digest",
- "hex",
- "indexmap",
- "indoc",
  "jiff",
  "nix 0.29.0",
  "rand",
@@ -1790,10 +1777,8 @@ dependencies = [
  "sha1",
  "si-crypto-hashes",
  "tempfile",
- "thiserror 1.0.69",
- "toml 0.8.23",
+ "thiserror 2.0.18",
  "tracing",
- "uuid",
  "xscript",
  "xz2",
 ]
@@ -1809,7 +1794,6 @@ dependencies = [
 name = "rugix-compression"
 version = "0.1.0"
 dependencies = [
- "serde",
  "xz2",
 ]
 
@@ -1832,7 +1816,6 @@ dependencies = [
  "rugix-cli",
  "rugix-common",
  "rugix-component-set",
- "rugix-fs",
  "rugix-hooks",
  "rugix-pki",
  "rugix-store",
@@ -1847,7 +1830,7 @@ dependencies = [
  "sidex-build-rs",
  "tar",
  "tempfile",
- "toml 0.7.8",
+ "toml",
  "tracing",
  "ureq",
  "uuid",
@@ -1882,13 +1865,11 @@ name = "rugix-pki"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
- "base64 0.22.1",
  "cms",
  "const-oid",
  "der",
  "pem-rfc7468",
  "rcgen",
- "reportify",
  "rustls-pki-types",
  "rustls-webpki",
  "spki",
@@ -1934,7 +1915,6 @@ dependencies = [
  "clap",
  "reportify",
  "rugix-common",
- "serde",
  "serde_json",
  "xscript",
 ]
@@ -2153,15 +2133,6 @@ dependencies = [
 
 [[package]]
 name = "serde_spanned"
-version = "0.6.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bf41e0cfaf7226dca15e8197172c295a782857fcb97fad1808a166870dee75a3"
-dependencies = [
- "serde",
-]
-
-[[package]]
-name = "serde_spanned"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7523beb55eece201a2356bee0bbca0d1ab466c14c07703b2e0ee6d42cb0c2c"
@@ -2254,7 +2225,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
- "toml 1.1.8+spec-1.1.0",
+ "toml",
 ]
 
 [[package]]
@@ -2349,7 +2320,7 @@ dependencies = [
  "sidex-ir",
  "sidex-syntax",
  "thiserror 1.0.69",
- "toml 1.1.8+spec-1.1.0",
+ "toml",
 ]
 
 [[package]]
@@ -2690,50 +2661,17 @@ dependencies = [
 
 [[package]]
 name = "toml"
-version = "0.7.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd79e69d3b627db300ff956027cc6c3798cef26d22526befdfcd12feeb6d2257"
-dependencies = [
- "serde",
- "serde_spanned 0.6.9",
- "toml_datetime 0.6.11",
- "toml_edit 0.19.15",
-]
-
-[[package]]
-name = "toml"
-version = "0.8.23"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dc1beb996b9d83529a9e75c17a1686767d148d70663143c7854d8b4a09ced362"
-dependencies = [
- "serde",
- "serde_spanned 0.6.9",
- "toml_datetime 0.6.11",
- "toml_edit 0.22.27",
-]
-
-[[package]]
-name = "toml"
 version = "1.1.8+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20489e00e4d8741d6be680764cc12e270655e375a20d1011e844a9c3379e678d"
 dependencies = [
  "indexmap",
  "serde_core",
- "serde_spanned 1.1.2",
- "toml_datetime 1.1.2+spec-1.1.0",
+ "serde_spanned",
+ "toml_datetime",
  "toml_parser",
  "toml_writer",
- "winnow 1.0.4",
-]
-
-[[package]]
-name = "toml_datetime"
-version = "0.6.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "22cddaf88f4fbc13c51aebbf5f8eceb5c7c5a9da2ac40a13519eb5b0a0e8f11c"
-dependencies = [
- "serde",
+ "winnow",
 ]
 
 [[package]]
@@ -2746,46 +2684,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "toml_edit"
-version = "0.19.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1b5bb770da30e5cbfde35a2d7b9b8a2c4b8ef89548a7a6aeab5c9a576e3e7421"
-dependencies = [
- "indexmap",
- "serde",
- "serde_spanned 0.6.9",
- "toml_datetime 0.6.11",
- "winnow 0.5.40",
-]
-
-[[package]]
-name = "toml_edit"
-version = "0.22.27"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "41fe8c660ae4257887cf66394862d21dbca4a6ddd26f04a3560410406a2f819a"
-dependencies = [
- "indexmap",
- "serde",
- "serde_spanned 0.6.9",
- "toml_datetime 0.6.11",
- "toml_write",
- "winnow 0.7.15",
-]
-
-[[package]]
 name = "toml_parser"
 version = "1.1.5+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "baa693a8032d7e1cada7d0041e96126df243179ff061456783ac7f12bda4744c"
 dependencies = [
- "winnow 1.0.4",
+ "winnow",
 ]
-
-[[package]]
-name = "toml_write"
-version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5d99f8c9a7727884afe522e9bd5edbfc91a3312b36a77b5fb8926e4c31a41801"
 
 [[package]]
 name = "toml_writer"
@@ -3284,24 +3189,6 @@ name = "windows_x86_64_msvc"
 version = "0.52.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
-
-[[package]]
-name = "winnow"
-version = "0.5.40"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f593a95398737aeed53e489c785df13f3618e41dbcd6718c6addbf1395aa6876"
-dependencies = [
- "memchr",
-]
-
-[[package]]
-name = "winnow"
-version = "0.7.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df79d97927682d2fd8adb29682d1140b343be4ac0f08fd68b7765d9c059d3945"
-dependencies = [
- "memchr",
-]
 
 [[package]]
 name = "winnow"
