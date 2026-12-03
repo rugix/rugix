@@ -170,8 +170,8 @@ fn wait_for_debug_key(console: &fs::File, timeout: Duration) -> SystemResult<boo
 
 fn exec_debug_shell() -> SystemResult<()> {
     let shell = CString::new("/bin/sh").unwrap();
-    nix::unistd::execv(&shell, &[&shell]).whatever("unable to run debug shell")?;
-    Ok(())
+    let Err(error) = nix::unistd::execv(&shell, &[&shell]);
+    Err(error).whatever("unable to run debug shell")
 }
 
 const fn default_shell_on_error_timeout() -> Duration {

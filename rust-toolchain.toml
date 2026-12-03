@@ -1,4 +1,4 @@
 [toolchain]
-channel = "nightly-2026-07-11"
+channel = "1.100.1"
 profile = "default"
 components = ["rustfmt", "clippy"]

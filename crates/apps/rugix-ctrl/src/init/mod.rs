@@ -823,8 +823,8 @@ fn exec_chroot_init(
 fn exec_system_init() -> SystemResult<()> {
     info!("Starting system init process.");
     let systemd_init = &CString::new("/sbin/init").unwrap();
-    nix::unistd::execv(systemd_init, &[systemd_init]).whatever("unable to run system init")?;
-    Ok(())
+    let Err(error) = nix::unistd::execv(systemd_init, &[systemd_init]);
+    Err(error).whatever("unable to run system init")
 }
 
 /// Reboot the system to the spare partitions if the deferred spare reboot flag is set.

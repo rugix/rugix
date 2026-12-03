@@ -79,7 +79,9 @@ Rugix uses [mise](https://mise.jdx.dev/) for development tools and tasks. Tool
 specifications stay intentionally loose where mise can resolve them; `mise.lock` records
 the exact versions and checksums used by developers and CI. Rust is managed separately
 by rustup through `rust-toolchain.toml`, so Cargo, rust-analyzer, and editors use the same
-dated nightly without requiring mise activation.
+pinned stable release without requiring mise activation. Formatting uses a pinned nightly
+Rustfmt, set by `RUSTFMT_TOOLCHAIN` in `mise.toml`, because `rustfmt.toml` uses unstable
+options. The `fmt` and `check:fmt` tasks install it on demand.
 
 Install Nix with flakes enabled, mise, and rustup. Then install the locked
 non-Rust tools and inspect the available commands:
@@ -101,14 +103,14 @@ mise run test:system -n 4
 ```
 
 Mise tasks enter the pinned Nix environment for native dependencies. Rustup reads
-the dated nightly in `rust-toolchain.toml`. Cross-builds use Docker or Podman;
+the pinned release in `rust-toolchain.toml`. Cross-builds use Docker or Podman;
 the Nix shell provides Podman on Linux. System-test tasks also provide QEMU,
 OVMF, Skopeo, xdelta3, and signing tools. No prior `nix develop` step is needed.
 The [system test guide](tests/README.md) explains binary selection and image setup.
 
 To deliberately update the non-Rust toolchain, update the loose specifications if needed
 and run `mise lock`; commit `mise.toml` and `mise.lock` together. Update Rust by changing
-the dated channel in `rust-toolchain.toml`.
+the release in `rust-toolchain.toml` and the Rustfmt nightly in `mise.toml`.
 
 When a dependency advisory fails CI, update the affected crate in `Cargo.lock` with
 `cargo update -p <crate> --precise <fixed-version>`, then run `mise run check`. If the
