@@ -15,7 +15,7 @@ use nix::fcntl::Flock;
 use nix::fcntl::FlockArg;
 use reportify::ResultExt;
 use reportify::whatever;
-use rugix_compression::CompressionFormat;
+use rugix_bundle::compression::CompressionFormat;
 use si_crypto_hashes::HashAlgorithm;
 use tracing::warn;
 

@@ -1699,15 +1699,16 @@ dependencies = [
  "reportify",
  "rugix-chunker",
  "rugix-common",
- "rugix-compression",
  "serde",
  "serde_json",
  "si-crypto-hashes",
  "sidex",
  "sidex-build-rs",
  "tempfile",
+ "thiserror 2.0.18",
  "toml",
  "tracing",
+ "xz2",
 ]
 
 [[package]]
@@ -1722,7 +1723,6 @@ dependencies = [
  "rugix-bundle",
  "rugix-chunker",
  "rugix-common",
- "rugix-compression",
  "rugix-pki",
  "rugix-version",
  "serde",
@@ -1788,13 +1788,6 @@ name = "rugix-component-set"
 version = "0.1.0"
 dependencies = [
  "anyver",
-]
-
-[[package]]
-name = "rugix-compression"
-version = "0.1.0"
-dependencies = [
- "xz2",
 ]
 
 [[package]]
@@ -1878,7 +1871,6 @@ dependencies = [
  "rugix-bundle",
  "rugix-chunker",
  "rugix-common",
- "rugix-compression",
  "si-crypto-hashes",
  "tempfile",
  "tracing",

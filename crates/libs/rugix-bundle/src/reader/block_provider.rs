@@ -4,8 +4,8 @@
 
 use std::path::PathBuf;
 
+use crate::compression::CompressionFormat;
 use byte_calc::NumBytes;
-use rugix_compression::CompressionFormat;
 
 /// Locate candidate decoded blocks by their hash.
 ///

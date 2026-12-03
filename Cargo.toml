@@ -95,7 +95,6 @@ rugix-chunker = { path = "crates/libs/rugix-chunker" }
 rugix-cli = { path = "crates/libs/rugix-cli" }
 rugix-common = { path = "crates/libs/rugix-common" }
 rugix-component-set = { path = "crates/libs/rugix-component-set" }
-rugix-compression = { path = "crates/libs/rugix-compression" }
 rugix-store = { path = "crates/libs/rugix-store" }
 rugix-tasks = { path = "crates/libs/rugix-tasks" }
 rugix-version = { path = "crates/libs/rugix-version" }

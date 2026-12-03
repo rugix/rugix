@@ -18,7 +18,6 @@ reportify.workspace = true
 rugix-bundle.workspace = true
 rugix-chunker.workspace = true
 rugix-common.workspace = true
-rugix-compression.workspace = true
 rugix-pki.workspace = true
 rugix-version.workspace = true
 serde.workspace = true

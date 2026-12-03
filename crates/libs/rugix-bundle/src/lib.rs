@@ -13,6 +13,7 @@
 //! - [`format`](mod@format) exposes encoded metadata and STLV operations for inspection
 //!   tools.
 //! - [`block_encoding`] builds encoded payloads and block indices.
+//! - [`compression`] compresses and decompresses blocks with bounded memory.
 //! - [`xdelta`] integrates Xdelta compression and decompression.
 //!
 //! [`bundle_hash`], [`signed_metadata`], and [`add_bundle_signature`] support external
@@ -40,6 +41,7 @@ use crate::reader::read_optional_metadata;
 
 pub mod block_encoding;
 pub mod builder;
+pub mod compression;
 pub mod format;
 pub mod manifest;
 pub mod reader;
