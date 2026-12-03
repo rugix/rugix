@@ -1545,6 +1545,7 @@ dependencies = [
  "sha1",
  "tempfile",
  "thiserror 2.0.18",
+ "tracing",
 ]
 
 [[package]]
@@ -1579,6 +1580,7 @@ dependencies = [
  "bytes",
  "clap",
  "cms",
+ "console 0.15.11",
  "jsonschema",
  "reportify",
  "rugix-bundle",

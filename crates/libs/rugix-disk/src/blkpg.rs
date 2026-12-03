@@ -9,6 +9,8 @@ use std::fs::File;
 use std::os::fd::AsRawFd;
 use std::os::fd::RawFd;
 use std::path::Path;
+use tracing::debug;
+use tracing::warn;
 
 use nix::libc::c_char;
 use nix::libc::c_int;
@@ -43,7 +45,7 @@ pub fn update_kernel_partitions(
             assert_eq!(partition.number, old.number);
             assert!(partition.size >= old.size);
             if partition.size > old.size {
-                eprintln!("Resize Partition: {} {} {}", partition.number, start, size);
+                debug!(partition = partition.number, %start, %size, "resizing partition");
                 blkpg_command(
                     file.as_raw_fd(),
                     BLKPG_RESIZE_PARTITION,
@@ -54,13 +56,17 @@ pub fn update_kernel_partitions(
             if partition.ty.is_extended() {
                 size = new_table.blocks_to_bytes(NumBlocks::from_raw(1));
             }
-            println!("Add Partition: {} {} {}", partition.number, start, size);
+            debug!(partition = partition.number, %start, %size, "adding partition");
             if let Err(error) = blkpg_command(
                 file.as_raw_fd(),
                 BLKPG_ADD_PARTITION,
                 &BlkpgPartition::new(start, size, partition.number),
             ) {
-                eprintln!("Unable to add partition {}: {error:?}.", partition.number);
+                warn!(
+                    partition = partition.number,
+                    ?error,
+                    "unable to add partition"
+                );
             }
         }
     }

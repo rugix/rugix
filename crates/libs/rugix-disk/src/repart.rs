@@ -3,6 +3,7 @@
 use reportify::Report;
 use reportify::bail;
 use serde::Deserialize;
+use tracing::debug;
 
 use super::PartitionTable;
 use super::PartitionTableType;
@@ -60,10 +61,7 @@ pub fn repart(
     let mut in_extended = false;
     let mut has_changed = false;
     for (idx, partition) in schema.partitions.iter().enumerate() {
-        eprintln!(
-            "Partition: {}, Next Start: {next_start}, Last Useable: {last_usable}",
-            idx + 1
-        );
+        debug!(partition = idx + 1, %next_start, %last_usable, "placing partition");
         if in_extended {
             // We need to leave some space for the EBR.
             next_start += NumBlocks::from_raw(63);
@@ -107,10 +105,7 @@ pub fn repart(
             last_usable - start + NumBlocks::ONE
         };
         let mut size = size.unwrap_or(available).min(available);
-        eprintln!(
-            "  Start: {start}, End: {}, Available: {available}, Size: {size}",
-            start + size - NumBlocks::ONE,
-        );
+        debug!(%start, %available, %size, "placed partition");
         if let Some(new) = new_table.partitions.get_mut(idx) {
             size = size.max(new.size);
             if new.size != size {

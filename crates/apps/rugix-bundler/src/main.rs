@@ -428,8 +428,13 @@ fn main() -> BundleResult<()> {
             let mut source = rugix_bundle::format::stlv::SeekReader::new(std::io::BufReader::new(
                 File::open(&print_cmd.bundle).whatever("unable to open bundle")?,
             ))?;
-            rugix_bundle::format::stlv::pretty_print(&mut source, Some(&TagNameResolver))
-                .whatever("unable to print bundle structure")?;
+            rugix_bundle::format::stlv::pretty_print(
+                &mut source,
+                Some(&TagNameResolver),
+                &mut std::io::stderr(),
+                console::Term::stderr().features().colors_supported(),
+            )
+            .whatever("unable to print bundle structure")?;
         }
         Cmd::Hash(hash_cmd) => {
             let hash = rugix_bundle::bundle_hash(&hash_cmd.bundle)
