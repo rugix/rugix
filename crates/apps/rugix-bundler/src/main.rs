@@ -387,7 +387,7 @@ pub struct HashCmd {
 fn main() -> BundleResult<()> {
     let args = Args::parse();
     let _guard = si_observability::Initializer::new("RUGIX")
-        .apply(&args.logging)
+        .logging_args(&args.logging)
         .init();
     match args.cmd {
         Cmd::Bundle(create_cmd) => {

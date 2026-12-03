@@ -71,6 +71,9 @@ pub fn cli() {
 }
 
 pub fn main() {
+    let _logging = si_observability::Initializer::new("RUGIX")
+        .stderr_writer(rugix_cli::StderrWriter::new)
+        .init();
     rugix_cli::CliBuilder::new().init();
     cli();
     rugix_cli::force_redraw();
