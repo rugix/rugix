@@ -13,6 +13,7 @@ use reportify::bail;
 use si_crypto_hashes::HashAlgorithm;
 use tracing::warn;
 
+use crate::BundleError;
 use crate::BundleResult;
 use crate::block_encoding::block_index::BlockId;
 use crate::block_encoding::block_index::RawBlockIndex;
@@ -372,7 +373,7 @@ fn decode(
 
 fn verify(algorithm: HashAlgorithm, expected: &[u8], data: &[u8]) -> BundleResult<()> {
     if algorithm.hash::<Box<[u8]>>(data).raw() != expected {
-        bail!("invalid block hash");
+        return Err(BundleError::Integrity.report("invalid block hash"));
     }
     Ok(())
 }

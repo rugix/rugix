@@ -17,6 +17,7 @@ use tracing::debug;
 use tracing::trace;
 
 use crate::BLOCK_SIZE_LIMIT;
+use crate::BundleError;
 use crate::BundleResult;
 use crate::format;
 use crate::format::Bytes;
@@ -72,10 +73,10 @@ fn encode_payload_file_with(
                     let result = (|| -> BundleResult<Vec<u8>> {
                         let entry = block_index.entry(block);
                         if entry.size > BLOCK_SIZE_LIMIT {
-                            bail!(
+                            return Err(BundleError::Limit.report(format!(
                                 "block of {} exceeds the {BLOCK_SIZE_LIMIT} limit; use a chunker with smaller blocks",
                                 entry.size
-                            );
+                            )));
                         }
                         payload_file
                             .seek(std::io::SeekFrom::Start(entry.offset.raw))
@@ -101,7 +102,9 @@ fn encode_payload_file_with(
                             None => block_data,
                         };
                         if encoded.byte_len() > BLOCK_SIZE_LIMIT {
-                            bail!("encoded block exceeds the {BLOCK_SIZE_LIMIT} limit");
+                            return Err(BundleError::Limit.report(format!(
+                                "encoded block exceeds the {BLOCK_SIZE_LIMIT} limit"
+                            )));
                         }
                         Ok(encoded)
                     })();

@@ -5,6 +5,7 @@ use reportify::bail;
 
 use byte_calc::NumBytes;
 
+use crate::BundleError;
 use crate::BundleResult;
 use crate::format::stlv::Read as StlvRead;
 
@@ -161,7 +162,7 @@ impl<S: StlvRead> Decoder<S> {
     fn check_and_subtract_size(&mut self, size: NumBytes) -> BundleResult<()> {
         if self.remaining_bytes < size {
             self.remaining_bytes = NumBytes::ZERO;
-            bail!("size limit reached");
+            return Err(BundleError::Limit.report("size limit reached"));
         }
         self.remaining_bytes -= size;
         Ok(())

@@ -55,9 +55,55 @@ pub const BUNDLE_MAGIC: &[u8] = &[
     0x49, 0xaf, 0x64, 0x33, 0x40, // Start bundle header.
 ];
 
-reportify::new_whatever_type! {
-    /// Error reading or writing a bundle.
-    pub BundleError
+/// Kind of failure of a bundle operation.
+///
+/// Most failures, such as malformed bundles and I/O errors, are of kind
+/// [`BundleError::Other`]. Callers that react to specific kinds, for example by fetching
+/// a corrupted download again, use [`BundleError::of`] to find the most specific kind of
+/// a report, including its causes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BundleError {
+    /// Content does not match the hash that the bundle declares for it.
+    Integrity,
+    /// A size or resource limit was exceeded.
+    Limit,
+    /// Any other failure.
+    Other,
+}
+
+impl BundleError {
+    /// Most specific kind of the report or of its causes.
+    pub fn of(report: &Report<BundleError>) -> BundleError {
+        let mut kind = *report.error();
+        let mut cause = report.context().cause();
+        while kind == BundleError::Other
+            && let Some(report) = cause
+        {
+            if let Some(error) = report.downcast_error::<BundleError>() {
+                kind = *error;
+            }
+            cause = report.context().cause();
+        }
+        kind
+    }
+
+    /// Create a report of this kind with the given message.
+    pub(crate) fn report(self, message: impl reportify::IntoMessage) -> Report<BundleError> {
+        Report::new(self).message(message)
+    }
+}
+
+impl reportify::Error for BundleError {
+    fn message(&self) -> Option<&dyn std::fmt::Display> {
+        None
+    }
+}
+
+impl reportify::Whatever for BundleError {
+    fn new() -> Self {
+        BundleError::Other
+    }
 }
 
 /// Result with [`BundleError`] as error type.
@@ -135,7 +181,7 @@ pub fn add_bundle_signature(bundle: &Path, signature: Vec<u8>, out: &Path) -> Bu
     validate_signatures(&signatures)?;
     let signature_bytes = format::encode::to_vec(&signatures, format::tags::SIGNATURES);
     if signature_bytes.len() as u64 > SIGNATURES_SIZE_LIMIT.raw {
-        reportify::bail!("signature section exceeds the 256 KiB size limit");
+        return Err(BundleError::Limit.report("signature section exceeds the 256 KiB size limit"));
     }
     atomic_output(out, |bundle_file| {
         write_segment_start(bundle_file, format::tags::BUNDLE)
@@ -250,14 +296,14 @@ pub(crate) fn paths_refer_to_same_file(input: &Path, output: &Path) -> BundleRes
 /// Bound per-signature parsing work and the number of cryptographic attempts.
 fn validate_signatures(signatures: &format::Signatures) -> BundleResult<()> {
     if signatures.cms_signatures.len() > MAX_CMS_SIGNATURES {
-        reportify::bail!("bundle exceeds the 16 CMS signature limit");
+        return Err(BundleError::Limit.report("bundle exceeds the 16 CMS signature limit"));
     }
     if signatures
         .cms_signatures
         .iter()
         .any(|signature| signature.raw.len() > MAX_CMS_SIGNATURE_SIZE)
     {
-        reportify::bail!("CMS signature exceeds the 16 KiB size limit");
+        return Err(BundleError::Limit.report("CMS signature exceeds the 16 KiB size limit"));
     }
     Ok(())
 }
