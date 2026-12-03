@@ -1,0 +1,201 @@
+[
+  {
+    "operation": "query-info"
+  },
+  {
+    "operation": "install-bundle",
+    "parameters": {
+      "source": {
+        "Http": {
+          "url": "https://example.com/bundle.rugixb",
+          "disable_range_queries": true,
+          "retry": {
+            "max_retries": 5,
+            "initial_backoff": {
+              "secs": 1,
+              "nanos": 0
+            },
+            "max_backoff": {
+              "secs": 30,
+              "nanos": 0
+            }
+          },
+          "fetch": {
+            "concurrency": 4,
+            "max_range_size": 1048576,
+            "stall_timeout": {
+              "secs": 60,
+              "nanos": 0
+            }
+          }
+        }
+      },
+      "target": {
+        "System": {
+          "reboot": "Deferred",
+          "keep_overlay": true,
+          "boot_group": "b"
+        }
+      },
+      "options": {
+        "bundle_hash": "sha256:dffd6021bb2bd5b0af676290809ec3a53191dd81c7f70a4b28688a362182986f",
+        "root_cert": [
+          99,
+          101,
+          114,
+          116,
+          105,
+          102,
+          105,
+          99,
+          97,
+          116,
+          101
+        ],
+        "insecure_skip_bundle_verification": false,
+        "insecure_allow_missing_block_index": false,
+        "skip_compatibility_check": false,
+        "app_configuration": {
+          "port": 8080
+        },
+        "app_origin": null,
+        "skip_app_activation": false
+      }
+    }
+  },
+  {
+    "operation": "install-bundle",
+    "parameters": {
+      "source": "Stream",
+      "target": "Apps",
+      "options": {
+        "bundle_hash": null,
+        "root_cert": null,
+        "insecure_skip_bundle_verification": false,
+        "insecure_allow_missing_block_index": false,
+        "skip_compatibility_check": false,
+        "app_configuration": null,
+        "app_origin": null,
+        "skip_app_activation": false
+      }
+    }
+  },
+  {
+    "operation": "query-system",
+    "parameters": null
+  },
+  {
+    "operation": "check-components",
+    "parameters": null
+  },
+  {
+    "operation": "list-apps",
+    "parameters": null
+  },
+  {
+    "operation": "query-app",
+    "parameters": {
+      "name": "example"
+    }
+  },
+  {
+    "operation": "query-app-configuration",
+    "parameters": {
+      "name": "example"
+    }
+  },
+  {
+    "operation": "query-app-configuration-schema",
+    "parameters": {
+      "name": "example"
+    }
+  },
+  {
+    "operation": "query-app-logs",
+    "parameters": {
+      "name": "example",
+      "query": {
+        "lines": 10,
+        "since": "2026-01-01T00:00:00Z",
+        "until": null
+      }
+    }
+  },
+  {
+    "operation": "set-app-configuration",
+    "parameters": {
+      "name": "example",
+      "configuration": {
+        "port": 8080
+      }
+    }
+  },
+  {
+    "operation": "factory-reset",
+    "parameters": {
+      "backup": true,
+      "backup_name": "backup"
+    }
+  },
+  {
+    "operation": "commit-system",
+    "parameters": null
+  },
+  {
+    "operation": "reboot-system",
+    "parameters": {
+      "spare": true
+    }
+  },
+  {
+    "operation": "activate-app",
+    "parameters": {
+      "name": "example",
+      "generation": 3,
+      "configuration": {
+        "port": 8080
+      },
+      "skip_compatibility_check": true
+    }
+  },
+  {
+    "operation": "deactivate-app",
+    "parameters": {
+      "name": "example",
+      "skip_compatibility_check": false
+    }
+  },
+  {
+    "operation": "start-app",
+    "parameters": {
+      "name": "example"
+    }
+  },
+  {
+    "operation": "stop-app",
+    "parameters": {
+      "name": "example"
+    }
+  },
+  {
+    "operation": "rollback-app",
+    "parameters": {
+      "name": "example",
+      "skip_compatibility_check": false
+    }
+  },
+  {
+    "operation": "remove-app",
+    "parameters": {
+      "name": "example",
+      "skip_compatibility_check": true
+    }
+  },
+  {
+    "operation": "garbage-collect-apps",
+    "parameters": {
+      "name": null,
+      "keep": 2
+    }
+  }
+]

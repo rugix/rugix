@@ -306,9 +306,35 @@ pub(crate) fn finish_input(socket: &UnixStream) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use std::io::Write;
+    use std::num::NonZeroUsize;
     use std::os::unix::net::UnixStream;
 
+    use crate::apps::logs::LogQuery;
+    use crate::operations::apps::ActivateApp;
+    use crate::operations::apps::DeactivateApp;
+    use crate::operations::apps::GarbageCollectApps;
+    use crate::operations::apps::ListApps;
+    use crate::operations::apps::QueryApp;
+    use crate::operations::apps::QueryAppConfiguration;
+    use crate::operations::apps::QueryAppConfigurationSchema;
+    use crate::operations::apps::QueryAppLogs;
+    use crate::operations::apps::RemoveApp;
+    use crate::operations::apps::RollbackApp;
+    use crate::operations::apps::SetAppConfiguration;
+    use crate::operations::apps::StartApp;
+    use crate::operations::apps::StopApp;
+    use crate::operations::install::BundleInstallOptions;
+    use crate::operations::install::InstallBundle;
+    use crate::operations::install::InstallSource;
+    use crate::operations::install::InstallTarget;
+    use crate::operations::install::SystemRebootMode;
+    use crate::operations::state::FactoryReset;
+    use crate::operations::system::CheckComponents;
+    use crate::operations::system::CommitSystem;
+    use crate::operations::system::RebootSystem;
+
     use super::Request;
+    use super::VERSION;
     use super::read_request;
     use super::write_request;
     use crate::operations::system::QuerySystem;
@@ -334,5 +360,108 @@ mod tests {
             read_request(&mut server, 1024).unwrap(),
             Request::QuerySystem(QuerySystem)
         ));
+    }
+
+    /// One request of each kind, with every optional field set where possible.
+    fn sample_requests() -> Vec<Request> {
+        let configuration = crate::apps::configuration::parse(r#"{"port": 8080}"#).unwrap();
+        let name = || "example".to_owned();
+        vec![
+            Request::QueryInfo,
+            Request::InstallBundle(InstallBundle {
+                source: InstallSource::Http {
+                    url: "https://example.com/bundle.rugixb".to_owned(),
+                    disable_range_queries: true,
+                    retry: Default::default(),
+                    fetch: Default::default(),
+                },
+                target: InstallTarget::System {
+                    reboot: Some(SystemRebootMode::Deferred),
+                    keep_overlay: true,
+                    boot_group: Some("b".to_owned()),
+                },
+                options: BundleInstallOptions {
+                    bundle_hash: Some(
+                        "sha256_dffd6021bb2bd5b0af676290809ec3a53191dd81c7f70a4b28688a362182986f"
+                            .parse()
+                            .unwrap(),
+                    ),
+                    root_cert: Some(b"certificate".to_vec()),
+                    app_configuration: Some(configuration.clone()),
+                    ..Default::default()
+                },
+            }),
+            Request::InstallBundle(InstallBundle {
+                source: InstallSource::Stream,
+                target: InstallTarget::Apps,
+                options: Default::default(),
+            }),
+            Request::QuerySystem(crate::operations::system::QuerySystem),
+            Request::CheckComponents(CheckComponents),
+            Request::ListApps(ListApps),
+            Request::QueryApp(QueryApp { name: name() }),
+            Request::QueryAppConfiguration(QueryAppConfiguration { name: name() }),
+            Request::QueryAppConfigurationSchema(QueryAppConfigurationSchema { name: name() }),
+            Request::QueryAppLogs(QueryAppLogs {
+                name: name(),
+                query: LogQuery {
+                    lines: NonZeroUsize::new(10).unwrap(),
+                    since: Some("2026-01-01T00:00:00Z".parse().unwrap()),
+                    until: None,
+                },
+            }),
+            Request::SetAppConfiguration(SetAppConfiguration {
+                name: name(),
+                configuration: configuration.clone(),
+            }),
+            Request::FactoryReset(FactoryReset {
+                backup: true,
+                backup_name: Some("backup".to_owned()),
+            }),
+            Request::CommitSystem(CommitSystem),
+            Request::RebootSystem(RebootSystem { spare: true }),
+            Request::ActivateApp(ActivateApp {
+                name: name(),
+                generation: Some(3),
+                configuration: Some(configuration),
+                skip_compatibility_check: true,
+            }),
+            Request::DeactivateApp(DeactivateApp {
+                name: name(),
+                skip_compatibility_check: false,
+            }),
+            Request::StartApp(StartApp { name: name() }),
+            Request::StopApp(StopApp { name: name() }),
+            Request::RollbackApp(RollbackApp {
+                name: name(),
+                skip_compatibility_check: false,
+            }),
+            Request::RemoveApp(RemoveApp {
+                name: name(),
+                skip_compatibility_check: true,
+            }),
+            Request::GarbageCollectApps(GarbageCollectApps {
+                name: None,
+                keep: 2,
+            }),
+        ]
+    }
+
+    /// Verifies that requests encode exactly as recorded for this protocol version.
+    ///
+    /// The CLI and a daemon started before an update may run different Rugix Ctrl
+    /// versions. A change to this fixture breaks them unless `VERSION` changes too. Run
+    /// with `RUGIX_UPDATE_FIXTURES=1` to record a deliberate change.
+    #[test]
+    fn requests_match_the_recorded_wire_format() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("tests/fixtures/daemon-requests-v{VERSION}.json"));
+        let encoded = serde_json::to_string_pretty(&sample_requests()).unwrap() + "\n";
+        if std::env::var_os("RUGIX_UPDATE_FIXTURES").is_some() {
+            std::fs::write(&path, &encoded).unwrap();
+        }
+        assert_eq!(encoded, std::fs::read_to_string(&path).unwrap());
+        let decoded: Vec<Request> = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded.len(), sample_requests().len());
     }
 }
