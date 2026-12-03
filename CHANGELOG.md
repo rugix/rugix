@@ -12,6 +12,10 @@
 
 ### Fixes
 
+- The Rugix Ctrl daemon handles at most 16 connections at once and expects each
+  client to send its request within 30 seconds. Previously, idle or excess
+  clients could each occupy a thread indefinitely.
+
 - Rugix Bundler writes bundles to bare output file names, such as
   `rugix-bundler signatures sign BUNDLE CERT KEY out.rugixb`. Previously, it
   wrote the bundle but then failed with "unable to open bundle output directory".

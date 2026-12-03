@@ -7,6 +7,9 @@ use std::os::unix::net::UnixListener;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use reportify::Report;
 use reportify::ResultExt;
@@ -35,6 +38,15 @@ use crate::operations::local::LocalExecutor;
 use crate::system::SystemError;
 use crate::system::SystemResult;
 
+/// Connections handled at the same time. Further clients are turned away.
+const MAX_CONNECTIONS: usize = 16;
+
+/// Time a client has to send its request after connecting.
+///
+/// Operations themselves have no deadline, as streamed bundle installations may take
+/// arbitrarily long.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
 pub(crate) fn serve(settings: DaemonSettings) -> SystemResult<()> {
     prepare_socket(&settings.socket_path)?;
     let listener = UnixListener::bind(&settings.socket_path)
@@ -49,15 +61,30 @@ pub(crate) fn serve(settings: DaemonSettings) -> SystemResult<()> {
     let daemon_info = settings.info();
     info!(socket = %settings.socket_path.display(), "Rugix Ctrl daemon listening");
 
+    let active = Arc::new(AtomicUsize::new(0));
     loop {
-        let (socket, _) = listener
+        let (mut socket, _) = listener
             .accept()
             .whatever("unable to accept daemon connection")?;
+        if active.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+            active.fetch_sub(1, Ordering::SeqCst);
+            warn!("rejecting daemon connection: too many active connections");
+            if let Err(error) = write_error(
+                &mut socket,
+                ErrorKind::Protocol,
+                "daemon is busy, try again later".to_owned(),
+            ) {
+                warn!(error = ?error, "unable to report busy daemon");
+            }
+            continue;
+        }
+        let connection = ActiveConnection(active.clone());
         let config = config.clone();
         let policy = policy.clone();
         let daemon_info = daemon_info.clone();
         let max_control_frame_size = settings.max_control_frame_size;
         std::thread::spawn(move || {
+            let _connection = connection;
             if let Err(error) = handle_connection(
                 socket,
                 &config,
@@ -78,6 +105,9 @@ fn handle_connection(
     daemon_info: &DaemonInfo,
     max_control_frame_size: usize,
 ) -> SystemResult<()> {
+    socket
+        .set_read_timeout(Some(REQUEST_TIMEOUT))
+        .whatever("unable to set daemon request timeout")?;
     let request = match read_request(&mut socket, max_control_frame_size) {
         Ok(request) => request,
         Err(error) => {
@@ -88,6 +118,9 @@ fn handle_connection(
             return Err(error);
         }
     };
+    socket
+        .set_read_timeout(None)
+        .whatever("unable to clear daemon request timeout")?;
     if let Err(error) = policy.authorize(&request) {
         write_error(&mut socket, ErrorKind::Operation, format!("{error:?}"))?;
         return Ok(());
@@ -255,6 +288,15 @@ impl Drop for SocketGuard {
         {
             warn!(path = %self.path.display(), %error, "unable to remove daemon socket");
         }
+    }
+}
+
+/// Counts a connection as active until dropped.
+struct ActiveConnection(Arc<AtomicUsize>);
+
+impl Drop for ActiveConnection {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
