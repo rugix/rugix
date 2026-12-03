@@ -337,6 +337,8 @@ mod tests {
     use super::VERSION;
     use super::read_request;
     use super::write_request;
+    use crate::operations::apps::AppLifecycleEvent;
+    use crate::operations::install::BundleInstallEvent;
     use crate::operations::system::QuerySystem;
 
     #[test]
@@ -454,14 +456,48 @@ mod tests {
     /// with `RUGIX_UPDATE_FIXTURES=1` to record a deliberate change.
     #[test]
     fn requests_match_the_recorded_wire_format() {
+        let encoded = check_fixture("requests", &sample_requests());
+        let decoded: Vec<Request> = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded.len(), sample_requests().len());
+    }
+
+    /// Events have no schema of their own, unlike outputs, so a fixture pins them.
+    #[test]
+    fn events_match_the_recorded_wire_format() {
+        let events = [
+            serde_json::to_value(BundleInstallEvent::Started).unwrap(),
+            serde_json::to_value(BundleInstallEvent::UpdateProgress {
+                progress: 0.5,
+                bytes_read: 512,
+                bytes_total: 1024,
+            })
+            .unwrap(),
+            serde_json::to_value(BundleInstallEvent::CompatibilityCheckSkipped {
+                scope: "system".to_owned(),
+                reason: "no components".to_owned(),
+            })
+            .unwrap(),
+            serde_json::to_value(AppLifecycleEvent::ActivationCompleted {
+                app: "example".to_owned(),
+                generation: 3,
+                outcome: "succeeded".to_owned(),
+            })
+            .unwrap(),
+        ];
+        check_fixture("events", &events);
+    }
+
+    /// Compare the JSON encoding of `value` with the recorded fixture `name`.
+    ///
+    /// Set `RUGIX_UPDATE_FIXTURES` to record the fixture instead.
+    fn check_fixture<T: serde::Serialize>(name: &str, value: &T) -> String {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join(format!("tests/fixtures/daemon-requests-v{VERSION}.json"));
-        let encoded = serde_json::to_string_pretty(&sample_requests()).unwrap() + "\n";
+            .join(format!("tests/fixtures/daemon-{name}-v{VERSION}.json"));
+        let encoded = serde_json::to_string_pretty(value).unwrap() + "\n";
         if std::env::var_os("RUGIX_UPDATE_FIXTURES").is_some() {
             std::fs::write(&path, &encoded).unwrap();
         }
         assert_eq!(encoded, std::fs::read_to_string(&path).unwrap());
-        let decoded: Vec<Request> = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(decoded.len(), sample_requests().len());
+        encoded
     }
 }
