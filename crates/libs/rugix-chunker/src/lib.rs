@@ -1,6 +1,10 @@
-//! Functionality for dividing byte streams into blocks.
+//! Division of byte streams into blocks.
+//!
+//! A [`ChunkerAlgorithm`] names a way of dividing content into blocks, such as
+//! `fixed-4` or `casync-64`. Its [`chunker`](ChunkerAlgorithm::chunker) scans a stream
+//! for block boundaries. Bundles and the store record the algorithm with the blocks, so
+//! the boundaries an algorithm produces for given content must never change.
 
-use std::error::Error;
 use std::str::FromStr;
 
 use byte_calc::ByteLen;
@@ -12,60 +16,44 @@ use serde::de::Unexpected;
 
 pub mod casync;
 
-#[derive(Debug)]
-pub struct InvalidOptionsError {
-    wrapped: Box<dyn Send + Error>,
-}
-
-impl std::fmt::Display for InvalidOptionsError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.wrapped.fmt(f)
-    }
-}
-
-impl Error for InvalidOptionsError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        Some(&*self.wrapped)
-    }
-}
-
-#[derive(Debug)]
-#[non_exhaustive]
+/// Error indicating an invalid chunker algorithm or invalid chunker options.
+#[derive(Debug, thiserror::Error)]
+#[error("invalid chunker algorithm: {reason}")]
 pub struct InvalidChunkerAlgorithmError {
     reason: &'static str,
 }
 
-impl std::fmt::Display for InvalidChunkerAlgorithmError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.reason)
+impl From<casync::errors::InvalidChunkerOptionsError> for InvalidChunkerAlgorithmError {
+    fn from(error: casync::errors::InvalidChunkerOptionsError) -> Self {
+        Self { reason: error.0 }
     }
 }
 
-impl Error for InvalidChunkerAlgorithmError {}
-
+/// Algorithm dividing content into blocks.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ChunkerAlgorithm {
+    /// Content-defined blocks compatible with Casync, of the given average size.
     Casync { avg_block_size_kib: u16 },
+    /// Blocks of the given fixed size.
     Fixed { block_size_kib: u16 },
 }
 
 impl ChunkerAlgorithm {
+    /// Whether the algorithm produces blocks of a fixed size.
     pub fn is_fixed(&self) -> bool {
         matches!(self, Self::Fixed { .. })
     }
 
-    pub fn chunker(&self) -> Result<AnyChunker, InvalidOptionsError> {
+    /// Create a chunker scanning for the block boundaries of this algorithm.
+    pub fn chunker(&self) -> Result<AnyChunker, InvalidChunkerAlgorithmError> {
         match self {
-            ChunkerAlgorithm::Casync { avg_block_size_kib } => Ok(AnyChunker::Casync(
-                casync::CasyncChunker::new(CasyncChunkerOptions::avg(NumBytes::kibibytes(
-                    (*avg_block_size_kib).into(),
-                )))
-                .map_err(|error| InvalidOptionsError {
-                    wrapped: Box::new(error),
-                })?,
-            )),
+            ChunkerAlgorithm::Casync { avg_block_size_kib } => {
+                Ok(AnyChunker::Casync(casync::CasyncChunker::new(
+                    CasyncChunkerOptions::avg(NumBytes::kibibytes((*avg_block_size_kib).into())),
+                )?))
+            }
             ChunkerAlgorithm::Fixed { block_size_kib } => Ok(AnyChunker::Fixed(
-                FixedSizeChunker::new(NumBytes::kibibytes((*block_size_kib).into())),
+                FixedSizeChunker::new(NumBytes::kibibytes((*block_size_kib).into()))?,
             )),
         }
     }
@@ -88,29 +76,34 @@ impl FromStr for ChunkerAlgorithm {
     type Err = InvalidChunkerAlgorithmError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        if let Some((kind, options)) = s.split_once('-') {
-            match kind {
-                "fixed" => Ok(Self::Fixed {
-                    block_size_kib: options.parse().map_err(|_| InvalidChunkerAlgorithmError {
-                        reason: "invalid options for fixed chunker",
-                    })?,
-                }),
-                "casync" => Ok(Self::Casync {
-                    avg_block_size_kib: options.parse().map_err(|_| {
-                        InvalidChunkerAlgorithmError {
-                            reason: "invalid options for casync chunker",
-                        }
-                    })?,
-                }),
-                _ => Err(InvalidChunkerAlgorithmError {
-                    reason: "invalid algorithm kind",
-                }),
-            }
-        } else {
-            Err(InvalidChunkerAlgorithmError {
-                reason: "missing `-` delimiter",
-            })
+        let algorithm = parse_algorithm(s)?;
+        algorithm.chunker()?;
+        Ok(algorithm)
+    }
+}
+
+/// Parse an algorithm without validating its options.
+fn parse_algorithm(s: &str) -> Result<ChunkerAlgorithm, InvalidChunkerAlgorithmError> {
+    if let Some((kind, options)) = s.split_once('-') {
+        match kind {
+            "fixed" => Ok(ChunkerAlgorithm::Fixed {
+                block_size_kib: options.parse().map_err(|_| InvalidChunkerAlgorithmError {
+                    reason: "invalid options for fixed chunker",
+                })?,
+            }),
+            "casync" => Ok(ChunkerAlgorithm::Casync {
+                avg_block_size_kib: options.parse().map_err(|_| InvalidChunkerAlgorithmError {
+                    reason: "invalid options for casync chunker",
+                })?,
+            }),
+            _ => Err(InvalidChunkerAlgorithmError {
+                reason: "invalid algorithm kind",
+            }),
         }
+    } else {
+        Err(InvalidChunkerAlgorithmError {
+            reason: "missing `-` delimiter",
+        })
     }
 }
 
@@ -137,9 +130,12 @@ impl<'de> Deserialize<'de> for ChunkerAlgorithm {
     }
 }
 
+/// Chunker of any [`ChunkerAlgorithm`].
 #[derive(Debug)]
 pub enum AnyChunker {
+    /// Chunker for fixed size blocks.
     Fixed(FixedSizeChunker),
+    /// Chunker for Casync-compatible blocks.
     Casync(CasyncChunker),
 }
 
@@ -192,12 +188,16 @@ pub struct FixedSizeChunker {
 
 impl FixedSizeChunker {
     /// Create a new fixed size chunker.
-    pub fn new(block_size: NumBytes) -> Self {
-        assert_ne!(block_size, 0, "block size must not be zero");
-        Self {
+    pub fn new(block_size: NumBytes) -> Result<Self, InvalidChunkerAlgorithmError> {
+        if block_size == 0 {
+            return Err(InvalidChunkerAlgorithmError {
+                reason: "block size must not be zero",
+            });
+        }
+        Ok(Self {
             block_size,
             remaining: block_size,
-        }
+        })
     }
 }
 
@@ -211,5 +211,112 @@ impl Chunker for FixedSizeChunker {
         } else {
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AnyChunker;
+    use super::Chunker;
+    use super::ChunkerAlgorithm;
+
+    /// Deterministic bytes that do not repeat.
+    fn content() -> Vec<u8> {
+        let mut state = 1u64;
+        (0..1 << 20)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                (state >> 56) as u8
+            })
+            .collect()
+    }
+
+    fn chunker(algorithm: &str) -> AnyChunker {
+        algorithm
+            .parse::<ChunkerAlgorithm>()
+            .unwrap()
+            .chunker()
+            .unwrap()
+    }
+
+    /// Verifies that block boundaries stay the same, as bundles and stores depend on
+    /// them.
+    #[test]
+    fn block_boundaries_are_stable() {
+        let content = content();
+        for (algorithm, count, first) in [
+            (
+                "casync-16",
+                65,
+                [4601, 16931, 11605, 55972, 17798, 17788, 27875, 6738],
+            ),
+            (
+                "casync-64",
+                17,
+                [18247, 136593, 60756, 51236, 40932, 18920, 169913, 49118],
+            ),
+            ("fixed-4", 256, [4096; 8]),
+        ] {
+            let sizes = chunker(algorithm)
+                .chunks(&content)
+                .map(<[u8]>::len)
+                .collect::<Vec<_>>();
+            assert_eq!(sizes.len(), count, "{algorithm}");
+            assert_eq!(sizes[..8], first, "{algorithm}");
+            assert_eq!(sizes.iter().sum::<usize>(), content.len(), "{algorithm}");
+        }
+    }
+
+    /// Verifies that scanning a stream piecewise finds the same boundaries as scanning it
+    /// at once.
+    #[test]
+    fn piecewise_scanning_finds_the_same_boundaries() {
+        let content = content();
+        for algorithm in ["casync-16", "fixed-4"] {
+            let expected = chunker(algorithm)
+                .chunks(&content)
+                .map(<[u8]>::len)
+                .collect::<Vec<_>>();
+            let mut chunker = chunker(algorithm);
+            let mut sizes = Vec::new();
+            let mut current = 0;
+            for mut piece in content.chunks(1000) {
+                while let Some(boundary) = chunker.scan(piece) {
+                    sizes.push(current + boundary);
+                    current = 0;
+                    piece = &piece[boundary..];
+                }
+                current += piece.len();
+            }
+            if current > 0 {
+                sizes.push(current);
+            }
+            assert_eq!(sizes, expected, "{algorithm}");
+        }
+    }
+
+    /// Verifies that malformed names and zero block sizes are rejected when parsing.
+    #[test]
+    fn invalid_algorithms_are_rejected() {
+        for algorithm in [
+            "fixed-0",
+            "casync-0",
+            "fixed",
+            "fixed-x",
+            "other-4",
+            "fixed-70000",
+        ] {
+            assert!(
+                algorithm.parse::<ChunkerAlgorithm>().is_err(),
+                "{algorithm}"
+            );
+        }
+        assert!(
+            ChunkerAlgorithm::Fixed { block_size_kib: 0 }
+                .chunker()
+                .is_err()
+        );
     }
 }

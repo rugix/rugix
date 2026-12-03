@@ -1604,6 +1604,7 @@ dependencies = [
  "serde",
  "si-crypto-hashes",
  "sidex",
+ "thiserror 2.0.18",
 ]
 
 [[package]]
