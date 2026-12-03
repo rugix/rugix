@@ -8,8 +8,8 @@ use indexmap::IndexMap;
 use reportify::bail;
 
 use crate::config::system::BootGroupConfig;
+use crate::error::SystemResult;
 
-use super::SystemResult;
 use super::slots::SlotIdx;
 use super::slots::SystemSlots;
 

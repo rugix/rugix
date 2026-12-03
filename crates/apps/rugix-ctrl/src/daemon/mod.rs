@@ -2,7 +2,7 @@
 
 use reportify::bail;
 
-use crate::system::SystemResult;
+use crate::error::SystemResult;
 
 pub(crate) mod client;
 mod config;

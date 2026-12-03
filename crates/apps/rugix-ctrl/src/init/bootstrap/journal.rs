@@ -15,7 +15,7 @@ use rugix_disk::PartitionType;
 use serde::Deserialize;
 use serde::Serialize;
 
-use crate::system::SystemResult;
+use crate::error::SystemResult;
 
 /// A bootstrap plan bound to a disk and configuration, with unfinished initialization
 /// work.

@@ -7,9 +7,6 @@ use std::io::Write;
 use std::path::Path;
 use std::process::Child;
 
-use crate::hooks::HooksLoader;
-use crate::hooks::RunOptions;
-use crate::slot_state::SlotState;
 use reportify::ErrorExt;
 use reportify::ResultExt;
 use reportify::bail;
@@ -27,6 +24,22 @@ use tracing::trace;
 use tracing::warn;
 use xscript::vars;
 
+use crate::error::SystemResult;
+use crate::hooks::HooksLoader;
+use crate::hooks::RunOptions;
+use crate::operations::EventSink;
+use crate::system::System;
+use crate::system::boot_groups::BootGroup;
+use crate::system::boot_groups::BootGroupIdx;
+use crate::system::overlay::overlay_dir;
+use crate::system::payload_db;
+use crate::system::payload_db::BlockProvider;
+use crate::system::slot_state::SlotState;
+use crate::system::slots::Slot;
+use crate::system::slots::SlotIdx;
+use crate::system::slots::SlotKind;
+use crate::system::slots::SystemSlots;
+
 use super::BufferedPipeTarget;
 use super::BundleInstallEvent;
 use super::BundleInstallOptions;
@@ -38,18 +51,6 @@ use super::enforce_bundle_component_policy;
 use super::report_compatibility_skip;
 use super::require_compatible_components;
 use super::run_compatibility_check;
-use crate::operations::EventSink;
-use crate::overlay::overlay_dir;
-use crate::payload_db;
-use crate::payload_db::BlockProvider;
-use crate::system::System;
-use crate::system::SystemResult;
-use crate::system::boot_groups::BootGroup;
-use crate::system::boot_groups::BootGroupIdx;
-use crate::system::slots::Slot;
-use crate::system::slots::SlotIdx;
-use crate::system::slots::SlotKind;
-use crate::system::slots::SystemSlots;
 
 pub(crate) fn install_payloads(
     system: &System,
@@ -749,12 +750,12 @@ mod tests {
     use crate::config::system::BootGroupConfig;
     use crate::config::system::FileSlotConfig;
     use crate::config::system::SlotConfig;
+    use crate::error::SystemResult;
     use crate::operations::EventSink;
     use crate::operations::install::BundleInstallEvent;
     use crate::operations::install::BundleInstallOptions;
     use crate::operations::install::SystemRebootMode;
     use crate::system::System;
-    use crate::system::SystemResult;
     use crate::system::boot_flows;
     use crate::system::boot_groups::BootGroups;
     use crate::system::slots::SystemSlots;

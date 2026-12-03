@@ -1,8 +1,9 @@
 //! Commands of the privileged daemon.
 
-use crate::daemon::client::DaemonClient;
-use crate::system::SystemResult;
 use reportify::ResultExt;
+
+use crate::daemon::client::DaemonClient;
+use crate::error::SystemResult;
 
 use super::*;
 

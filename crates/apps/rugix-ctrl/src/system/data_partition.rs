@@ -24,8 +24,7 @@ use crate::config::system::Luks2PassphraseDriverConfig;
 use crate::config::system::Luks2Tpm2DriverConfig;
 use crate::config::system::PartitionConfig;
 use crate::config::system::PlaintextExt4DriverConfig;
-
-use super::SystemResult;
+use crate::error::SystemResult;
 
 const DEFAULT_LABEL: &str = "data";
 const DEFAULT_MAPPER_NAME: &str = "rugix-data";

@@ -7,9 +7,9 @@ use reportify::ResultExt;
 use tracing::warn;
 
 use crate::config::state::StateConfig;
-use crate::system::SystemResult;
-use crate::utils::clear_flag;
-use crate::utils::set_flag_data;
+use crate::error::SystemResult;
+use crate::system::flags::clear_flag;
+use crate::system::flags::set_flag_data;
 
 /// The default directory with the configurations for state management.
 pub const STATE_CONFIG_DIR: &str = "/etc/rugix/state";

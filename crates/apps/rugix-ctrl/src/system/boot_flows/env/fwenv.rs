@@ -2,7 +2,6 @@
 //! `fw_setenv`.
 
 use hashbrown::HashMap;
-
 use reportify::ResultExt;
 use xscript::Run;
 use xscript::read_str;

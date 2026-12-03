@@ -5,7 +5,7 @@ use std::path::Path;
 
 use reportify::ResultExt;
 
-use crate::system::SystemResult;
+use crate::error::SystemResult;
 
 sidex::include_bundle! {
     #[allow(clippy::redundant_static_lifetimes, clippy::empty_docs)]

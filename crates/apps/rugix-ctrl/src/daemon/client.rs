@@ -6,6 +6,11 @@ use std::os::unix::net::UnixStream;
 use reportify::ResultExt;
 use reportify::bail;
 
+use crate::config::daemon::DaemonInfo;
+use crate::error::SystemResult;
+use crate::operations::EventSink;
+use crate::operations::Operation;
+
 use super::config::DaemonSettings;
 use super::protocol::DaemonOperation;
 use super::protocol::Request;
@@ -14,10 +19,6 @@ use super::protocol::decode_response;
 use super::protocol::finish_input;
 use super::protocol::read_response;
 use super::protocol::write_request;
-use crate::config::daemon::DaemonInfo;
-use crate::operations::EventSink;
-use crate::operations::Operation;
-use crate::system::SystemResult;
 
 /// Executes typed operations through the privileged daemon.
 pub(crate) struct DaemonClient {

@@ -1,4 +1,5 @@
-//! The system Rugix Ctrl manages: its configuration, slots, boot groups, and boot flow.
+//! The system Rugix Ctrl manages: its configuration, slots, boot groups, boot flow, and
+//! the state Rugix Ctrl keeps about them.
 //!
 //! [`System::initialize`] resolves the system from its configuration and the running
 //! root filesystem.
@@ -15,30 +16,30 @@ use reportify::Report;
 use reportify::ResultExt;
 use root::SystemRoot;
 use root::find_system_device;
+use rugix_disk::blkdev::BlockDevice;
 use slots::SlotKind;
 use slots::SystemSlots;
 use tracing::error;
 use tracing::warn;
 
-use rugix_disk::blkdev::BlockDevice;
-
 use crate::config::system::PartitionConfig;
 use crate::config::system::SystemConfig;
+use crate::error::SystemResult;
 
 pub mod boot_flows;
 pub mod boot_groups;
 pub mod config;
 pub mod data_partition;
+pub mod flags;
+pub mod info;
+pub mod overlay;
 pub mod partitions;
 pub mod paths;
+pub mod payload_db;
+pub mod process;
 pub mod root;
+pub mod slot_state;
 pub mod slots;
-
-reportify::new_whatever_type! {
-    pub SystemError
-}
-
-pub type SystemResult<T> = Result<T, Report<SystemError>>;
 
 pub struct System {
     pub config: SystemConfig,

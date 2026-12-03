@@ -24,10 +24,10 @@ use crate::config::bundle::BundlePayloadOutput;
 use crate::config::bundle::BundleSignatureOutput;
 use crate::config::bundle::BundleSlotDeliveryOutput;
 use crate::config::bundle::BundleUpdateTypeOutput;
+use crate::error::SystemResult;
 use crate::operations::install::BundleInput;
 use crate::operations::install::InstallSource;
 use crate::operations::install::with_bundle_source;
-use crate::system::SystemResult;
 
 /// Inspect metadata without consulting device configuration or verifying signatures.
 #[tracing::instrument(level = "debug", skip_all)]

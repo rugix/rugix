@@ -9,10 +9,6 @@ use tracing::error;
 use tracing::info;
 use tracing::warn;
 
-use super::EventSink;
-use super::NoEvent;
-use super::Operation;
-use super::local::ExecutionContext;
 use crate::apps::logs::LogQuery;
 use crate::apps::manager::AppManager;
 use crate::config::apps::AppConfiguration;
@@ -24,7 +20,12 @@ use crate::config::output::AppListEntryOutput;
 use crate::config::output::AppLogRecord;
 use crate::config::output::ComponentsCheckOutput;
 use crate::config::output::GenerationInfoOutput;
-use crate::system::SystemResult;
+use crate::error::SystemResult;
+
+use super::EventSink;
+use super::NoEvent;
+use super::Operation;
+use super::local::ExecutionContext;
 
 /// List installed applications.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]

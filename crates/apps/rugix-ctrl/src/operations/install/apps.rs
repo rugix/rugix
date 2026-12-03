@@ -6,6 +6,7 @@ use std::fs;
 use std::fs::File;
 use std::io;
 use std::io::Write;
+
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -40,10 +41,10 @@ use super::run_compatibility_check;
 use crate::apps::files::GenerationFiles;
 use crate::apps::manager::AppManager;
 use crate::config::config::Config;
+use crate::error::SystemResult;
 use crate::operations::EventSink;
-use crate::payload_db;
-use crate::payload_db::BlockProvider;
-use crate::system::SystemResult;
+use crate::system::payload_db;
+use crate::system::payload_db::BlockProvider;
 
 pub(crate) fn install_payloads(
     config: &Config,
@@ -650,7 +651,7 @@ mod tests {
     use crate::apps::files::GenerationFiles;
     use crate::apps::manager::AppManager;
     use crate::config::apps::AppsConfig;
-    use crate::payload_db::PayloadState;
+    use crate::system::payload_db::PayloadState;
 
     /// Verifies that a stored file of an earlier generation is copied out of the store
     /// as the seekable source of a delta payload.

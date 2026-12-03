@@ -15,9 +15,10 @@ use rugix_store::ObjectId;
 use rugix_store::RefName;
 use rugix_store::Store;
 
+use crate::system::payload_db::PayloadState;
+
 use super::AppsResult;
 use super::manager::AppManager;
-use crate::payload_db::PayloadState;
 
 /// Payload files of one app generation.
 pub struct GenerationFiles {

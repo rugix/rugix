@@ -5,6 +5,8 @@ use std::fmt::Debug;
 use std::fs::File;
 use std::io::Write;
 
+use self::env::fwenv::load_vars;
+use self::env::fwenv::set_vars;
 use custom::CustomBootFlow;
 use reportify::Report;
 use reportify::ResultExt;
@@ -13,13 +15,12 @@ use rugix_disk::PartitionTable;
 use tempfile::tempdir;
 use xscript::Run;
 
-use self::env::fwenv::load_vars;
-use self::env::fwenv::set_vars;
 use super::ConfigPartition;
 use super::System;
 use super::boot_groups::BootGroupIdx;
 use super::boot_groups::BootGroups;
 use super::slots::SlotIdx;
+
 pub use crate::config::system::BootFlowCapabilities;
 use crate::config::system::BootFlowConfig;
 use crate::system::boot_flows::mender::MenderGrub;
@@ -120,7 +121,7 @@ pub trait BootFlow: Debug {
     /// The default implementation performs a software-level Linux reboot.
     #[allow(unused_variables)]
     fn reboot(&self, system: &System) -> BootFlowResult<()> {
-        crate::utils::reboot().whatever("unable to reboot system")
+        crate::system::process::reboot().whatever("unable to reboot system")
     }
 }
 

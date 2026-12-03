@@ -22,6 +22,17 @@ use tracing::error;
 use tracing::info;
 use tracing::warn;
 
+use crate::config::config::Config;
+use crate::config::daemon::DaemonInfo;
+use crate::config::load_ctrl_config;
+use crate::error::SystemError;
+use crate::error::SystemResult;
+use crate::operations::EventSink;
+use crate::operations::Operation;
+use crate::operations::install::BundleInput;
+use crate::operations::install::InstallSource;
+use crate::operations::local::LocalExecutor;
+
 use super::config::DaemonSettings;
 use super::policy::AdmissionPolicy;
 use super::protocol::ErrorKind;
@@ -30,16 +41,6 @@ use super::protocol::read_request;
 use super::protocol::write_error;
 use super::protocol::write_event;
 use super::protocol::write_output;
-use crate::config::config::Config;
-use crate::config::daemon::DaemonInfo;
-use crate::config::load_ctrl_config;
-use crate::operations::EventSink;
-use crate::operations::Operation;
-use crate::operations::install::BundleInput;
-use crate::operations::install::InstallSource;
-use crate::operations::local::LocalExecutor;
-use crate::system::SystemError;
-use crate::system::SystemResult;
 
 /// Connections handled at the same time. Further clients are turned away.
 const MAX_CONNECTIONS: usize = 16;
@@ -461,7 +462,7 @@ mod tests {
 
     #[test]
     fn client_messages_leave_out_source_locations() {
-        let error = reportify::Report::<crate::system::SystemError>::whatever("operation failed");
+        let error = reportify::Report::<crate::error::SystemError>::whatever("operation failed");
         let message = client_message(&error);
         assert!(message.contains("operation failed"));
         assert!(!message.contains(file!()), "{message}");

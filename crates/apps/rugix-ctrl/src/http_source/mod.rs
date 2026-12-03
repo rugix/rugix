@@ -50,7 +50,7 @@ use ureq::Body;
 use ureq::http::Response;
 use ureq::unversioned::resolver::DefaultResolver;
 
-use crate::system::SystemResult;
+use crate::error::SystemResult;
 
 mod options;
 mod stats;

@@ -12,6 +12,7 @@ use serde::Deserialize;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::error::SystemResult;
 use crate::operations::Operation;
 use crate::operations::apps::ActivateApp;
 use crate::operations::apps::DeactivateApp;
@@ -33,7 +34,6 @@ use crate::operations::system::CheckComponents;
 use crate::operations::system::CommitSystem;
 use crate::operations::system::QuerySystem;
 use crate::operations::system::RebootSystem;
-use crate::system::SystemResult;
 
 const MAGIC: [u8; 4] = *b"RGXD";
 const VERSION: u16 = 1;
@@ -235,7 +235,7 @@ enum FrameKind {
 }
 
 impl TryFrom<u8> for FrameKind {
-    type Error = reportify::Report<crate::system::SystemError>;
+    type Error = reportify::Report<crate::error::SystemError>;
 
     fn try_from(value: u8) -> Result<Self, Self::Error> {
         match value {

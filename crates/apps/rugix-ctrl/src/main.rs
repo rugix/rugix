@@ -6,27 +6,22 @@
 mod apps;
 mod bundle;
 mod cli;
-mod component_format;
 mod components;
 mod config;
 mod daemon;
+mod error;
 mod hooks;
 mod http;
 mod http_source;
 mod init;
 mod operations;
-mod overlay;
-mod payload_db;
-mod slot_state;
 mod state;
 mod store;
 mod system;
-mod system_state;
-mod utils;
 
 fn main() {
     http::setup();
-    let result = if utils::is_init_process() {
+    let result = if system::process::is_init_process() {
         init::main()
     } else {
         cli::main()

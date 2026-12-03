@@ -6,14 +6,14 @@ use std::sync::Mutex;
 
 use reportify::bail;
 use reportify::whatever;
+use rugix_disk::blkdev::BlockDevice;
 use tracing::warn;
 
 use crate::config::system::BlockSlotConfig;
 use crate::config::system::SlotConfig;
+use crate::error::SystemResult;
 
-use super::SystemResult;
 use super::root::SystemRoot;
-use rugix_disk::blkdev::BlockDevice;
 
 /// Unique index of a slot of a system.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

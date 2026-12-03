@@ -2,12 +2,13 @@
 
 use reportify::ResultExt;
 
-use super::EventSink;
-use super::Operation;
 use crate::apps::config::load_apps_config;
 use crate::apps::manager::AppManager;
 use crate::config::config::Config;
-use crate::system::SystemResult;
+use crate::error::SystemResult;
+
+use super::EventSink;
+use super::Operation;
 
 /// Dependencies available to host-side operation implementations.
 pub struct ExecutionContext<'a> {

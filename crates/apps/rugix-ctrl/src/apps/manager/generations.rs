@@ -12,7 +12,7 @@ use crate::apps::AppsResult;
 use crate::apps::files::GenerationFiles;
 use crate::apps::manifest;
 use crate::config::apps::AppGeneration;
-use crate::payload_db::PayloadState;
+use crate::system::payload_db::PayloadState;
 
 use super::AppLock;
 use super::AppManager;

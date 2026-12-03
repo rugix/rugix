@@ -11,7 +11,7 @@ use reportify::bail;
 use crate::config::daemon::DaemonConfig;
 use crate::config::daemon::DaemonFeatureInfo;
 use crate::config::daemon::DaemonInfo;
-use crate::system::SystemResult;
+use crate::error::SystemResult;
 
 const DAEMON_CONFIG_PATH: &str = "/etc/rugix/daemon.toml";
 const DEFAULT_SOCKET_PATH: &str = "/run/rugix/ctrl.sock";

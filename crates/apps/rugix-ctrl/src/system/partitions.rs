@@ -6,17 +6,17 @@ use std::sync::Mutex;
 
 use reportify::ResultExt;
 use reportify::bail;
+use rugix_disk::blkdev::BlockDevice;
 use tracing::error;
 use tracing::warn;
 use xscript::Run;
 use xscript::run;
 
 use crate::config::system::PartitionConfig;
+use crate::error::SystemResult;
 
-use super::SystemResult;
 use super::paths;
 use super::root::SystemRoot;
-use rugix_disk::blkdev::BlockDevice;
 
 /// Resolve the data partition block device.
 pub fn resolve_data_partition(

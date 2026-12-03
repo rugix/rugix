@@ -1,10 +1,10 @@
 //! Commands managing the state and data partition.
 
+use crate::error::SystemResult;
 use crate::operations::state::FactoryReset;
 use crate::state::clear_state_flag;
 use crate::state::create_state_runtime_directory;
 use crate::state::set_state_flag;
-use crate::system::SystemResult;
 
 use super::*;
 

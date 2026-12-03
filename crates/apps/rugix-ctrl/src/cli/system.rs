@@ -1,27 +1,29 @@
 //! Commands inspecting and managing the system, its slots, and its boot flow.
 
-use crate::config::output::BlockDeviceInfo;
-use crate::operations::system::CheckComponents;
-use crate::operations::system::CommitSystem;
-use crate::operations::system::QuerySystem;
-use crate::operations::system::RebootSystem;
-use crate::payload_db::{self};
-use crate::system::System;
-use crate::system::SystemResult;
-use crate::system::slots::SlotKind;
-use crate::utils::DEFERRED_SPARE_REBOOT_FLAG;
-use crate::utils::clear_flag;
-use crate::utils::set_flag;
+use std::fs::File;
+use std::io::Read;
+
 use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
 use rugix_disk::blkdev::BlockDevice;
 use rugix_disk::blkdev::find_block_device;
 use rugix_fs::mount::is_mount_point;
-use std::fs::File;
-use std::io::Read;
 use tracing::debug;
 use tracing::info;
+
+use crate::config::output::BlockDeviceInfo;
+use crate::error::SystemResult;
+use crate::operations::system::CheckComponents;
+use crate::operations::system::CommitSystem;
+use crate::operations::system::QuerySystem;
+use crate::operations::system::RebootSystem;
+use crate::system::System;
+use crate::system::flags::DEFERRED_SPARE_REBOOT_FLAG;
+use crate::system::flags::clear_flag;
+use crate::system::flags::set_flag;
+use crate::system::payload_db::{self};
+use crate::system::slots::SlotKind;
 
 use super::*;
 

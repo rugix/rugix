@@ -1,7 +1,17 @@
 //! Commands managing apps.
 
+use std::fs::{self};
+use std::io::Read;
+use std::io::{self};
+
+use reportify::ResultExt;
+use reportify::bail;
+use rugix_fs::path::ValidatedRelativePath;
+use tracing::info;
+
 use crate::apps::logs::LogQuery;
 use crate::config::output::AppFileOutput;
+use crate::error::SystemResult;
 use crate::operations::apps::ActivateApp;
 use crate::operations::apps::DeactivateApp;
 use crate::operations::apps::GarbageCollectApps;
@@ -18,15 +28,7 @@ use crate::operations::apps::StopApp;
 use crate::operations::install::BundleInstallOptions;
 use crate::operations::install::InstallBundle;
 use crate::operations::install::InstallTarget;
-use crate::payload_db::{self};
-use crate::system::SystemResult;
-use reportify::ResultExt;
-use reportify::bail;
-use rugix_fs::path::ValidatedRelativePath;
-use std::fs::{self};
-use std::io::Read;
-use std::io::{self};
-use tracing::info;
+use crate::system::payload_db::{self};
 
 use super::*;
 

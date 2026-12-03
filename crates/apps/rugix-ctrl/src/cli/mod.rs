@@ -8,6 +8,10 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use clap::Parser;
+use reportify::ResultExt;
+use reportify::bail;
+use reportify::whatever;
 use rugix_cli::StatusSegment;
 use rugix_cli::widgets::ProgressBar;
 use rugix_cli::widgets::ProgressSpinner;
@@ -19,17 +23,10 @@ use crate::config::events::CompatibilityCheckSkippedEvent;
 use crate::config::events::Event;
 use crate::config::events::UpdateProgressEvent;
 use crate::config::load_ctrl_config;
-use crate::system::System;
-use crate::system::SystemResult;
-use crate::system::boot_groups::BootGroupIdx;
-use clap::Parser;
-use reportify::ResultExt;
-use reportify::bail;
-use reportify::whatever;
-
 use crate::config::output::AppLogRecord;
 use crate::daemon::DaemonOperation;
 use crate::daemon::client::DaemonClient;
+use crate::error::SystemResult;
 use crate::http_source::HttpFetchConfig;
 use crate::http_source::RetryConfig;
 use crate::operations::EventSink;
@@ -42,13 +39,16 @@ use crate::operations::install::InstallSource;
 use crate::operations::install::ProgressCursors;
 use crate::operations::install::SystemRebootMode;
 use crate::operations::local::LocalExecutor;
-use crate::utils::lock_update;
-use crate::utils::reboot;
+use crate::system::System;
+use crate::system::boot_groups::BootGroupIdx;
+use crate::system::process::lock_update;
+use crate::system::process::reboot;
 
 mod apps;
 mod args;
 mod daemon;
 mod state;
+mod store;
 mod system;
 mod update;
 
@@ -69,7 +69,7 @@ pub fn main() -> SystemResult<()> {
         }
         Command::System(sys_cmd) => system::run(sys_cmd)?,
         Command::Components(cmd) => system::run_components(cmd)?,
-        Command::Store(command) => crate::store::run_command(command)?,
+        Command::Store(command) => store::run(command)?,
         Command::Data(cmd) => state::run_data(cmd)?,
         Command::Unstable(command) => system::run_unstable(command)?,
         Command::Slots(slots_command) => system::run_slots(slots_command)?,

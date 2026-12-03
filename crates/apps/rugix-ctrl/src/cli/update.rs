@@ -1,9 +1,9 @@
 //! Commands installing updates.
 
+use crate::error::SystemResult;
 use crate::operations::install::BundleInstallOptions;
 use crate::operations::install::InstallBundle;
 use crate::operations::install::InstallTarget;
-use crate::system::SystemResult;
 
 use super::*;
 
