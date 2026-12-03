@@ -213,7 +213,7 @@ impl ObjectWriter {
                 .find_chunk(self.algorithm, hash)
                 .ok_or_else(|| whatever!("chunk at offset {offset} is missing"))?,
         };
-        chunk::read(&path, compression, self.algorithm, hash)
+        chunk::read(&path, compression, self.algorithm, hash, self.sizes[chunk])
     }
 }
 

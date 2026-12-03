@@ -136,13 +136,8 @@ pub(crate) fn verify(layout: &Layout) -> StoreResult<Vec<String>> {
                 ));
                 continue;
             };
-            match chunk::read(&path, compression, algorithm, hash) {
-                Ok(data) if data.len() as u64 == u64::from(size) => {}
-                Ok(_) => problems.push(format!(
-                    "ref {name}: chunk {} has an unexpected size",
-                    hex::encode(hash)
-                )),
-                Err(error) => problems.push(format!("ref {name}: {error}")),
+            if let Err(error) = chunk::read(&path, compression, algorithm, hash, size) {
+                problems.push(format!("ref {name}: {error}"));
             }
         }
     }

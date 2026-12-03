@@ -42,14 +42,8 @@ impl ObjectReader {
                 format!("chunk {} is missing", hex::encode(hash)),
             )
         })?;
-        let data = chunk::read(&path, compression, algorithm, hash)
+        let data = chunk::read(&path, compression, algorithm, hash, size)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
-        if data.len() as u64 != u64::from(size) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("chunk {} has an unexpected size", hex::encode(hash)),
-            ));
-        }
         self.buffer = data;
         self.position = 0;
         self.next_chunk += 1;

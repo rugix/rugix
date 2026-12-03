@@ -1,6 +1,7 @@
 //! Compression, decompression, and verification of chunk content.
 
 use std::fs;
+use std::io::Read;
 use std::path::Path;
 
 use reportify::ResultExt;
@@ -17,9 +18,6 @@ use crate::StoreResult;
 // Preset 1 needs about 10 MiB and compresses container images within 5% of preset 6.
 const COMPRESSION_LEVEL: u8 = 1;
 
-/// Largest chunk content, as objects record chunk sizes as 32-bit integers.
-const MAX_CHUNK_SIZE: usize = u32::MAX as usize;
-
 /// Compress chunk content, keeping it uncompressed if compression does not help.
 pub(crate) fn compress(data: &[u8]) -> StoreResult<(Vec<u8>, Option<CompressionFormat>)> {
     let compressed =
@@ -31,19 +29,36 @@ pub(crate) fn compress(data: &[u8]) -> StoreResult<(Vec<u8>, Option<CompressionF
     }
 }
 
-/// Read a chunk file and check that its content has the expected hash.
+/// Read a chunk file and check that its content has the expected size and hash.
+///
+/// Neither the stored nor the decompressed content may exceed `size`, so a damaged
+/// chunk file cannot make the reader allocate more than the object declares.
 pub(crate) fn read(
     path: &Path,
     compression: Option<CompressionFormat>,
     algorithm: HashAlgorithm,
     hash: &[u8],
+    size: u32,
 ) -> StoreResult<Vec<u8>> {
-    let stored = fs::read(path).whatever_with(|_| format!("unable to read chunk {path:?}"))?;
+    let size = size as usize;
+    let mut file =
+        fs::File::open(path).whatever_with(|_| format!("unable to open chunk {path:?}"))?;
+    let mut stored = Vec::new();
+    (&mut file)
+        .take(size as u64 + 1)
+        .read_to_end(&mut stored)
+        .whatever_with(|_| format!("unable to read chunk {path:?}"))?;
+    if stored.len() > size {
+        bail!("chunk {path:?} is larger than its declared size");
+    }
     let data = match compression {
-        Some(format) => compression::decompress(format, &stored, MAX_CHUNK_SIZE)
+        Some(format) => compression::decompress(format, &stored, size)
             .whatever_with(|_| format!("unable to decompress chunk {path:?}"))?,
         None => stored,
     };
+    if data.len() != size {
+        bail!("chunk {path:?} has an unexpected size");
+    }
     if algorithm.hash::<Box<[u8]>>(&data).raw() != hash {
         bail!("chunk {path:?} does not match its hash");
     }

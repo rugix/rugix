@@ -354,8 +354,7 @@ fn read_local(block: &StoredBlock) -> BundleResult<Vec<u8>> {
     let mut file = File::open(&block.file).whatever("unable to open stored block")?;
     file.seek(SeekFrom::Start(block.offset.raw))
         .whatever("unable to seek stored block")?;
-    let size = usize::try_from(block.size.raw).whatever("stored block does not fit into memory")?;
-    let mut data = vec![0; size];
+    let mut data = vec![0; encoded_block_size(&(0..block.size.raw))?];
     std::io::Read::read_exact(&mut file, &mut data).whatever("unable to read stored block")?;
     Ok(decode(block.compression, data)?.0)
 }
