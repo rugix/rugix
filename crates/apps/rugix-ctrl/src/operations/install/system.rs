@@ -7,10 +7,10 @@ use std::io::Write;
 use std::path::Path;
 use std::process::Child;
 
-use reportify::bail;
-use reportify::whatever;
 use reportify::ErrorExt;
 use reportify::ResultExt;
+use reportify::bail;
+use reportify::whatever;
 use rugix_bundle::format;
 use rugix_bundle::reader::BundleProgress;
 use rugix_bundle::reader::BundleReader;
@@ -27,10 +27,6 @@ use tracing::trace;
 use tracing::warn;
 use xscript::vars;
 
-use super::enforce_bundle_component_policy;
-use super::report_compatibility_skip;
-use super::require_compatible_components;
-use super::run_compatibility_check;
 use super::BufferedPipeTarget;
 use super::BundleInstallEvent;
 use super::BundleInstallOptions;
@@ -38,18 +34,22 @@ use super::BundleKind;
 use super::HashWriter;
 use super::ProgressCursors;
 use super::SystemRebootMode;
+use super::enforce_bundle_component_policy;
+use super::report_compatibility_skip;
+use super::require_compatible_components;
+use super::run_compatibility_check;
 use crate::operations::EventSink;
 use crate::overlay::overlay_dir;
 use crate::payload_db;
 use crate::payload_db::BlockProvider;
+use crate::system::System;
+use crate::system::SystemResult;
 use crate::system::boot_groups::BootGroup;
 use crate::system::boot_groups::BootGroupIdx;
 use crate::system::slots::Slot;
 use crate::system::slots::SlotIdx;
 use crate::system::slots::SlotKind;
 use crate::system::slots::SystemSlots;
-use crate::system::System;
-use crate::system::SystemResult;
 
 pub(crate) fn install_payloads(
     system: &System,
@@ -86,10 +86,8 @@ pub(crate) fn install_payloads(
                 .whatever("error running `pre-update` hooks")
         },
         || {
-            if !keep_overlay {
-                if let Some(boot_group) = &boot_group {
-                    clear_target_overlay(&overlay_dir(boot_group.1))?;
-                }
+            if !keep_overlay && let Some(boot_group) = &boot_group {
+                clear_target_overlay(&overlay_dir(boot_group.1))?;
             }
             Ok(())
         },
@@ -747,28 +745,28 @@ mod tests {
     use si_crypto_hashes::HashDigest;
     use tempfile::TempDir;
 
+    use super::PayloadDelivery;
+    use super::SystemPayloadDestination;
     use super::auto_index_enabled;
     use super::clear_target_overlay_with;
     use super::finalize_payload_and_record;
     use super::install_payloads;
     use super::preflight_system_deliveries;
     use super::prepare_system_update;
-    use super::PayloadDelivery;
-    use super::SystemPayloadDestination;
     use crate::config::config::Config;
     use crate::config::system::BlockSlotConfig;
     use crate::config::system::BootGroupConfig;
     use crate::config::system::FileSlotConfig;
     use crate::config::system::SlotConfig;
+    use crate::operations::EventSink;
     use crate::operations::install::BundleInstallEvent;
     use crate::operations::install::BundleInstallOptions;
     use crate::operations::install::SystemRebootMode;
-    use crate::operations::EventSink;
+    use crate::system::System;
+    use crate::system::SystemResult;
     use crate::system::boot_flows;
     use crate::system::boot_groups::BootGroups;
     use crate::system::slots::SystemSlots;
-    use crate::system::System;
-    use crate::system::SystemResult;
 
     struct IgnoreEvents;
 
@@ -966,13 +964,15 @@ mod tests {
         );
 
         let slots = file_slots(&["target"]);
-        assert!(preflight_system_deliveries(
-            true,
-            &[slot_delivery("target"), slot_delivery("target")],
-            &slots,
-            None
-        )
-        .is_err());
+        assert!(
+            preflight_system_deliveries(
+                true,
+                &[slot_delivery("target"), slot_delivery("target")],
+                &slots,
+                None
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -1035,14 +1035,16 @@ mod tests {
     #[test]
     fn overlay_cleanup_ignores_only_missing_directories() {
         let path = Path::new("/test/overlay");
-        assert!(clear_target_overlay_with(path, |_| {
-            Err(io::Error::from(io::ErrorKind::NotFound))
-        })
-        .is_ok());
-        assert!(clear_target_overlay_with(path, |_| {
-            Err(io::Error::from(io::ErrorKind::PermissionDenied))
-        })
-        .is_err());
+        assert!(
+            clear_target_overlay_with(path, |_| { Err(io::Error::from(io::ErrorKind::NotFound)) })
+                .is_ok()
+        );
+        assert!(
+            clear_target_overlay_with(path, |_| {
+                Err(io::Error::from(io::ErrorKind::PermissionDenied))
+            })
+            .is_err()
+        );
     }
 
     #[test]

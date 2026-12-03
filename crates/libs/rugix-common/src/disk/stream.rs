@@ -7,8 +7,8 @@ use std::io::{self};
 
 use thiserror::Error;
 
-use super::gpt::Guid;
 use super::PartitionType;
+use super::gpt::Guid;
 
 /// Standard sector size is 512 bytes.
 const SECTOR_SIZE: usize = 512;

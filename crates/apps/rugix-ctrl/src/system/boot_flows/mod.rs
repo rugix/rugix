@@ -6,20 +6,20 @@ use std::fs::File;
 use std::io::Write;
 
 use custom::CustomBootFlow;
-use reportify::bail;
 use reportify::Report;
 use reportify::ResultExt;
+use reportify::bail;
 use rugix_common::disk::PartitionTable;
 use serde::Deserialize;
 use serde::Serialize;
 use tempfile::tempdir;
 use xscript::Run;
 
+use super::ConfigPartition;
+use super::System;
 use super::boot_groups::BootGroupIdx;
 use super::boot_groups::BootGroups;
 use super::slots::SlotIdx;
-use super::ConfigPartition;
-use super::System;
 use crate::boot::fwenv::load_vars;
 use crate::boot::fwenv::set_vars;
 pub use crate::config::system::BootFlowCapabilities;
@@ -29,12 +29,12 @@ use crate::system::boot_flows::mender::MenderUboot;
 use crate::system::boot_flows::rauc::RaucGrub;
 use crate::system::boot_flows::rauc::RaucUboot;
 use crate::system::slots::SlotKind;
+use rugix_common::boot::grub::RUGIX_BOOTPART;
 use rugix_common::boot::grub::load_grub_env;
 use rugix_common::boot::grub::write_with_hash;
-use rugix_common::boot::grub::RUGIX_BOOTPART;
-use rugix_common::boot::tryboot::AutobootSection;
 use rugix_common::boot::tryboot::AUTOBOOT_A;
 use rugix_common::boot::tryboot::AUTOBOOT_B;
+use rugix_common::boot::tryboot::AutobootSection;
 use rugix_common::boot::tryboot::{self};
 use rugix_common::boot::uboot::UBootEnv;
 use rugix_common::grub_patch_env_with_init_overwrite;
@@ -710,12 +710,12 @@ impl BootFlow for GrubEfi {
 
 #[cfg(test)]
 mod tests {
-    use rugix_common::disk::gpt::Guid;
     use rugix_common::disk::DiskId;
     use rugix_common::disk::NumBlocks;
     use rugix_common::disk::Partition;
     use rugix_common::disk::PartitionTable;
     use rugix_common::disk::PartitionType;
+    use rugix_common::disk::gpt::Guid;
 
     use super::from_config;
     use super::require_gpt_partition_uuid;
@@ -729,9 +729,9 @@ mod tests {
     use crate::config::system::PartitionConfig;
     use crate::config::system::RpiBootFlowConfig;
     use crate::config::system::SlotConfig;
+    use crate::system::ConfigPartition;
     use crate::system::boot_groups::BootGroups;
     use crate::system::slots::SystemSlots;
-    use crate::system::ConfigPartition;
 
     fn test_groups(count: usize) -> (SystemSlots, BootGroups) {
         let slot_config = (0..count)
@@ -793,12 +793,14 @@ mod tests {
     #[test]
     fn invalid_explicit_boot_flow_is_still_an_error() {
         let (_, groups) = test_groups(1);
-        assert!(from_config(
-            Some(&BootFlowConfig::RpiTryboot(RpiBootFlowConfig::new())),
-            None,
-            &groups
-        )
-        .is_err());
+        assert!(
+            from_config(
+                Some(&BootFlowConfig::RpiTryboot(RpiBootFlowConfig::new())),
+                None,
+                &groups
+            )
+            .is_err()
+        );
     }
 
     #[test]

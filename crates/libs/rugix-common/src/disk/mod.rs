@@ -4,17 +4,17 @@
 use std::path::Path;
 
 use rand::RngExt;
-use reportify::bail;
 use reportify::Report;
+use reportify::bail;
 use serde::Deserialize;
 use serde::Serialize;
 use thiserror::Error;
 
-use self::gpt::Guid;
 use self::gpt::GUID_STRING_LENGTH;
+use self::gpt::Guid;
 use crate::partitions::DiskError;
-use crate::utils::ascii_numbers::parse_ascii_decimal_digit;
 use crate::utils::ascii_numbers::Case;
+use crate::utils::ascii_numbers::parse_ascii_decimal_digit;
 use crate::utils::units::NumBytes;
 use crate::utils::units::Quantity;
 use crate::utils::units::Unit;

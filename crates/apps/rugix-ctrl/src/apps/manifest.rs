@@ -8,15 +8,15 @@
 use std::fs;
 use std::path::Path;
 
-use reportify::bail;
 use reportify::ResultExt;
-use rugix_bundle::manifest::AppManifest;
+use reportify::bail;
 use rugix_bundle::manifest::APP_MANIFEST_FORMAT_VERSION;
+use rugix_bundle::manifest::AppManifest;
 use tracing::warn;
 
+use super::AppsResult;
 use super::configuration;
 use super::orchestrators;
-use super::AppsResult;
 
 /// Path of the app manifest relative to a generation directory.
 const MANIFEST_PATH: &str = "app.toml";

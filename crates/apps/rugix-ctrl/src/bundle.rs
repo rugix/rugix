@@ -1,7 +1,7 @@
 //! Inspect bundle metadata from files, forward streams, or HTTP without installing it.
 
-use reportify::bail;
 use reportify::ResultExt;
+use reportify::bail;
 use rugix_bundle::format;
 use rugix_bundle::format::decode::decode_slice;
 use rugix_bundle::reader::BundleReader;
@@ -24,9 +24,9 @@ use crate::config::bundle::BundlePayloadOutput;
 use crate::config::bundle::BundleSignatureOutput;
 use crate::config::bundle::BundleSlotDeliveryOutput;
 use crate::config::bundle::BundleUpdateTypeOutput;
-use crate::operations::install::with_bundle_source;
 use crate::operations::install::BundleInput;
 use crate::operations::install::InstallSource;
+use crate::operations::install::with_bundle_source;
 use crate::system::SystemResult;
 
 /// Inspect metadata without consulting device configuration or verifying signatures.
@@ -171,7 +171,7 @@ fn signature_output(reader: &BundleReader, bytes: &[u8]) -> BundleSignatureOutpu
         Ok(inspection) => inspection,
         Err(error) => {
             return BundleSignatureOutput::new(Default::default())
-                .with_error(Some(error.to_string().into()))
+                .with_error(Some(error.to_string().into()));
         }
     };
     let mut errors = inspection.errors;

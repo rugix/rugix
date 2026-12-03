@@ -16,15 +16,15 @@ use std::os::fd::AsFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::time::Duration;
 
-use nix::poll::poll;
 use nix::poll::PollFd;
 use nix::poll::PollFlags;
 use nix::poll::PollTimeout;
+use nix::poll::poll;
+use nix::sys::termios::SetArg;
+use nix::sys::termios::Termios;
 use nix::sys::termios::cfmakeraw;
 use nix::sys::termios::tcgetattr;
 use nix::sys::termios::tcsetattr;
-use nix::sys::termios::SetArg;
-use nix::sys::termios::Termios;
 use reportify::ResultExt;
 use tracing::warn;
 

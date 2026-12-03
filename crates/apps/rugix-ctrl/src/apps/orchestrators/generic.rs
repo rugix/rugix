@@ -8,10 +8,10 @@ use tracing::info;
 use super::AppContext;
 use super::AppStatus;
 use super::Orchestrator;
+use crate::apps::AppsResult;
 use crate::apps::logs::LogQuery;
 use crate::apps::logs::LogSource;
 use crate::apps::logs::LogSourceFormat;
-use crate::apps::AppsResult;
 
 /// Generic orchestrator delegating lifecycle operations to an `orchestrator` script.
 pub struct Generic;

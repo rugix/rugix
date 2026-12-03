@@ -29,22 +29,22 @@ use std::path::Path;
 use std::str::FromStr;
 
 use hashbrown::HashMap;
-use reportify::bail;
 use reportify::ResultExt;
+use reportify::bail;
+use rugix_common::boot::grub::GrubEnv;
 use rugix_common::boot::grub::load_grub_env;
 use rugix_common::boot::grub::save_grub_env;
-use rugix_common::boot::grub::GrubEnv;
 use tracing::error;
 use tracing::warn;
 
 use crate::boot::fwenv::load_vars;
 use crate::boot::fwenv::set_vars;
 use crate::config::system::MenderBootFlowConfig;
+use crate::system::System;
 use crate::system::boot_flows::BootFlow;
 use crate::system::boot_flows::BootFlowResult;
 use crate::system::boot_groups::BootGroupIdx;
 use crate::system::boot_groups::BootGroups;
-use crate::system::System;
 
 #[derive(Debug)]
 struct MenderBootFlow {
@@ -270,27 +270,27 @@ fn mender_load_grub_env(system: &System, boot_root: &Path) -> BootFlowResult<Gru
         } else {
             None
         };
-        if !primary_ok {
-            if let Err(error) = repair_mender_grub_env(
+        if !primary_ok
+            && let Err(error) = repair_mender_grub_env(
                 boot_root,
                 &boot_env,
                 MENDER_GRUB_LOCK1,
                 MENDER_GRUB_LOCK1_SHA256,
                 MENDER_GRUB_ENV1,
-            ) {
-                warn!(?error, "unable to repair primary Mender GRUB environment");
-            }
+            )
+        {
+            warn!(?error, "unable to repair primary Mender GRUB environment");
         }
-        if !secondary_ok {
-            if let Err(error) = repair_mender_grub_env(
+        if !secondary_ok
+            && let Err(error) = repair_mender_grub_env(
                 boot_root,
                 &boot_env,
                 MENDER_GRUB_LOCK2,
                 MENDER_GRUB_LOCK2_SHA256,
                 MENDER_GRUB_ENV2,
-            ) {
-                warn!(?error, "unable to repair secondary Mender GRUB environment");
-            }
+            )
+        {
+            warn!(?error, "unable to repair secondary Mender GRUB environment");
         }
     }
     Ok(boot_env)
@@ -472,11 +472,11 @@ impl BootFlow for MenderUboot {
 
 #[cfg(test)]
 mod tests {
+    use super::MenderGroup;
     use super::mender_default_group;
     use super::mender_save_grub_env;
     use super::mender_state_values;
     use super::validate_mender_layout;
-    use super::MenderGroup;
 
     #[test]
     fn default_group_covers_stable_trial_commit_and_rollback_states() {

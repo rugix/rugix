@@ -1,11 +1,11 @@
 use std::path::PathBuf;
 
-use reportify::bail;
 use reportify::ResultExt;
+use reportify::bail;
 use serde::Deserialize;
 use serde::Serialize;
-use xscript::read_str;
 use xscript::Run;
+use xscript::read_str;
 
 use tracing::debug;
 use tracing::error;
@@ -192,9 +192,9 @@ mod tests {
     use crate::config::system::BootGroupConfig;
     use crate::config::system::FileSlotConfig;
     use crate::config::system::SlotConfig;
+    use crate::system::System;
     use crate::system::boot_groups::BootGroups;
     use crate::system::slots::SystemSlots;
-    use crate::system::System;
 
     fn test_system(active_name: &str, controller: &Path) -> System {
         let slot_config = ["a", "b"]

@@ -7,8 +7,8 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use reportify::ensure;
 use reportify::ResultExt;
+use reportify::ensure;
 use rugix_common::disk::Partition;
 use rugix_common::disk::PartitionTable;
 use rugix_common::disk::PartitionType;

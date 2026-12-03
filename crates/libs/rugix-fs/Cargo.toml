@@ -1,7 +1,7 @@
 [package]
 name = "rugix-fs"
 description = "Abortable, blocking filesystem APIs with good error reporting."
-edition = "2021"
+edition = "2024"
 authors.workspace = true
 version.workspace = true
 license.workspace = true

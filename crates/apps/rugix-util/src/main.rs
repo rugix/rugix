@@ -11,14 +11,14 @@ use reportify::Report;
 use reportify::ResultExt;
 use rugix_common::boot::grub::grub_envblk_decode;
 use rugix_common::boot::grub::grub_envblk_encode;
+use rugix_common::disk::PartitionTable;
 use rugix_common::disk::blkdev::is_block_device;
 use rugix_common::disk::blkpg::update_kernel_partitions;
 use rugix_common::disk::repart;
 use rugix_common::disk::stream::ImgStream;
-use rugix_common::disk::PartitionTable;
 use rugix_common::maybe_compressed::MaybeCompressed;
-use xscript::run;
 use xscript::Run;
+use xscript::run;
 
 reportify::new_whatever_type! {
     RugixUtilError
@@ -81,11 +81,11 @@ fn main() -> Result<(), Report<RugixUtilError>> {
                 .whatever("unable to get next partition")?
             {
                 println!("{partition_idx}  {}", partition.entry());
-                if let Some(partitions) = &partitions {
-                    if !partitions.contains(&partition_idx) {
-                        partition_idx += 1;
-                        continue;
-                    }
+                if let Some(partitions) = &partitions
+                    && !partitions.contains(&partition_idx)
+                {
+                    partition_idx += 1;
+                    continue;
                 }
                 let mut partition_file = fs::File::create(&format!("p{partition_idx}.part.img"))
                     .whatever("unable to create partition file")?;

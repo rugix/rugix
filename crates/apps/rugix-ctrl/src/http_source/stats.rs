@@ -2,9 +2,9 @@
 
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::sync::Mutex;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
-use std::sync::Mutex;
 
 use byte_calc::NumBytes;
 
@@ -47,12 +47,12 @@ impl Counters {
             .expect("coverage is only locked around infallible interval operations");
         let mut start = range.start;
         let mut end = range.end;
-        if let Some((&previous_start, &previous_end)) = coverage.range(..=start).next_back() {
-            if previous_end >= start {
-                start = previous_start;
-                end = end.max(previous_end);
-                coverage.remove(&previous_start);
-            }
+        if let Some((&previous_start, &previous_end)) = coverage.range(..=start).next_back()
+            && previous_end >= start
+        {
+            start = previous_start;
+            end = end.max(previous_end);
+            coverage.remove(&previous_start);
         }
         while let Some((&next_start, &next_end)) = coverage.range(start..).next() {
             if next_start > end {

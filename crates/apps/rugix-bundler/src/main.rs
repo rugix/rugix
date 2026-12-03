@@ -10,10 +10,11 @@ use clap::Parser;
 use clap::Subcommand;
 use clap::ValueEnum;
 
-use cms::cert::x509::der::oid::db::rfc5911::ID_SIGNED_DATA;
 use cms::cert::x509::der::Decode;
-use reportify::bail;
+use cms::cert::x509::der::oid::db::rfc5911::ID_SIGNED_DATA;
 use reportify::ResultExt;
+use reportify::bail;
+use rugix_bundle::BundleResult;
 use rugix_bundle::add_bundle_signature;
 use rugix_bundle::bundle_hash;
 use rugix_bundle::format;
@@ -32,11 +33,10 @@ use rugix_bundle::reader::BundleReader;
 use rugix_bundle::reader::BundleSource;
 use rugix_bundle::signed_metadata;
 use rugix_bundle::xdelta::xdelta_compress;
-use rugix_bundle::BundleResult;
 use rugix_chunker::ChunkerAlgorithm;
 use si_crypto_hashes::HashDigest;
-use tracing::info;
 use tracing::Level;
+use tracing::info;
 
 mod apps;
 mod simulation;

@@ -4,18 +4,18 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use reportify::bail;
 use reportify::ResultExt;
+use reportify::bail;
 use tracing::error;
 use tracing::warn;
-use xscript::run;
 use xscript::Run;
+use xscript::run;
 
 use crate::config::system::PartitionConfig;
 
+use super::SystemResult;
 use super::paths;
 use super::root::SystemRoot;
-use super::SystemResult;
 use rugix_common::disk::blkdev::BlockDevice;
 
 /// Resolve the data partition block device.

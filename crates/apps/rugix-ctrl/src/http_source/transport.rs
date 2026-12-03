@@ -6,7 +6,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ureq::unversioned::transport::time;
 use ureq::unversioned::transport::Buffers;
 use ureq::unversioned::transport::ConnectProxyConnector;
 use ureq::unversioned::transport::ConnectionDetails;
@@ -15,6 +14,7 @@ use ureq::unversioned::transport::NextTimeout;
 use ureq::unversioned::transport::RustlsConnector;
 use ureq::unversioned::transport::TcpConnector;
 use ureq::unversioned::transport::Transport;
+use ureq::unversioned::transport::time;
 
 use super::Cancellation;
 
@@ -105,16 +105,16 @@ mod tests {
     use std::net::TcpListener;
     use std::process::Command;
     use std::process::Stdio;
+    use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
     use std::sync::atomic::AtomicUsize;
     use std::sync::atomic::Ordering;
-    use std::sync::Arc;
     use std::time::Duration;
 
     use ureq::unversioned::resolver::DefaultResolver;
 
-    use super::connector;
     use super::Cancellation;
+    use super::connector;
 
     /// TLS control records cannot keep a canceled body reader inside Rustls indefinitely.
     #[test]
@@ -122,32 +122,34 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let certificate_path = directory.path().join("certificate.pem");
         let key_path = directory.path().join("key.pem");
-        assert!(Command::new("openssl")
-            .args([
-                "req",
-                "-x509",
-                "-newkey",
-                "ec",
-                "-pkeyopt",
-                "ec_paramgen_curve:P-256",
-                "-nodes",
-                "-days",
-                "1",
-                "-subj",
-                "/CN=localhost",
-                "-addext",
-                "subjectAltName=IP:127.0.0.1",
-                "-addext",
-                "basicConstraints=critical,CA:FALSE"
-            ])
-            .arg("-keyout")
-            .arg(&key_path)
-            .arg("-out")
-            .arg(&certificate_path)
-            .stderr(Stdio::null())
-            .status()
-            .unwrap()
-            .success());
+        assert!(
+            Command::new("openssl")
+                .args([
+                    "req",
+                    "-x509",
+                    "-newkey",
+                    "ec",
+                    "-pkeyopt",
+                    "ec_paramgen_curve:P-256",
+                    "-nodes",
+                    "-days",
+                    "1",
+                    "-subj",
+                    "/CN=localhost",
+                    "-addext",
+                    "subjectAltName=IP:127.0.0.1",
+                    "-addext",
+                    "basicConstraints=critical,CA:FALSE"
+                ])
+                .arg("-keyout")
+                .arg(&key_path)
+                .arg("-out")
+                .arg(&certificate_path)
+                .stderr(Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        );
         let certificate =
             ureq::tls::Certificate::from_pem(&fs::read(certificate_path).unwrap()).unwrap();
         let key = Command::new("openssl")

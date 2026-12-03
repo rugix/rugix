@@ -16,11 +16,11 @@ use tracing::trace;
 
 use byte_calc::ByteLen;
 use byte_calc::NumBytes;
-use reportify::new_whatever_type;
-use reportify::whatever;
 use reportify::ErrorExt;
 use reportify::Report;
 use reportify::ResultExt;
+use reportify::new_whatever_type;
+use reportify::whatever;
 
 use rugix_tasks::check_canceled;
 use rugix_tasks::spawn_blocking;
@@ -138,7 +138,7 @@ impl File {
             let result = unsafe { nix::libc::read(raw_fd, ptr as *mut c_void, count) };
             match result.cmp(&0) {
                 std::cmp::Ordering::Less => {
-                    return Err(io::Error::last_os_error().whatever("unable to read from file"))
+                    return Err(io::Error::last_os_error().whatever("unable to read from file"));
                 }
                 std::cmp::Ordering::Equal => {
                     // We reached the end of the file.
@@ -229,8 +229,8 @@ impl File {
             let start_hole = offset.align_blocks_ceil(block_size);
             let end_hole = (offset + size).align_blocks_floor(block_size);
             let hole_size = end_hole - start_hole;
-            if hole_size != 0 {
-                if let Err(error) = nix::fcntl::fallocate(
+            if hole_size != 0
+                && let Err(error) = nix::fcntl::fallocate(
                     self.file.as_raw_fd(),
                     nix::fcntl::FallocateFlags::FALLOC_FL_PUNCH_HOLE
                         | nix::fcntl::FallocateFlags::FALLOC_FL_KEEP_SIZE,
@@ -242,13 +242,13 @@ impl File {
                         .raw
                         .try_into()
                         .expect("offset must not overflow `i64`"),
-                ) {
-                    if error == nix::errno::Errno::ENOTSUP {
-                        trace!("fallocate not supported, falling back to writing zeros");
-                        return self.write_zeros(offset, size);
-                    } else {
-                        return Err(io::Error::from(error).whatever("unable to punch hole"));
-                    }
+                )
+            {
+                if error == nix::errno::Errno::ENOTSUP {
+                    trace!("fallocate not supported, falling back to writing zeros");
+                    return self.write_zeros(offset, size);
+                } else {
+                    return Err(io::Error::from(error).whatever("unable to punch hole"));
                 }
             };
             // We now fill the remaining loose ends of the hole with zeros.
@@ -445,8 +445,8 @@ impl Copier {
         );
         #[cfg(target_os = "linux")]
         {
-            use nix::unistd::lseek64;
             use nix::unistd::Whence;
+            use nix::unistd::lseek64;
             let mut src_offset = i64::try_from(src_position.raw).expect("offset must not overflow");
             let mut dst_offset = i64::try_from(dst_position.raw).expect("offset must not overflow");
             let src_raw_fd = src.file.as_raw_fd();

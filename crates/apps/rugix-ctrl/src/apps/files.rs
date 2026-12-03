@@ -9,14 +9,14 @@ use std::io::Read;
 use std::path::PathBuf;
 
 use reportify::ResultExt;
-use rugix_common::path::ensure_no_symlink_components;
 use rugix_common::path::ValidatedRelativePath;
+use rugix_common::path::ensure_no_symlink_components;
 use rugix_store::ObjectId;
 use rugix_store::RefName;
 use rugix_store::Store;
 
-use super::manager::AppManager;
 use super::AppsResult;
+use super::manager::AppManager;
 use crate::payload_db::PayloadState;
 
 /// Payload files of one app generation.

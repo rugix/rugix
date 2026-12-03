@@ -199,34 +199,46 @@ mod tests {
     #[test]
     fn privileged_operation_families_require_their_own_feature() {
         let disabled = policy(false, DaemonFeatureSettings::default());
-        assert!(disabled
-            .authorize(&Request::FactoryReset(FactoryReset {
-                backup: false,
-                backup_name: None,
-            }))
-            .is_err());
-        assert!(disabled
-            .authorize(&Request::CommitSystem(CommitSystem))
-            .is_err());
-        assert!(disabled
-            .authorize(&Request::RebootSystem(RebootSystem { spare: false }))
-            .is_err());
-        assert!(disabled
-            .authorize(&Request::StartApp(StartApp {
-                name: "example".to_owned(),
-            }))
-            .is_err());
-        assert!(disabled
-            .authorize(&Request::QueryAppConfiguration(QueryAppConfiguration {
-                name: "example".to_owned(),
-            }))
-            .is_err());
-        assert!(disabled
-            .authorize(&Request::SetAppConfiguration(SetAppConfiguration {
-                name: "example".to_owned(),
-                configuration: crate::apps::configuration::parse("{}").unwrap(),
-            }))
-            .is_err());
+        assert!(
+            disabled
+                .authorize(&Request::FactoryReset(FactoryReset {
+                    backup: false,
+                    backup_name: None,
+                }))
+                .is_err()
+        );
+        assert!(
+            disabled
+                .authorize(&Request::CommitSystem(CommitSystem))
+                .is_err()
+        );
+        assert!(
+            disabled
+                .authorize(&Request::RebootSystem(RebootSystem { spare: false }))
+                .is_err()
+        );
+        assert!(
+            disabled
+                .authorize(&Request::StartApp(StartApp {
+                    name: "example".to_owned(),
+                }))
+                .is_err()
+        );
+        assert!(
+            disabled
+                .authorize(&Request::QueryAppConfiguration(QueryAppConfiguration {
+                    name: "example".to_owned(),
+                }))
+                .is_err()
+        );
+        assert!(
+            disabled
+                .authorize(&Request::SetAppConfiguration(SetAppConfiguration {
+                    name: "example".to_owned(),
+                    configuration: crate::apps::configuration::parse("{}").unwrap(),
+                }))
+                .is_err()
+        );
 
         let enabled = policy(
             false,
@@ -273,16 +285,20 @@ mod tests {
         disabled
             .authorize(&Request::InstallBundle(system_install(None)))
             .unwrap();
-        assert!(disabled
-            .authorize(&Request::InstallBundle(system_install(Some(
-                SystemRebootMode::Yes,
-            ))))
-            .is_err());
-        assert!(disabled
-            .authorize(&Request::InstallBundle(system_install(Some(
-                SystemRebootMode::Deferred,
-            ))))
-            .is_err());
+        assert!(
+            disabled
+                .authorize(&Request::InstallBundle(system_install(Some(
+                    SystemRebootMode::Yes,
+                ))))
+                .is_err()
+        );
+        assert!(
+            disabled
+                .authorize(&Request::InstallBundle(system_install(Some(
+                    SystemRebootMode::Deferred,
+                ))))
+                .is_err()
+        );
         disabled
             .authorize(&Request::InstallBundle(system_install(Some(
                 SystemRebootMode::No,
@@ -330,9 +346,11 @@ mod tests {
         overrides.push(options);
 
         for options in overrides {
-            assert!(secure_policy
-                .authorize(&Request::InstallBundle(app_install(options.clone())))
-                .is_err());
+            assert!(
+                secure_policy
+                    .authorize(&Request::InstallBundle(app_install(options.clone())))
+                    .is_err()
+            );
             policy(true, DaemonFeatureSettings::default())
                 .authorize(&Request::InstallBundle(app_install(options)))
                 .unwrap();

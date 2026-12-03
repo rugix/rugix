@@ -5,8 +5,8 @@ use crate::system::SystemResult;
 use reportify::ResultExt;
 use serde::Deserialize;
 use serde::Serialize;
-use xscript::run;
 use xscript::Run;
+use xscript::run;
 
 pub static DEFERRED_SPARE_REBOOT_FLAG: &str = "/run/rugix/mounts/data/.rugix/deferred-reboot-spare";
 

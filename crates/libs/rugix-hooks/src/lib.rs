@@ -11,10 +11,10 @@ use tracing::warn;
 
 use xscript::Vars;
 
-use reportify::bail;
 use reportify::ErrorExt;
 use reportify::Report;
 use reportify::ResultExt;
+use reportify::bail;
 
 use crate::error::HooksLoadError;
 use crate::error::HooksRunError;

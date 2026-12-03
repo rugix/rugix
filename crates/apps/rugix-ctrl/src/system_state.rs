@@ -10,9 +10,9 @@ use rugix_common::disk::blkdev::find_block_device;
 use tracing::error;
 
 use crate::payload_db;
-use crate::system::paths::MOUNT_POINT_DATA;
 use crate::system::System;
 use crate::system::SystemResult;
+use crate::system::paths::MOUNT_POINT_DATA;
 
 use crate::config::output::BootGroupInfoOutput;
 use crate::config::output::BootInfoOutput;
@@ -93,8 +93,7 @@ pub fn state_from_system(system: &System) -> SystemResult<SystemInfoOutput> {
     Ok(SystemInfoOutput::new(slots, state).with_boot(boot))
 }
 
-const DATA_MOUNT_ERROR_MESSAGE: &str =
-    "The data partition failed to mount. State is temporarily stored in memory and will not persist.";
+const DATA_MOUNT_ERROR_MESSAGE: &str = "The data partition failed to mount. State is temporarily stored in memory and will not persist.";
 const OVERLAY_ERROR_MESSAGE: &str = "The configured root overlay failed. The in-memory fallback is active and overlay changes will not persist.";
 
 fn state_status(
@@ -151,19 +150,23 @@ mod tests {
             panic!("a data mount fallback should be reported as an error");
         };
         assert_eq!(data_mount_error.ephemeral, Some(true));
-        assert!(data_mount_error
-            .message
-            .as_deref()
-            .is_some_and(|message| message.contains("data partition failed to mount")));
+        assert!(
+            data_mount_error
+                .message
+                .as_deref()
+                .is_some_and(|message| message.contains("data partition failed to mount"))
+        );
 
         let StateInfoOutput::Error(overlay_error) = state_status(true, true, false, None) else {
             panic!("an overlay fallback should be reported as an error");
         };
         assert_eq!(overlay_error.ephemeral, Some(true));
-        assert!(overlay_error
-            .message
-            .as_deref()
-            .is_some_and(|message| message.contains("root overlay failed")));
+        assert!(
+            overlay_error
+                .message
+                .as_deref()
+                .is_some_and(|message| message.contains("root overlay failed"))
+        );
 
         assert!(matches!(
             state_status(true, false, false, Some("/dev/test".to_owned())),

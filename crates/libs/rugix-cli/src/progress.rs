@@ -2,11 +2,11 @@
 
 use std::sync::Mutex;
 
-use crate::widgets::ProgressBar;
-use crate::widgets::Widget;
 use crate::DrawCtx;
 use crate::StatusSegment;
 use crate::StatusSegmentRef;
+use crate::widgets::ProgressBar;
+use crate::widgets::Widget;
 
 /// Progress bar status segment.
 #[derive(Debug)]

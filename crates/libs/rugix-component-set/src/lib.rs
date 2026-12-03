@@ -287,10 +287,10 @@ impl CapabilitySelector {
         if self.id != capability.id {
             return false;
         }
-        if let Some(expected_value) = &self.value {
-            if capability.value.as_ref() != Some(expected_value) {
-                return false;
-            }
+        if let Some(expected_value) = &self.value
+            && capability.value.as_ref() != Some(expected_value)
+        {
+            return false;
         }
         if let Some(version_req) = &self.version {
             let Some(version) = &capability.version else {

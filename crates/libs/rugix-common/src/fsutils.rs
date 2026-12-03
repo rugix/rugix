@@ -11,12 +11,12 @@ use std::path::Path;
 use nix::errno::Errno;
 use nix::fcntl::FallocateFlags;
 use nix::libc::off64_t;
-use nix::unistd::lseek64;
 use nix::unistd::Whence;
+use nix::unistd::lseek64;
 use reportify::Report;
 use reportify::ResultExt;
-use xscript::run;
 use xscript::Run;
+use xscript::run;
 
 reportify::new_whatever_type! {
     pub FsError

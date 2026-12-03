@@ -18,8 +18,8 @@ use style::Style;
 use style::Styled;
 use tracing::info;
 use tracing::level_filters::LevelFilter;
-use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::EnvFilter;
+use tracing_subscriber::fmt::MakeWriter;
 
 use crate::rate_limiter::RateLimiter;
 
@@ -84,9 +84,11 @@ impl CliBuilder {
             }
         }
         if self.start_drawing_thread {
-            std::thread::spawn(move || loop {
-                std::thread::sleep(self.drawing_period);
-                redraw();
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(self.drawing_period);
+                    redraw();
+                }
             });
         }
     }

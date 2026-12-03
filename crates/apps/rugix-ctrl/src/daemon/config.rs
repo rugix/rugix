@@ -5,8 +5,8 @@ use std::io;
 use std::path::Path;
 use std::path::PathBuf;
 
-use reportify::bail;
 use reportify::ResultExt;
+use reportify::bail;
 
 use crate::config::daemon::DaemonConfig;
 use crate::config::daemon::DaemonFeatureInfo;

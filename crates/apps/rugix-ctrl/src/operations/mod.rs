@@ -4,9 +4,9 @@
 //! abstract interface. A wire layer can serialize those values while remaining
 //! responsible for operation selection, framing, and streamed input.
 
-use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 use self::local::ExecutionContext;
 use crate::system::SystemResult;

@@ -6,10 +6,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use clap::Subcommand;
-use reportify::bail;
 use reportify::ResultExt;
-use rugix_bundle::xdelta::xdelta_compress;
+use reportify::bail;
 use rugix_bundle::BundleResult;
+use rugix_bundle::xdelta::xdelta_compress;
 use rugix_chunker::Chunker;
 use rugix_chunker::ChunkerAlgorithm;
 use serde::Serialize;

@@ -6,10 +6,10 @@ use rugix_bundle::manifest::AppManifest;
 
 use crate::config::apps::AppConfiguration;
 
+use super::AppsResult;
 use super::files::GenerationFiles;
 use super::logs::LogQuery;
 use super::logs::LogSource;
-use super::AppsResult;
 pub use crate::config::apps::AppStatus;
 pub use crate::config::apps::AppStatusMessage;
 

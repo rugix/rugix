@@ -7,10 +7,10 @@ use serde::Serialize;
 use tracing::info;
 use xscript::Vars;
 
-use super::local::ExecutionContext;
 use super::EventSink;
 use super::NoEvent;
 use super::Operation;
+use super::local::ExecutionContext;
 use crate::config::output::ComponentsCheckOutput;
 use crate::config::output::SystemInfoOutput;
 use crate::system::System;
@@ -125,13 +125,11 @@ fn commit_system() -> SystemResult<()> {
 
 fn reboot_system(spare: bool) -> SystemResult<()> {
     let system = System::initialize()?;
-    if spare {
-        if let Some((spare, _)) = system.spare_entry()? {
-            system
-                .boot_flow()
-                .set_try_next(&system, spare)
-                .whatever("unable to set next boot group")?;
-        }
+    if spare && let Some((spare, _)) = system.spare_entry()? {
+        system
+            .boot_flow()
+            .set_try_next(&system, spare)
+            .whatever("unable to set next boot group")?;
     }
     system.reboot()
 }

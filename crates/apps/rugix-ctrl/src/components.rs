@@ -10,10 +10,10 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::str;
 
-use reportify::bail;
-use reportify::whatever;
 use reportify::ErrorExt;
 use reportify::ResultExt;
+use reportify::bail;
+use reportify::whatever;
 use rugix_bundle::format::BundleComponents;
 use rugix_component_set::Capability;
 use rugix_component_set::CapabilitySelector;
@@ -540,10 +540,10 @@ fn rugix_ctrl_capability(version: &str) -> Capability {
     if let Ok(capability) = Capability::versioned("rugix.ctrl", version) {
         return capability;
     }
-    if let Some(normalized) = version.strip_prefix('v') {
-        if let Ok(capability) = Capability::versioned("rugix.ctrl", normalized) {
-            return capability;
-        }
+    if let Some(normalized) = version.strip_prefix('v')
+        && let Ok(capability) = Capability::versioned("rugix.ctrl", normalized)
+    {
+        return capability;
     }
     Capability::value("rugix.ctrl", version)
 }

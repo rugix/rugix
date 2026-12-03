@@ -7,13 +7,13 @@ use std::io::SeekFrom;
 use std::io::Write;
 use std::path::Path;
 
-use reportify::bail;
 use reportify::Report;
 use reportify::ResultExt;
+use reportify::bail;
 use tracing::info;
+use xscript::Run;
 use xscript::read_str;
 use xscript::run;
-use xscript::Run;
 
 use crate::disk::Partition;
 use crate::disk::PartitionTable;

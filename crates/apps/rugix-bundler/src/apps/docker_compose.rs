@@ -11,8 +11,18 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::process::Stdio;
 
-use reportify::bail;
 use reportify::ResultExt;
+use reportify::bail;
+use rugix_bundle::BundleResult;
+use rugix_bundle::manifest::AppArchiveDeliveryConfig;
+use rugix_bundle::manifest::AppFileDeliveryConfig;
+use rugix_bundle::manifest::AppHealthCheckConfig;
+use rugix_bundle::manifest::AppManifest;
+use rugix_bundle::manifest::DeliveryConfig;
+use rugix_bundle::manifest::DockerComposeConfig;
+use rugix_bundle::manifest::IMAGE_METADATA_PATH;
+use rugix_bundle::manifest::IMAGE_METADATA_SCHEMA_VERSION;
+use rugix_bundle::manifest::Payload;
 use rugix_bundle::manifest::compose::ImageMetadata;
 use rugix_bundle::manifest::compose::ImageMetadataEntry;
 use rugix_bundle::manifest::compose::ImageOptions as RugixImageOptions;
@@ -20,16 +30,6 @@ use rugix_bundle::manifest::compose::ImageSourceKind;
 use rugix_bundle::manifest::is_valid_environment_variable_name;
 use rugix_bundle::manifest::is_valid_json_pointer;
 use rugix_bundle::manifest::owned_image_prefix;
-use rugix_bundle::manifest::AppArchiveDeliveryConfig;
-use rugix_bundle::manifest::AppFileDeliveryConfig;
-use rugix_bundle::manifest::AppHealthCheckConfig;
-use rugix_bundle::manifest::AppManifest;
-use rugix_bundle::manifest::DeliveryConfig;
-use rugix_bundle::manifest::DockerComposeConfig;
-use rugix_bundle::manifest::Payload;
-use rugix_bundle::manifest::IMAGE_METADATA_PATH;
-use rugix_bundle::manifest::IMAGE_METADATA_SCHEMA_VERSION;
-use rugix_bundle::BundleResult;
 use serde::Deserialize;
 use tracing::info;
 
@@ -220,7 +220,9 @@ fn package_images(
         return Ok(());
     }
     if !has_skopeo() {
-        bail!("skopeo is required to bundle Docker Compose images; install skopeo or pass --disable-image-bundling");
+        bail!(
+            "skopeo is required to bundle Docker Compose images; install skopeo or pass --disable-image-bundling"
+        );
     }
     for (index, image) in images.iter_mut().enumerate() {
         let output = payloads_dir.join(&image.payload_filename);
@@ -324,10 +326,10 @@ fn plan_compose_images(
             .transpose()?;
         let rugix_options = parse_x_rugix_options(&service_name, service)?;
         let (source, source_ref, build) = if let Some(build) = build {
-            if let Some(options) = &rugix_options {
-                if options.source.is_some() || options.source_ref.is_some() {
-                    bail!("service `{service_name}` uses `build:`; remove x-rugix.image overrides");
-                }
+            if let Some(options) = &rugix_options
+                && (options.source.is_some() || options.source_ref.is_some())
+            {
+                bail!("service `{service_name}` uses `build:`; remove x-rugix.image overrides");
             }
             let source_ref = original_image
                 .clone()
@@ -346,7 +348,9 @@ fn plan_compose_images(
                     bail!("service `{service_name}` requires x-rugix.image.ref for docker-archive");
                 };
                 if path.is_empty() || path.contains(':') {
-                    bail!("archive path for service `{service_name}` must be nonempty and contain no colon");
+                    bail!(
+                        "archive path for service `{service_name}` must be nonempty and contain no colon"
+                    );
                 }
                 Some(
                     resolve_compose_path(base_dir, &path)
@@ -1061,11 +1065,13 @@ services:
         assert!(parse_configuration_environment(&["INVALID=/not-a-pointer".to_owned()]).is_ok());
         assert!(parse_configuration_environment(&["INVALID=not-a-pointer".to_owned()]).is_err());
         assert!(parse_configuration_environment(&["INVALID=/bad~2escape".to_owned()]).is_err());
-        assert!(parse_configuration_environment(&[
-            "DUPLICATE=/first".to_owned(),
-            "DUPLICATE=/second".to_owned(),
-        ])
-        .is_err());
+        assert!(
+            parse_configuration_environment(&[
+                "DUPLICATE=/first".to_owned(),
+                "DUPLICATE=/second".to_owned(),
+            ])
+            .is_err()
+        );
     }
 
     #[cfg(unix)]
@@ -1149,7 +1155,9 @@ services:
 
         let original_path = std::env::var_os("PATH").expect("PATH should be set");
         let new_path = format!("{}:{}", bin_dir.display(), original_path.to_string_lossy());
-        std::env::set_var("PATH", new_path);
+        // SAFETY: Tests in this crate access the environment only through `std`, which
+        // serializes environment access, and run no foreign code that reads it.
+        unsafe { std::env::set_var("PATH", new_path) };
         let output = temp.path().join("app.rugixb");
         let cmd = crate::PackDockerComposeCmd {
             app: "test-app".to_owned(),
@@ -1173,7 +1181,8 @@ services:
             output: output.clone(),
         };
         let result = pack(&cmd);
-        std::env::set_var("PATH", original_path);
+        // SAFETY: See above.
+        unsafe { std::env::set_var("PATH", original_path) };
 
         result.expect("compose app should be packed with fake image tools");
         assert!(output.is_file());

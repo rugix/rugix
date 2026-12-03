@@ -12,12 +12,12 @@ use super::AppContext;
 use super::AppStatus;
 use super::AppStatusMessage;
 use super::Orchestrator;
+use crate::apps::AppsResult;
 use crate::apps::logs;
 use crate::apps::logs::LogQuery;
 use crate::apps::logs::LogSource;
 use crate::apps::logs::LogSourceFormat;
 use crate::apps::systemd;
-use crate::apps::AppsResult;
 
 /// Manages a single executable via a service manager.
 pub struct Binary;

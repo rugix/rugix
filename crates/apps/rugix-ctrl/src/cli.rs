@@ -13,12 +13,12 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use rugix_bundle::manifest::ChunkerAlgorithm;
+use rugix_cli::StatusSegment;
 use rugix_cli::widgets::ProgressBar;
 use rugix_cli::widgets::ProgressSpinner;
 use rugix_cli::widgets::Widget;
-use rugix_cli::StatusSegment;
-use rugix_common::disk::blkdev::find_block_device;
 use rugix_common::disk::blkdev::BlockDevice;
+use rugix_common::disk::blkdev::find_block_device;
 use rugix_common::mount::is_mount_point;
 use rugix_common::path::ValidatedRelativePath;
 use si_crypto_hashes::HashAlgorithm;
@@ -32,26 +32,30 @@ use crate::config::events::CompatibilityCheckSkippedEvent;
 use crate::config::events::Event;
 use crate::config::events::UpdateProgressEvent;
 use crate::config::load_ctrl_config;
-use crate::system::boot_groups::BootGroupIdx;
-use crate::system::slots::SlotKind;
 use crate::system::System;
 use crate::system::SystemResult;
+use crate::system::boot_groups::BootGroupIdx;
+use crate::system::slots::SlotKind;
 use clap::Parser;
 use clap::ValueEnum;
+use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
-use reportify::ResultExt;
 use rugix_common::stream_hasher::StreamHasher;
 
 use crate::apps::logs::LogQuery;
 use crate::config::output::AppFileOutput;
 use crate::config::output::AppLogRecord;
 use crate::config::output::BlockDeviceInfo;
-use crate::daemon::client::DaemonClient;
 use crate::daemon::DaemonOperation;
-use crate::http_source::parse_max_range_size;
+use crate::daemon::client::DaemonClient;
 use crate::http_source::HttpFetchConfig;
 use crate::http_source::RetryConfig;
+use crate::http_source::parse_max_range_size;
+use crate::operations::EventSink;
+use crate::operations::Executor;
+use crate::operations::NoEvent;
+use crate::operations::Operation;
 use crate::operations::apps::ActivateApp;
 use crate::operations::apps::AppLifecycleEvent;
 use crate::operations::apps::DeactivateApp;
@@ -80,19 +84,15 @@ use crate::operations::system::CheckComponents;
 use crate::operations::system::CommitSystem;
 use crate::operations::system::QuerySystem;
 use crate::operations::system::RebootSystem;
-use crate::operations::EventSink;
-use crate::operations::Executor;
-use crate::operations::NoEvent;
-use crate::operations::Operation;
 use crate::payload_db::{self};
 use crate::state::clear_state_flag;
 use crate::state::create_state_runtime_directory;
 use crate::state::set_state_flag;
+use crate::utils::DEFERRED_SPARE_REBOOT_FLAG;
 use crate::utils::clear_flag;
 use crate::utils::lock_update;
 use crate::utils::reboot;
 use crate::utils::set_flag;
-use crate::utils::DEFERRED_SPARE_REBOOT_FLAG;
 
 pub fn main() -> SystemResult<()> {
     rugix_cli::CliBuilder::new().init();
@@ -1664,13 +1664,13 @@ mod tests {
     use crate::system::boot_groups::BootGroups;
     use crate::system::slots::SystemSlots;
 
-    use super::operation_event_as_cli_event;
-    use super::resolve_mark_good_group;
     use super::AppsCommand;
     use super::Args;
     use super::BundleCommand;
     use super::Command;
     use super::UpdateCommand;
+    use super::operation_event_as_cli_event;
+    use super::resolve_mark_good_group;
 
     fn file_slots(names: &[&str]) -> SystemSlots {
         let config = names
@@ -1750,12 +1750,14 @@ mod tests {
             ] {
                 assert!(Args::try_parse_from(arguments.into_iter().chain([flag, "0"])).is_err());
             }
-            assert!(Args::try_parse_from(
-                arguments
-                    .into_iter()
-                    .chain(["--http-max-range-size", "18446744073709551615B"])
-            )
-            .is_err());
+            assert!(
+                Args::try_parse_from(
+                    arguments
+                        .into_iter()
+                        .chain(["--http-max-range-size", "18446744073709551615B"])
+                )
+                .is_err()
+            );
         }
     }
 

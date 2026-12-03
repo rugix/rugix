@@ -117,13 +117,13 @@ fn validate_relative_path(path: &str) -> Result<(), InvalidRelativePath> {
                 return Err(invalid(
                     path,
                     "current-directory components are not permitted",
-                ))
+                ));
             }
             ".." => {
                 return Err(invalid(
                     path,
                     "parent-directory components are not permitted",
-                ))
+                ));
             }
             _ => {}
         }
@@ -142,8 +142,8 @@ fn validate_relative_path(path: &str) -> Result<(), InvalidRelativePath> {
 
 #[cfg(test)]
 mod tests {
-    use super::ensure_no_symlink_components;
     use super::ValidatedRelativePath;
+    use super::ensure_no_symlink_components;
 
     #[test]
     fn accepts_only_nonempty_normal_relative_paths() {

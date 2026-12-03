@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fs;
-use std::os::unix::fs::symlink;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -30,6 +30,7 @@ use crate::config::apps::AppsConfig;
 use crate::config::output::AppLogRecord;
 use crate::payload_db::PayloadState;
 
+use super::AppsResult;
 use super::config;
 use super::configuration;
 use super::files::GenerationFiles;
@@ -39,7 +40,6 @@ use super::manifest;
 use super::orchestrators;
 use super::orchestrators::AppContext;
 use super::orchestrators::AppStatus;
-use super::AppsResult;
 
 /// Latest version of the app directory format.
 ///
@@ -606,10 +606,10 @@ impl AppManager {
                 fs::read_dir(&generations_dir).whatever("unable to read generations directory")?;
             for entry in entries {
                 let entry = entry.whatever("unable to read directory entry")?;
-                if let Some(name) = entry.file_name().to_str() {
-                    if let Ok(n) = name.parse::<u64>() {
-                        max = max.max(n);
-                    }
+                if let Some(name) = entry.file_name().to_str()
+                    && let Ok(n) = name.parse::<u64>()
+                {
+                    max = max.max(n);
                 }
             }
         }
@@ -715,11 +715,11 @@ impl AppManager {
         let meta_path = gen_dir.join(".rugix/generation.json");
         let content =
             fs::read_to_string(&meta_path).whatever("unable to read generation metadata")?;
-        let mut gen: AppGeneration =
+        let mut generation: AppGeneration =
             serde_json::from_str(&content).whatever("unable to parse generation metadata")?;
-        gen.last_activated = Some(jiff::Timestamp::now().to_string().into());
-        gen.configuration_revision = configuration_revision;
-        let updated = serde_json::to_string_pretty(&gen)
+        generation.last_activated = Some(jiff::Timestamp::now().to_string().into());
+        generation.configuration_revision = configuration_revision;
+        let updated = serde_json::to_string_pretty(&generation)
             .whatever("unable to serialize generation metadata")?;
         rugix_common::fsutils::atomic_write(&meta_path, updated.as_bytes())
             .whatever("unable to write generation metadata")?;
@@ -794,20 +794,20 @@ impl AppManager {
         let switching = AppState::Switching(switching);
         self.write_state(app_name, &switching)?;
 
-        if let Some(from_deployment) = from {
-            if let Err(e) = self.run_deactivate(app_name, from_deployment, recovery) {
-                if to.is_some() {
-                    // We're switching to a new generation. Press on despite the deactivation
-                    // failure so we don't leave nothing running.
-                    warn!(
-                        app = app_name,
-                        generation = from_deployment.generation,
-                        "deactivation of old generation failed, continuing with activation: {e:?}"
-                    );
-                } else {
-                    // Pure deactivation with no target. Propagate the error.
-                    return Err(e);
-                }
+        if let Some(from_deployment) = from
+            && let Err(e) = self.run_deactivate(app_name, from_deployment, recovery)
+        {
+            if to.is_some() {
+                // We're switching to a new generation. Press on despite the deactivation
+                // failure so we don't leave nothing running.
+                warn!(
+                    app = app_name,
+                    generation = from_deployment.generation,
+                    "deactivation of old generation failed, continuing with activation: {e:?}"
+                );
+            } else {
+                // Pure deactivation with no target. Propagate the error.
+                return Err(e);
             }
         }
 
@@ -1196,13 +1196,12 @@ impl AppManager {
                 .file_type()
                 .whatever("unable to get file type")?
                 .is_dir()
+                && let Some(name) = entry.file_name().to_str()
             {
-                if let Some(name) = entry.file_name().to_str() {
-                    if validate_app_name(name).is_ok() {
-                        apps.push(name.to_owned());
-                    } else {
-                        warn!(app = name, "ignoring directory with invalid app name");
-                    }
+                if validate_app_name(name).is_ok() {
+                    apps.push(name.to_owned());
+                } else {
+                    warn!(app = name, "ignoring directory with invalid app name");
                 }
             }
         }
@@ -1223,19 +1222,19 @@ impl AppManager {
             fs::read_dir(&generations_dir).whatever("unable to read generations directory")?;
         for entry in entries {
             let entry = entry.whatever("unable to read directory entry")?;
-            if let Some(name) = entry.file_name().to_str() {
-                if let Ok(number) = name.parse::<u64>() {
-                    let gen_dir = entry.path();
-                    let complete = Self::is_complete(&gen_dir);
-                    let meta_path = gen_dir.join(".rugix").join("generation.json");
-                    let meta = if let Ok(content) = fs::read_to_string(&meta_path) {
-                        serde_json::from_str::<AppGeneration>(&content).ok()
-                    } else {
-                        None
-                    };
-                    let meta = meta.unwrap_or_else(|| AppGeneration::new(number, String::new()));
-                    generations.push(ResolvedGeneration { meta, complete });
-                }
+            if let Some(name) = entry.file_name().to_str()
+                && let Ok(number) = name.parse::<u64>()
+            {
+                let gen_dir = entry.path();
+                let complete = Self::is_complete(&gen_dir);
+                let meta_path = gen_dir.join(".rugix").join("generation.json");
+                let meta = if let Ok(content) = fs::read_to_string(&meta_path) {
+                    serde_json::from_str::<AppGeneration>(&content).ok()
+                } else {
+                    None
+                };
+                let meta = meta.unwrap_or_else(|| AppGeneration::new(number, String::new()));
+                generations.push(ResolvedGeneration { meta, complete });
             }
         }
         generations.sort_by_key(|g| g.meta.number);
@@ -1416,18 +1415,18 @@ impl AppManager {
         };
 
         // Remove all never-activated generations that do not wait for activation.
-        for gen in &generations {
-            if gen.meta.last_activated.is_none()
-                && !is_staged(gen)
-                && !protected_generations.contains(&gen.meta.number)
+        for generation in &generations {
+            if generation.meta.last_activated.is_none()
+                && !is_staged(generation)
+                && !protected_generations.contains(&generation.meta.number)
             {
-                if let Err(e) = self.remove_generation(app_name, gen.meta.number) {
+                if let Err(e) = self.remove_generation(app_name, generation.meta.number) {
                     info!(
-                        generation = gen.meta.number,
+                        generation = generation.meta.number,
                         "failed to remove generation: {e}"
                     );
                 } else {
-                    removed.push(gen.meta.number);
+                    removed.push(generation.meta.number);
                 }
             }
         }
@@ -1442,14 +1441,14 @@ impl AppManager {
             .collect();
         if activated.len() > keep {
             let to_remove = activated.len() - keep;
-            for gen in activated.iter().take(to_remove) {
-                if let Err(e) = self.remove_generation(app_name, gen.meta.number) {
+            for generation in activated.iter().take(to_remove) {
+                if let Err(e) = self.remove_generation(app_name, generation.meta.number) {
                     info!(
-                        generation = gen.meta.number,
+                        generation = generation.meta.number,
                         "failed to remove generation: {e}"
                     );
                 } else {
-                    removed.push(gen.meta.number);
+                    removed.push(generation.meta.number);
                 }
             }
         }
@@ -1490,13 +1489,13 @@ impl AppManager {
             else {
                 continue;
             };
-            if !retained.contains(&revision) {
-                if let Err(error) = fs::remove_file(&path) {
-                    warn!(
-                        app = app_name,
-                        revision, "failed to remove app configuration revision: {error}"
-                    );
-                }
+            if !retained.contains(&revision)
+                && let Err(error) = fs::remove_file(&path)
+            {
+                warn!(
+                    app = app_name,
+                    revision, "failed to remove app configuration revision: {error}"
+                );
             }
         }
         Ok(())
@@ -1748,14 +1747,14 @@ mod tests {
     use crate::apps::files::GenerationFiles;
     use crate::config::apps::AppsConfig;
     use rugix_common::path::ValidatedRelativePath;
-    use rugix_store::Store;
     use rugix_store::DEFAULT_CHUNKER;
     use rugix_store::DEFAULT_HASH_ALGORITHM;
+    use rugix_store::Store;
 
-    use super::finalize_generation_with;
     use super::AppDeployment;
     use super::AppLock;
     use super::AppManager;
+    use super::finalize_generation_with;
 
     fn setup_generation(manager: &AppManager, app: &str, generation: u64, script: &str) {
         let dir = manager.generation_dir(app, generation).unwrap();
@@ -2121,14 +2120,16 @@ exit 0
             .write_state("example", &AppState::Active(AppStateActive::new(1)))
             .unwrap();
 
-        assert!(manager
-            .do_switch(
-                "example",
-                Some(AppDeployment::new(1, None)),
-                Some(AppDeployment::new(2, None)),
-                false,
-            )
-            .is_err());
+        assert!(
+            manager
+                .do_switch(
+                    "example",
+                    Some(AppDeployment::new(1, None)),
+                    Some(AppDeployment::new(2, None)),
+                    false,
+                )
+                .is_err()
+        );
         assert!(matches!(
             manager.read_state("example").unwrap(),
             AppState::Error(_)
@@ -2518,9 +2519,11 @@ echo "$generation" >> "{}"
         let lock = manager.lock_app("example").unwrap();
         let configuration = crate::apps::configuration::parse("{}").unwrap();
 
-        assert!(manager
-            .set_configuration(&lock, "example", &configuration)
-            .is_err());
+        assert!(
+            manager
+                .set_configuration(&lock, "example", &configuration)
+                .is_err()
+        );
         assert!(!manager.configurations_dir("example").exists());
     }
 
@@ -2558,9 +2561,11 @@ echo "$generation" >> "{}"
             1
         );
         let failing = crate::apps::configuration::parse(r#"{"fail":true}"#).unwrap();
-        assert!(manager
-            .set_configuration(&lock, "example", &failing)
-            .is_err());
+        assert!(
+            manager
+                .set_configuration(&lock, "example", &failing)
+                .is_err()
+        );
 
         assert!(matches!(
             manager.read_state("example").unwrap(),

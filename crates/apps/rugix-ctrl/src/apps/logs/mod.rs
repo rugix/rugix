@@ -349,10 +349,10 @@ mod tests {
 
     use rugix_bundle::manifest::AppLogFormat;
 
-    use super::read_logs;
     use super::LogQuery;
     use super::LogSource;
     use super::LogSourceFormat;
+    use super::read_logs;
 
     fn shell_source(script: &str, format: LogSourceFormat, source: &str) -> LogSource {
         let mut command = Command::new("sh");

@@ -8,30 +8,30 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::Arc;
 
-use reportify::bail;
 use reportify::Report;
 use reportify::ResultExt;
+use reportify::bail;
 use tracing::error;
 use tracing::info;
 use tracing::warn;
 
 use super::config::DaemonSettings;
 use super::policy::AdmissionPolicy;
+use super::protocol::ErrorKind;
+use super::protocol::Request;
 use super::protocol::read_request;
 use super::protocol::write_error;
 use super::protocol::write_event;
 use super::protocol::write_output;
-use super::protocol::ErrorKind;
-use super::protocol::Request;
 use crate::config::config::Config;
 use crate::config::daemon::DaemonInfo;
 use crate::config::load_ctrl_config;
-use crate::operations::install::BundleInput;
-use crate::operations::install::InstallSource;
-use crate::operations::local::LocalExecutor;
 use crate::operations::EventSink;
 use crate::operations::Executor;
 use crate::operations::Operation;
+use crate::operations::install::BundleInput;
+use crate::operations::install::InstallSource;
+use crate::operations::local::LocalExecutor;
 use crate::system::SystemError;
 use crate::system::SystemResult;
 
@@ -251,10 +251,10 @@ impl SocketGuard {
 
 impl Drop for SocketGuard {
     fn drop(&mut self) {
-        if let Err(error) = fs::remove_file(&self.path) {
-            if error.kind() != std::io::ErrorKind::NotFound {
-                warn!(path = %self.path.display(), %error, "unable to remove daemon socket");
-            }
+        if let Err(error) = fs::remove_file(&self.path)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            warn!(path = %self.path.display(), %error, "unable to remove daemon socket");
         }
     }
 }
@@ -273,11 +273,11 @@ mod tests {
     use crate::daemon::config::DaemonFeatureSettings;
     use crate::daemon::config::DaemonSettings;
     use crate::daemon::policy::AdmissionPolicy;
+    use crate::daemon::protocol::Request;
+    use crate::daemon::protocol::Response;
     use crate::daemon::protocol::decode_response;
     use crate::daemon::protocol::read_response;
     use crate::daemon::protocol::write_request;
-    use crate::daemon::protocol::Request;
-    use crate::daemon::protocol::Response;
     use crate::operations::apps::ListApps;
 
     #[test]

@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use bytes::BufMut;
 use bytes::Bytes;
 use bytes::BytesMut;
-use reportify::bail;
 use reportify::ResultExt;
+use reportify::bail;
 use rugix_bundle::BundleResult;
 use tar::EntryType;
 
@@ -344,25 +344,29 @@ pub fn serialize_plan(plan: &[Instruction]) -> BundleResult<Bytes> {
 mod tests {
     use std::ffi::OsString;
 
+    use super::Instruction;
     use super::compute_plan;
     use super::serialize_plan;
-    use super::Instruction;
     use rugix_chunker::ChunkerAlgorithm;
 
     #[test]
     fn malformed_archives_and_oversized_plan_fields_return_errors() {
         let archive = tar::Archive::new(b"not a tar archive".as_slice());
-        assert!(compute_plan(
-            32 * 1024,
-            &ChunkerAlgorithm::Fixed { block_size_kib: 4 },
-            archive,
-        )
-        .is_err());
+        assert!(
+            compute_plan(
+                32 * 1024,
+                &ChunkerAlgorithm::Fixed { block_size_kib: 4 },
+                archive,
+            )
+            .is_err()
+        );
 
         let oversized_path = OsString::from("x".repeat(256));
-        assert!(serialize_plan(&[Instruction::Push {
-            path: oversized_path
-        }])
-        .is_err());
+        assert!(
+            serialize_plan(&[Instruction::Push {
+                path: oversized_path
+            }])
+            .is_err()
+        );
     }
 }

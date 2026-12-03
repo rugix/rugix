@@ -3,17 +3,17 @@
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 
-use reportify::bail;
 use reportify::ResultExt;
+use reportify::bail;
 
 use super::config::DaemonSettings;
+use super::protocol::DaemonOperation;
+use super::protocol::Request;
+use super::protocol::Response;
 use super::protocol::decode_response;
 use super::protocol::finish_input;
 use super::protocol::read_response;
 use super::protocol::write_request;
-use super::protocol::DaemonOperation;
-use super::protocol::Request;
-use super::protocol::Response;
 use crate::config::daemon::DaemonInfo;
 use crate::operations::EventSink;
 use crate::operations::Operation;
