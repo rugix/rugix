@@ -105,7 +105,7 @@ pub(crate) fn write_request(socket: &mut UnixStream, request: Request) -> System
 }
 
 pub(crate) fn read_request(
-    socket: &mut UnixStream,
+    socket: &mut impl Read,
     max_control_frame_size: usize,
 ) -> SystemResult<Request> {
     let mut magic = [0; 4];
@@ -199,7 +199,7 @@ fn write_json_frame<T: Serialize>(
 }
 
 fn read_sized_payload(
-    socket: &mut UnixStream,
+    socket: &mut impl Read,
     max_control_frame_size: usize,
     frame_description: &str,
 ) -> SystemResult<Vec<u8>> {
