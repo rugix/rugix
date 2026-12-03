@@ -109,17 +109,18 @@ impl AppManager {
 
     /// Acquire an exclusive advisory lock for the given app.
     ///
-    /// The lock file is created in `<app_dir>/.rugix/lock`. Callers must hold the
-    /// returned [`AppLock`] for the duration of the mutating operation. The lock
-    /// is released when the guard is dropped.
+    /// The lock file is `<apps_dir>/.locks/<app>`, outside the app directory, so that
+    /// removing an app does not remove its lock while the remover still holds it.
+    /// Callers must hold the returned [`AppLock`] for the duration of the mutating
+    /// operation. The lock is released when the guard is dropped.
     ///
     /// Fails for an app directory with an unsupported format version and records the
     /// format version of an app directory that has none.
     pub fn lock_app(&self, app_name: &str) -> AppsResult<AppLock> {
         validate_app_name(app_name)?;
-        let lock_dir = self.app_dir(app_name).join(".rugix");
-        fs::create_dir_all(&lock_dir).whatever("unable to create app .rugix directory")?;
-        let lock_path = lock_dir.join("lock");
+        let lock_path = self.lock_path(app_name);
+        fs::create_dir_all(lock_path.parent().expect("lock files are in a directory"))
+            .whatever("unable to create app lock directory")?;
         let file = fs::OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -164,6 +165,11 @@ impl AppManager {
             );
         }
         Ok(Some(version))
+    }
+
+    /// Path to the lock file of an app.
+    fn lock_path(&self, app_name: &str) -> PathBuf {
+        self.apps_dir.join(".locks").join(app_name)
     }
 
     /// Path to the directory of an app.
@@ -300,6 +306,8 @@ impl AppManager {
                 .whatever("unable to get file type")?
                 .is_dir()
                 && let Some(name) = entry.file_name().to_str()
+                // Names starting with a dot, such as `.locks`, belong to Rugix Ctrl.
+                && !name.starts_with('.')
             {
                 if validate_app_name(name).is_ok() {
                     apps.push(name.to_owned());

@@ -285,6 +285,33 @@ fn invalid_app_names_are_rejected_before_lock_paths_are_created() {
     assert!(!tempdir.path().join("escape").exists());
 }
 
+/// Removing an app keeps its lock, so a waiter acquires the same lock afterwards.
+#[test]
+fn removal_keeps_apps_locked() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = AppManager::new(
+        tempdir.path().join("apps"),
+        Store::new(tempdir.path().join("store")),
+        AppsConfig::new(),
+    );
+    let remover = manager.lock_app("example").unwrap();
+    let lock_path = manager.lock_path("example");
+    std::thread::scope(|scope| {
+        let waiter = scope.spawn(|| manager.lock_app("example").unwrap());
+        // Give the waiter time to open the old lock file and block on it.
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        manager.remove_app(&remover).unwrap();
+        assert!(lock_path.exists(), "removal must keep the lock file");
+        drop(remover);
+        let _waiter = waiter.join().unwrap();
+        let file = std::fs::File::open(&lock_path).unwrap();
+        assert!(
+            nix::fcntl::Flock::lock(file, nix::fcntl::FlockArg::LockExclusiveNonblock).is_err(),
+            "the waiter must hold the app's lock"
+        );
+    });
+}
+
 /// Failed activation preserves prior contributions through cleanup and rollback.
 #[test]
 fn failed_activation_returns_error_after_successful_rollback() {
