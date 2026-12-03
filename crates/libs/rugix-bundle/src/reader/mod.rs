@@ -201,6 +201,11 @@ pub struct BundleReader {
     signatures: Option<Signatures>,
     next_payload: usize,
     finished: bool,
+    /// Whether a payload was returned but not consumed completely, or reading failed.
+    ///
+    /// The reader's position within the bundle is then unknown, so it reads no further
+    /// payloads.
+    mid_payload: bool,
 }
 
 impl BundleReader {
@@ -245,6 +250,7 @@ impl BundleReader {
             header_raw: bundle_header,
             next_payload: 0,
             finished: false,
+            mid_payload: false,
         })
     }
 
@@ -283,9 +289,16 @@ impl BundleReader {
     ///
     /// Consume or skip the returned payload before requesting another. A result of
     /// `None` also verifies that all declared payloads and closing framing were read.
+    ///
+    /// Fails if the previous payload was not consumed completely or reading it failed.
     pub fn next_payload(&mut self) -> BundleResult<Option<PayloadReader<'_>>> {
+        if self.mid_payload {
+            bail!("the previous payload was not consumed completely");
+        }
+        self.mid_payload = true;
         if self.next_payload >= self.header.payload_index.len() {
             self.finish_payloads()?;
+            self.mid_payload = false;
             return Ok(None);
         }
         let this_payload = self.next_payload;
@@ -409,6 +422,7 @@ impl PayloadReader<'_> {
         if self.reader.next_payload >= self.reader.header.payload_index.len() {
             self.reader.finish_payloads()?;
         }
+        self.reader.mid_payload = false;
         Ok(())
     }
 
@@ -503,6 +517,7 @@ impl PayloadReader<'_> {
         if self.reader.next_payload >= self.reader.header.payload_index.len() {
             self.reader.finish_payloads()?;
         }
+        self.reader.mid_payload = false;
         Ok(DecodedPayloadInfo {
             hash: payload_hash,
             size: bytes_written,
@@ -872,13 +887,24 @@ mod tests {
             .position(|window| window == [0x5a; 4096])
             .unwrap();
         bytes[payload + 100] ^= 0xff;
-        let mut reader = BundleReader::start(stream(&bytes), Some(header_hash)).unwrap();
+        let mut reader = BundleReader::start(stream(&bytes), Some(header_hash.clone())).unwrap();
         let payload = reader.next_payload().unwrap().unwrap();
         let output = tempfile::tempfile().unwrap();
         let Err(error) = payload.decode_into(output, None, &mut |_| {}) else {
             panic!("a tampered payload must be rejected");
         };
         assert_eq!(BundleError::of(&error), BundleError::Integrity);
+        assert!(
+            reader.next_payload().is_err(),
+            "a reader must not continue after a failed payload"
+        );
+
+        let mut reader = BundleReader::start(stream(&bytes), Some(header_hash)).unwrap();
+        drop(reader.next_payload().unwrap().unwrap());
+        assert!(
+            reader.next_payload().is_err(),
+            "a reader must not continue after an unconsumed payload"
+        );
     }
 
     #[test]
@@ -938,6 +964,7 @@ mod tests {
             signatures: None,
             next_payload: 0,
             finished: false,
+            mid_payload: false,
         };
 
         assert!(reader.next_payload().is_err());
