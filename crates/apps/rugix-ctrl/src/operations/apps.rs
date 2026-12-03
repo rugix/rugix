@@ -131,7 +131,7 @@ impl Operation for SetAppConfiguration {
                 .lock_app(&self.name)
                 .whatever("unable to lock app")?;
             let revision = manager
-                .set_configuration(&lock, &self.name, &self.configuration)
+                .set_configuration(&lock, &self.configuration)
                 .whatever("unable to set app configuration")?;
             Ok(AppConfigurationSetOutput::new(revision))
         })
@@ -483,9 +483,9 @@ fn activate_app(
         check_app_generation_compatibility(manager, &app, generation, events)?;
     }
     let target = manager
-        .prepare_configuration(&lock, &app, generation, configuration)
+        .prepare_configuration(&lock, generation, configuration)
         .whatever("unable to prepare app configuration")?;
-    let activation = manager.activate_deployment(&lock, &app, target);
+    let activation = manager.activate_deployment(&lock, target);
     let state = manager
         .read_state(&app)
         .whatever("unable to read activation result")?;
@@ -516,21 +516,21 @@ fn deactivate_app(
         check_app_removal_compatibility(manager, app, events)?;
     }
     manager
-        .deactivate(&lock, app)
+        .deactivate(&lock)
         .whatever("unable to deactivate app")
 }
 
 fn start_app(manager: &AppManager, app: &str) -> SystemResult<()> {
     let lock = manager.lock_app(app).whatever("unable to lock app")?;
     manager
-        .start_app(&lock, app)
+        .start_app(&lock)
         .whatever("unable to start app workload")
 }
 
 fn stop_app(manager: &AppManager, app: &str) -> SystemResult<()> {
     let lock = manager.lock_app(app).whatever("unable to lock app")?;
     manager
-        .stop_app(&lock, app)
+        .stop_app(&lock)
         .whatever("unable to stop app workload")
 }
 
@@ -549,9 +549,7 @@ fn rollback_app(
             .whatever("unable to determine rollback target generation")?;
         check_app_generation_compatibility(manager, app, generation, events)?;
     }
-    manager
-        .rollback(&lock, app)
-        .whatever("unable to rollback app")
+    manager.rollback(&lock).whatever("unable to rollback app")
 }
 
 fn remove_app(
@@ -566,9 +564,7 @@ fn remove_app(
     } else {
         check_app_removal_compatibility(manager, app, events)?;
     }
-    manager
-        .remove_app(&lock, app)
-        .whatever("unable to remove app")?;
+    manager.remove_app(&lock).whatever("unable to remove app")?;
     // Garbage collection waits for unrelated installations, which must not hold up
     // operations on this app.
     drop(lock);
@@ -589,7 +585,7 @@ fn garbage_collect_apps(
     for name in &app_names {
         let lock = manager.lock_app(name).whatever("unable to lock app")?;
         let removed = manager
-            .gc(&lock, name, keep)
+            .gc(&lock, keep)
             .whatever("unable to garbage collect")?;
         results.insert(name.clone(), AppGcAppOutput::new(removed.into()));
     }

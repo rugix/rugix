@@ -68,7 +68,7 @@ pub(crate) fn install_payloads(
     })?;
 
     let (generation, generation_dir) = app_manager
-        .create_generation(&lock, &app_name)
+        .create_generation(&lock)
         .whatever("unable to create app generation")?;
     let new_generation = NewGeneration {
         manager: app_manager,
@@ -182,15 +182,10 @@ pub(crate) fn install_payloads(
     // complete generation that `apps activate --config` can take over without
     // downloading the bundle again.
     let target = app_manager
-        .prepare_configuration(
-            &lock,
-            &app_name,
-            generation,
-            options.app_configuration.as_ref(),
-        )
+        .prepare_configuration(&lock, generation, options.app_configuration.as_ref())
         .whatever("unable to prepare app configuration")?;
     app_manager
-        .activate_deployment(&lock, &app_name, target)
+        .activate_deployment(&lock, target)
         .whatever("unable to activate app generation")?;
 
     Ok(())

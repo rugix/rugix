@@ -47,10 +47,23 @@ use super::orchestrators::AppStatus;
 /// Ctrl would misinterpret, and migrate app directories with older versions.
 const APP_DIRECTORY_FORMAT_VERSION: u32 = 1;
 
-/// An advisory file lock held for the duration of a mutating operation.
+/// Exclusive lock on one app, held for the duration of a mutating operation.
 ///
-/// The lock is released when this guard is dropped (via [`nix::fcntl::Flock`]).
-pub type AppLock = nix::fcntl::Flock<fs::File>;
+/// Mutating operations take the lock instead of an app name, so they can only change the
+/// app the lock protects. The lock is released when this guard is dropped.
+pub struct AppLock {
+    /// Name of the locked app.
+    app: String,
+    /// Advisory lock on the app's lock file.
+    _flock: nix::fcntl::Flock<fs::File>,
+}
+
+impl AppLock {
+    /// Name of the locked app.
+    pub fn app(&self) -> &str {
+        &self.app
+    }
+}
 
 /// A generation with its completeness status resolved from the filesystem.
 pub struct ResolvedGeneration {
@@ -128,6 +141,10 @@ impl AppManager {
         let lock = nix::fcntl::Flock::lock(file, nix::fcntl::FlockArg::LockExclusive)
             .map_err(|(_file, errno)| errno)
             .whatever("unable to acquire app lock")?;
+        let lock = AppLock {
+            app: app_name.to_owned(),
+            _flock: lock,
+        };
         if self.read_directory_format_version(app_name)?.is_none() {
             let format = AppDirectoryFormat::new(APP_DIRECTORY_FORMAT_VERSION);
             let content = serde_json::to_vec_pretty(&format)
@@ -333,16 +350,9 @@ impl AppManager {
     }
 
     /// Store and apply a new device-specific JSON configuration revision.
-    ///
-    /// The caller must hold the [`AppLock`] for this app.
-    #[tracing::instrument(level = "info", skip(self, _lock, value), fields(app = app_name))]
-    pub fn set_configuration(
-        &self,
-        _lock: &AppLock,
-        app_name: &str,
-        value: &AppConfiguration,
-    ) -> AppsResult<u64> {
-        validate_app_name(app_name)?;
+    #[tracing::instrument(level = "info", skip(self, lock, value), fields(app = lock.app()))]
+    pub fn set_configuration(&self, lock: &AppLock, value: &AppConfiguration) -> AppsResult<u64> {
+        let app_name = lock.app();
         let active = match self.read_state(app_name)? {
             AppState::Inactive => None,
             AppState::Active(state) => Some(AppDeployment::new(
@@ -387,17 +397,14 @@ impl AppManager {
     ///
     /// The resulting effective configuration is validated against the generation, so
     /// callers can fail an installation before any workload is stopped.
-    ///
-    /// The caller must hold the [`AppLock`] for this app.
-    #[tracing::instrument(level = "info", skip(self, _lock, configuration), fields(app = app_name))]
+    #[tracing::instrument(level = "info", skip(self, lock, configuration), fields(app = lock.app()))]
     pub fn prepare_configuration(
         &self,
-        _lock: &AppLock,
-        app_name: &str,
+        lock: &AppLock,
         generation: u64,
         configuration: Option<&AppConfiguration>,
     ) -> AppsResult<AppDeployment> {
-        validate_app_name(app_name)?;
+        let app_name = lock.app();
         let revision = match configuration {
             Some(configuration) => {
                 let generation_dir = self.generation_dir_unchecked(app_name, generation);
@@ -455,10 +462,8 @@ impl AppManager {
     }
 
     /// Check for and recover any interrupted transition for a single app.
-    ///
-    /// The caller must hold the [`AppLock`] for this app.
-    pub fn recover_app(&self, _lock: &AppLock, app_name: &str) -> AppsResult<()> {
-        validate_app_name(app_name)?;
+    pub fn recover_app(&self, lock: &AppLock) -> AppsResult<()> {
+        let app_name = lock.app();
         let state = self.read_state(app_name)?;
         self.sync_current_generation(app_name, &state)?;
         match state {
@@ -563,7 +568,7 @@ impl AppManager {
         for app_name in &apps {
             match self.lock_app(app_name) {
                 Ok(lock) => {
-                    if let Err(e) = self.recover_app(&lock, app_name) {
+                    if let Err(e) = self.recover_app(&lock) {
                         warn!(app = %app_name, "recovery failed: {e:?}");
                     }
                 }
@@ -577,10 +582,9 @@ impl AppManager {
 
     /// Allocate the next generation number and create its directory.
     ///
-    /// The caller must hold the [`AppLock`] for this app for the duration of the
-    /// installation that follows.
-    pub fn create_generation(&self, _lock: &AppLock, app_name: &str) -> AppsResult<(u64, PathBuf)> {
-        validate_app_name(app_name)?;
+    /// Keep the lock for the duration of the installation that follows.
+    pub fn create_generation(&self, lock: &AppLock) -> AppsResult<(u64, PathBuf)> {
+        let app_name = lock.app();
         let generations_dir = self.generations_dir(app_name);
         fs::create_dir_all(&generations_dir).whatever("unable to create generations directory")?;
         fs::create_dir_all(self.data_dir(app_name))
@@ -738,15 +742,8 @@ impl AppManager {
     /// If activation fails, the previous generation is automatically rolled back.
     ///
     /// If rollback also fails, the app enters the `error` state.
-    ///
-    /// The caller must hold the [`AppLock`] for this app.
-    pub fn activate_deployment(
-        &self,
-        _lock: &AppLock,
-        app_name: &str,
-        target: AppDeployment,
-    ) -> AppsResult<()> {
-        validate_app_name(app_name)?;
+    pub fn activate_deployment(&self, lock: &AppLock, target: AppDeployment) -> AppsResult<()> {
+        let app_name = lock.app();
         let gen_dir = self.generation_dir_unchecked(app_name, target.generation);
         if !Self::is_complete(&gen_dir) {
             reportify::bail!("generation is not complete (installation may have been interrupted)");
@@ -758,10 +755,8 @@ impl AppManager {
     }
 
     /// Deactivate the current generation.
-    ///
-    /// The caller must hold the [`AppLock`] for this app.
-    pub fn deactivate(&self, _lock: &AppLock, app_name: &str) -> AppsResult<()> {
-        validate_app_name(app_name)?;
+    pub fn deactivate(&self, lock: &AppLock) -> AppsResult<()> {
+        let app_name = lock.app();
         let Some(current) = self.current_deployment(app_name)? else {
             reportify::bail!("app {app_name} has no active generation");
         };
@@ -988,9 +983,8 @@ impl AppManager {
     /// The state transitions to `Starting` before the orchestrator is called and back to
     /// `Active` afterwards, ensuring crash recovery can replay the operation if it is
     /// interrupted.
-    /// The caller must hold the [`AppLock`] for this app.
-    pub fn start_app(&self, _lock: &AppLock, app_name: &str) -> AppsResult<()> {
-        validate_app_name(app_name)?;
+    pub fn start_app(&self, lock: &AppLock) -> AppsResult<()> {
+        let app_name = lock.app();
         let AppState::Active(AppStateActive {
             generation,
             configuration_revision,
@@ -1023,9 +1017,8 @@ impl AppManager {
     /// The state transitions to `Stopping` before the orchestrator is called and back to
     /// `Active` afterwards, ensuring crash recovery can replay the operation if it is
     /// interrupted.
-    /// The caller must hold the [`AppLock`] for this app.
-    pub fn stop_app(&self, _lock: &AppLock, app_name: &str) -> AppsResult<()> {
-        validate_app_name(app_name)?;
+    pub fn stop_app(&self, lock: &AppLock) -> AppsResult<()> {
+        let app_name = lock.app();
         let AppState::Active(AppStateActive {
             generation,
             configuration_revision,
@@ -1321,9 +1314,8 @@ impl AppManager {
 
     /// Rollback: deactivate the current generation and activate the most recent
     /// previous generation that was successfully activated before.
-    /// The caller must hold the [`AppLock`] for this app.
-    pub fn rollback(&self, _lock: &AppLock, app_name: &str) -> AppsResult<()> {
-        validate_app_name(app_name)?;
+    pub fn rollback(&self, lock: &AppLock) -> AppsResult<()> {
+        let app_name = lock.app();
         let Some(current) = self.current_deployment(app_name)? else {
             reportify::bail!("no current generation to rollback from");
         };
@@ -1389,9 +1381,8 @@ impl AppManager {
     /// of the most recent ones are retained. The currently active generation is never
     /// removed. Stored files of removed generations remain in the store until its
     /// next garbage collection.
-    /// The caller must hold the [`AppLock`] for this app.
-    pub fn gc(&self, _lock: &AppLock, app_name: &str, keep: usize) -> AppsResult<Vec<u64>> {
-        validate_app_name(app_name)?;
+    pub fn gc(&self, lock: &AppLock, keep: usize) -> AppsResult<Vec<u64>> {
+        let app_name = lock.app();
         let state = self.read_state(app_name)?;
         let protected_generations = state_deployments(&state)
             .into_iter()
@@ -1504,13 +1495,12 @@ impl AppManager {
     /// Remove an app entirely.
     ///
     /// Stored files remain in the store until its next garbage collection.
-    /// The caller must hold the [`AppLock`] for this app.
-    pub fn remove_app(&self, lock: &AppLock, app_name: &str) -> AppsResult<()> {
-        validate_app_name(app_name)?;
+    pub fn remove_app(&self, lock: &AppLock) -> AppsResult<()> {
+        let app_name = lock.app();
         match self.read_state(app_name)? {
             AppState::Inactive => {}
             AppState::Active(_) | AppState::Starting(_) | AppState::Stopping(_) => {
-                self.deactivate(lock, app_name)?;
+                self.deactivate(lock)?;
             }
             state @ (AppState::Switching(_) | AppState::Error(_)) => {
                 // An interrupted or failed transition may have left the workload of either
@@ -1778,14 +1768,9 @@ mod tests {
     }
 
     /// Activate a generation the way a caller without an explicit document does.
-    fn activate(
-        manager: &AppManager,
-        lock: &AppLock,
-        app: &str,
-        generation: u64,
-    ) -> super::AppsResult<()> {
-        let target = manager.prepare_configuration(lock, app, generation, None)?;
-        manager.activate_deployment(lock, app, target)
+    fn activate(manager: &AppManager, lock: &AppLock, generation: u64) -> super::AppsResult<()> {
+        let target = manager.prepare_configuration(lock, generation, None)?;
+        manager.activate_deployment(lock, target)
     }
 
     /// Declare a configuration schema for an existing generation.
@@ -1839,12 +1824,12 @@ esac
                     )
                     .unwrap();
             } else {
-                activate(&manager, &lock, "example", 1).unwrap();
+                activate(&manager, &lock, 1).unwrap();
             }
             let result = if recovering_error {
-                manager.recover_app(&lock, "example")
+                manager.recover_app(&lock)
             } else {
-                activate(&manager, &lock, "example", 2)
+                activate(&manager, &lock, 2)
             };
             let app_dir = manager.app_dir("example");
             std::fs::set_permissions(&app_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -1875,7 +1860,7 @@ esac
                 "#!/bin/sh\nexit 0\n",
             )
             .unwrap();
-            manager.recover_app(&lock, "example").unwrap();
+            manager.recover_app(&lock).unwrap();
             assert_eq!(
                 std::fs::read_link(&current).unwrap(),
                 std::path::Path::new("generations/2")
@@ -1946,9 +1931,9 @@ fi
         let lock = manager.lock_app("example").unwrap();
         let current = manager.app_dir("example").join("current");
         for generation in 1..=2 {
-            activate(&manager, &lock, "example", generation).unwrap();
-            manager.stop_app(&lock, "example").unwrap();
-            manager.start_app(&lock, "example").unwrap();
+            activate(&manager, &lock, generation).unwrap();
+            manager.stop_app(&lock).unwrap();
+            manager.start_app(&lock).unwrap();
             for collection in ["components", "health/nodes"] {
                 assert_eq!(
                     std::fs::read_to_string(
@@ -1959,7 +1944,7 @@ fi
                 );
             }
         }
-        manager.deactivate(&lock, "example").unwrap();
+        manager.deactivate(&lock).unwrap();
         assert_eq!(
             std::fs::symlink_metadata(&current).unwrap_err().kind(),
             std::io::ErrorKind::NotFound
@@ -1984,14 +1969,14 @@ fi
         )
         .unwrap();
         let current = manager.app_dir("example").join("current");
-        manager.recover_app(&lock, "example").unwrap();
+        manager.recover_app(&lock).unwrap();
         assert_eq!(
             std::fs::read_link(&current).unwrap(),
             std::path::Path::new("generations/1")
         );
         std::fs::remove_file(&current).unwrap();
         std::os::unix::fs::symlink("generations/999", &current).unwrap();
-        manager.recover_app(&lock, "example").unwrap();
+        manager.recover_app(&lock).unwrap();
         assert_eq!(
             std::fs::read_link(&current).unwrap(),
             std::path::Path::new("generations/1")
@@ -2001,10 +1986,10 @@ fi
             serde_json::to_vec(&AppState::Inactive).unwrap(),
         )
         .unwrap();
-        manager.recover_app(&lock, "example").unwrap();
+        manager.recover_app(&lock).unwrap();
         assert!(std::fs::symlink_metadata(&current).is_err());
         std::fs::write(&current, "keep").unwrap();
-        assert!(manager.recover_app(&lock, "example").is_err());
+        assert!(manager.recover_app(&lock).is_err());
         assert_eq!(std::fs::read_to_string(&current).unwrap(), "keep");
     }
 
@@ -2138,7 +2123,7 @@ exit 0
         assert!(std::fs::symlink_metadata(&current).is_err());
         std::os::unix::fs::symlink("generations/1", &current).unwrap();
         let lock = manager.lock_app("example").unwrap();
-        manager.recover_app(&lock, "example").unwrap();
+        manager.recover_app(&lock).unwrap();
         assert!(std::fs::symlink_metadata(&current).is_err());
     }
 
@@ -2188,7 +2173,7 @@ exit 0
         std::fs::remove_file(&current).unwrap();
         std::os::unix::fs::symlink("generations/2", &current).unwrap();
         let lock = manager.lock_app("example").unwrap();
-        manager.recover_app(&lock, "example").unwrap();
+        manager.recover_app(&lock).unwrap();
         assert!(matches!(
             manager.read_state("example").unwrap(),
             AppState::Active(AppStateActive {
@@ -2240,7 +2225,7 @@ echo "$generation" >> "{}"
 
         let lock = manager.lock_app("example").unwrap();
         std::fs::write(&failure, "").unwrap();
-        manager.remove_app(&lock, "example").unwrap_err();
+        manager.remove_app(&lock).unwrap_err();
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "1\n2\n");
         assert!(matches!(
             manager.read_state("example").unwrap(),
@@ -2248,7 +2233,7 @@ echo "$generation" >> "{}"
         ));
 
         std::fs::remove_file(&failure).unwrap();
-        manager.remove_app(&lock, "example").unwrap();
+        manager.remove_app(&lock).unwrap();
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "1\n2\n1\n2\n");
         assert!(!manager.app_dir("example").exists());
     }
@@ -2279,7 +2264,7 @@ echo "$generation" >> "{}"
             .unwrap();
         let lock = manager.lock_app("example").unwrap();
 
-        activate(&manager, &lock, "example", 2).unwrap();
+        activate(&manager, &lock, 2).unwrap();
         assert!(matches!(
             manager.read_state("example").unwrap(),
             AppState::Active(AppStateActive {
@@ -2293,7 +2278,7 @@ echo "$generation" >> "{}"
             std::fs::read_link(&current).unwrap(),
             std::path::Path::new("generations/2")
         );
-        manager.rollback(&lock, "example").unwrap();
+        manager.rollback(&lock).unwrap();
         assert_eq!(
             std::fs::read_link(&current).unwrap(),
             std::path::Path::new("generations/1")
@@ -2325,18 +2310,13 @@ echo "$generation" >> "{}"
         let lock = manager.lock_app("example").unwrap();
         let configuration = crate::apps::configuration::parse(r#"{"enabled":true}"#).unwrap();
 
-        assert_eq!(
-            manager
-                .set_configuration(&lock, "example", &configuration)
-                .unwrap(),
-            1
-        );
+        assert_eq!(manager.set_configuration(&lock, &configuration).unwrap(), 1);
         assert!(matches!(
             manager.read_state("example").unwrap(),
             AppState::Inactive
         ));
 
-        activate(&manager, &lock, "example", 1).unwrap();
+        activate(&manager, &lock, 1).unwrap();
         assert!(matches!(
             manager.read_state("example").unwrap(),
             AppState::Active(AppStateActive {
@@ -2376,7 +2356,7 @@ echo "$generation" >> "{}"
             .unwrap();
         let lock = manager.lock_app("example").unwrap();
 
-        assert!(activate(&manager, &lock, "example", 2).is_err());
+        assert!(activate(&manager, &lock, 2).is_err());
         assert!(matches!(
             manager.read_state("example").unwrap(),
             AppState::Active(AppStateActive {
@@ -2388,12 +2368,10 @@ echo "$generation" >> "{}"
         let migrated =
             crate::apps::configuration::parse(r#"{"endpoint":"mqtts://example.com"}"#).unwrap();
         let target = manager
-            .prepare_configuration(&lock, "example", 2, Some(&migrated))
+            .prepare_configuration(&lock, 2, Some(&migrated))
             .unwrap();
         assert_eq!(target, AppDeployment::new(2, Some(2)));
-        manager
-            .activate_deployment(&lock, "example", target)
-            .unwrap();
+        manager.activate_deployment(&lock, target).unwrap();
 
         assert!(matches!(
             manager.read_state("example").unwrap(),
@@ -2472,32 +2450,18 @@ echo "$generation" >> "{}"
         let first = crate::apps::configuration::parse(r#"{"enabled":true}"#).unwrap();
         let second = crate::apps::configuration::parse(r#"{"enabled":false}"#).unwrap();
 
-        activate(&manager, &lock, "example", 1).unwrap();
+        activate(&manager, &lock, 1).unwrap();
         assert_eq!(count(), 1);
-        assert_eq!(
-            manager.set_configuration(&lock, "example", &first).unwrap(),
-            1
-        );
+        assert_eq!(manager.set_configuration(&lock, &first).unwrap(), 1);
         assert_eq!(count(), 2);
-        assert_eq!(
-            manager.set_configuration(&lock, "example", &first).unwrap(),
-            1
-        );
+        assert_eq!(manager.set_configuration(&lock, &first).unwrap(), 1);
         assert_eq!(count(), 2);
-        assert_eq!(
-            manager
-                .set_configuration(&lock, "example", &second)
-                .unwrap(),
-            2
-        );
+        assert_eq!(manager.set_configuration(&lock, &second).unwrap(), 2);
         assert_eq!(count(), 3);
 
-        manager.gc(&lock, "example", 1).unwrap();
+        manager.gc(&lock, 1).unwrap();
         assert!(!manager.configuration_path("example", 1).exists());
-        assert_eq!(
-            manager.set_configuration(&lock, "example", &first).unwrap(),
-            3
-        );
+        assert_eq!(manager.set_configuration(&lock, &first).unwrap(), 3);
     }
 
     /// Verifies configuration changes cannot overwrite lifecycle recovery intent.
@@ -2519,11 +2483,7 @@ echo "$generation" >> "{}"
         let lock = manager.lock_app("example").unwrap();
         let configuration = crate::apps::configuration::parse("{}").unwrap();
 
-        assert!(
-            manager
-                .set_configuration(&lock, "example", &configuration)
-                .is_err()
-        );
+        assert!(manager.set_configuration(&lock, &configuration).is_err());
         assert!(!manager.configurations_dir("example").exists());
     }
 
@@ -2554,18 +2514,9 @@ echo "$generation" >> "{}"
         let lock = manager.lock_app("example").unwrap();
 
         let working = crate::apps::configuration::parse(r#"{"fail":false}"#).unwrap();
-        assert_eq!(
-            manager
-                .set_configuration(&lock, "example", &working)
-                .unwrap(),
-            1
-        );
+        assert_eq!(manager.set_configuration(&lock, &working).unwrap(), 1);
         let failing = crate::apps::configuration::parse(r#"{"fail":true}"#).unwrap();
-        assert!(
-            manager
-                .set_configuration(&lock, "example", &failing)
-                .is_err()
-        );
+        assert!(manager.set_configuration(&lock, &failing).is_err());
 
         assert!(matches!(
             manager.read_state("example").unwrap(),
@@ -2579,7 +2530,7 @@ echo "$generation" >> "{}"
             Some(working.clone())
         );
 
-        manager.gc(&lock, "example", 1).unwrap();
+        manager.gc(&lock, 1).unwrap();
         assert!(!manager.configuration_path("example", 2).exists());
     }
 
@@ -2606,7 +2557,7 @@ echo "$generation" >> "{}"
             .unwrap();
 
         let lock = manager.lock_app("example").unwrap();
-        assert_eq!(manager.gc(&lock, "example", 1).unwrap(), vec![1, 4]);
+        assert_eq!(manager.gc(&lock, 1).unwrap(), vec![1, 4]);
         assert!(manager.generation_dir("example", 2).unwrap().exists());
         assert!(manager.generation_dir("example", 3).unwrap().exists());
     }
@@ -2656,14 +2607,14 @@ echo "$generation" >> "{}"
             .unwrap();
 
         let lock = manager.lock_app("example").unwrap();
-        assert_eq!(manager.gc(&lock, "example", 0).unwrap(), vec![1, 2, 5]);
+        assert_eq!(manager.gc(&lock, 0).unwrap(), vec![1, 2, 5]);
         assert!(manager.generation_dir("example", 4).unwrap().exists());
 
         AppManager::mark_activated(&manager.generation_dir("example", 4).unwrap(), None).unwrap();
         manager
             .write_state("example", &AppState::Active(AppStateActive::new(4)))
             .unwrap();
-        assert_eq!(manager.gc(&lock, "example", 0).unwrap(), vec![3]);
+        assert_eq!(manager.gc(&lock, 0).unwrap(), vec![3]);
     }
 
     /// Store a file for a generation without creating the generation.
@@ -2712,7 +2663,7 @@ echo "$generation" >> "{}"
         }
 
         let lock = manager.lock_app("example").unwrap();
-        assert_eq!(manager.gc(&lock, "example", 0).unwrap(), vec![1, 2]);
+        assert_eq!(manager.gc(&lock, 0).unwrap(), vec![1, 2]);
         let summary = manager.collect_store_garbage().unwrap();
         assert_eq!((summary.removed_refs, summary.removed_objects), (3, 3));
         let refs = manager
@@ -2738,7 +2689,7 @@ echo "$generation" >> "{}"
         store_file(&manager, "example", 1);
 
         let lock = manager.lock_app("example").unwrap();
-        let (generation, _) = manager.create_generation(&lock, "example").unwrap();
+        let (generation, _) = manager.create_generation(&lock).unwrap();
         assert_eq!(generation, 1);
         assert!(manager.store().list(None).unwrap().is_empty());
     }
@@ -2782,13 +2733,13 @@ echo "$generation" >> "{}"
             .unwrap();
 
         let lock = manager.lock_app("example").unwrap();
-        manager.gc(&lock, "example", 1).unwrap();
+        manager.gc(&lock, 1).unwrap();
 
         assert!(manager.configuration_path("example", 1).exists());
         assert!(manager.configuration_path("example", 2).exists());
         assert!(!manager.configuration_path("example", 3).exists());
 
-        assert_eq!(manager.gc(&lock, "example", 0).unwrap(), vec![1]);
+        assert_eq!(manager.gc(&lock, 0).unwrap(), vec![1]);
         assert!(!manager.configuration_path("example", 1).exists());
         assert!(manager.configuration_path("example", 2).exists());
     }
@@ -2837,7 +2788,7 @@ echo "$generation" >> "{}"
             manager.write_state(app, &state).unwrap();
 
             let lock = manager.lock_app(app).unwrap();
-            assert_eq!(manager.gc(&lock, app, 0).unwrap(), vec![3]);
+            assert_eq!(manager.gc(&lock, 0).unwrap(), vec![3]);
             assert!(manager.generation_dir(app, 1).unwrap().exists());
             assert!(manager.generation_dir(app, 2).unwrap().exists());
             assert!(manager.configuration_path(app, 1).exists());
