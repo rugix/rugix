@@ -27,7 +27,9 @@ use super::ReaderOptions;
 use super::block_provider::StoredBlock;
 use super::block_provider::StoredBlockProvider;
 use super::cursor::Cursor;
+use super::encoded_block_size;
 use super::range_fetcher::RangeFetcher;
+use super::uncompress_block;
 use super::uncompress_bytes;
 use super::validate_block_metadata_lengths;
 
@@ -133,9 +135,7 @@ impl<'source> BlockFetcher<'source> {
                         }
                     }
                 } else {
-                    let size = usize::try_from(range.end - range.start)
-                        .whatever("encoded block does not fit into memory")?;
-                    let mut encoded = vec![0; size];
+                    let mut encoded = vec![0; encoded_block_size(range)?];
                     self.source.read_exact(&mut encoded)?;
                     let decoded = decode(self.plan.compression, encoded)?;
                     verify(self.plan.algorithm, hash, &decoded.0)?;
@@ -366,7 +366,7 @@ fn decode(
     encoded: Vec<u8>,
 ) -> BundleResult<(Vec<u8>, Option<Vec<u8>>)> {
     match compression {
-        Some(compression) => Ok((uncompress_bytes(compression, &encoded)?, Some(encoded))),
+        Some(compression) => Ok((uncompress_block(compression, &encoded)?, Some(encoded))),
         None => Ok((encoded, None)),
     }
 }
