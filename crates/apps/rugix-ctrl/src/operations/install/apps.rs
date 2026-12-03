@@ -20,9 +20,8 @@ use rugix_bundle::reader::BundleReader;
 use rugix_bundle::reader::PayloadReader;
 use rugix_bundle::reader::StoredBlockProvider;
 use rugix_bundle::xdelta::xdelta_decompress;
-use rugix_common::path::ValidatedRelativePath;
-use rugix_common::path::ensure_no_symlink_components;
-use rugix_common::pipe::buffered_pipe;
+use rugix_fs::path::ValidatedRelativePath;
+use rugix_fs::path::ensure_no_symlink_components;
 use rugix_store::DEFAULT_CHUNKER;
 use rugix_store::DEFAULT_HASH_ALGORITHM;
 use si_crypto_hashes::HashDigest;
@@ -461,7 +460,8 @@ fn apply_xdelta<W: Write + Send>(
     output: &mut W,
     block_provider: Option<&dyn StoredBlockProvider>,
 ) -> SystemResult<()> {
-    let (mut patch_reader, patch_writer) = buffered_pipe(8192);
+    let (mut patch_reader, patch_writer) =
+        std::io::pipe().whatever("unable to create pipe for delta payload")?;
     let mut progress = |_source: &_| {};
     let (decode_result, xdelta_result) = std::thread::scope(|scope| {
         let handle = scope.spawn(move || xdelta_decompress(source, &mut patch_reader, output));
@@ -639,7 +639,7 @@ mod tests {
 
     use rugix_bundle::reader::BundleReader;
     use rugix_bundle::reader::BundleSource;
-    use rugix_common::path::ValidatedRelativePath;
+    use rugix_fs::path::ValidatedRelativePath;
     use rugix_store::DEFAULT_CHUNKER;
     use rugix_store::DEFAULT_HASH_ALGORITHM;
     use rugix_store::Store;

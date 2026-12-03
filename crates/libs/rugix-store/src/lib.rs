@@ -62,7 +62,7 @@ use byte_calc::NumBytes;
 use reportify::Report;
 use reportify::ResultExt;
 use rugix_chunker::ChunkerAlgorithm;
-use rugix_common::path::ValidatedRelativePath;
+use rugix_fs::path::ValidatedRelativePath;
 use si_crypto_hashes::HashAlgorithm;
 use si_crypto_hashes::HashDigest;
 

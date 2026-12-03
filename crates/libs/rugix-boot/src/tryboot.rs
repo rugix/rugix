@@ -1,6 +1,6 @@
 use std::io;
 
-use crate::devices;
+use crate::rpi;
 
 /// The autoboot configuration for system `A`.
 pub const AUTOBOOT_A: &str = "[all]
@@ -31,13 +31,13 @@ pub fn set_spare_flag() -> Result<(), io::Error> {
     // kernel and a `reboot` binary that actually passes down the flags to
     // the kernel. This cannot be assumed on all systems. In particular, on
     // Alpine Linux, the `reboot`` binary does not pass down flags.
-    devices::rpi::set_tryboot_flag(true)?;
+    rpi::set_tryboot_flag(true)?;
     Ok(())
 }
 
 pub fn clear_spare_flag() -> Result<(), io::Error> {
-    if devices::rpi::get_tryboot_flag()? {
-        devices::rpi::set_tryboot_flag(false)?;
+    if rpi::get_tryboot_flag()? {
+        rpi::set_tryboot_flag(false)?;
     }
     Ok(())
 }

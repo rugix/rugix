@@ -17,7 +17,7 @@ use rugix_bundle::manifest::compose::ImageMetadata;
 use rugix_bundle::manifest::is_valid_environment_variable_name;
 use rugix_bundle::manifest::is_valid_json_pointer;
 use rugix_bundle::manifest::owned_image_prefix;
-use rugix_common::path::ValidatedRelativePath;
+use rugix_fs::path::ValidatedRelativePath;
 use tracing::info;
 use tracing::warn;
 

@@ -17,6 +17,7 @@ pub mod init;
 pub mod operations;
 pub mod overlay;
 pub mod payload_db;
+pub mod slot_state;
 pub mod state;
 pub mod store;
 pub mod system;

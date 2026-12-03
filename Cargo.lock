@@ -1534,6 +1534,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rugix-boot"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "hex",
+ "nix",
+ "reportify",
+ "serde",
+ "sha1",
+ "tempfile",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "rugix-bundle"
 version = "0.1.0"
 dependencies = [
@@ -1543,7 +1557,7 @@ dependencies = [
  "hashbrown 0.15.5",
  "reportify",
  "rugix-chunker",
- "rugix-common",
+ "rugix-fs",
  "serde",
  "serde_json",
  "si-crypto-hashes",
@@ -1567,7 +1581,7 @@ dependencies = [
  "reportify",
  "rugix-bundle",
  "rugix-chunker",
- "rugix-common",
+ "rugix-fs",
  "rugix-pki",
  "rugix-version",
  "serde",
@@ -1605,28 +1619,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rugix-common"
-version = "0.1.0"
-dependencies = [
- "byte-calc",
- "crc32fast",
- "digest",
- "jiff",
- "nix",
- "rand",
- "reportify",
- "serde",
- "serde_json",
- "sha1",
- "si-crypto-hashes",
- "tempfile",
- "thiserror 2.0.18",
- "tracing",
- "xscript",
- "xz2",
-]
-
-[[package]]
 name = "rugix-component-set"
 version = "0.1.0"
 dependencies = [
@@ -1648,10 +1640,12 @@ dependencies = [
  "libc",
  "nix",
  "reportify",
+ "rugix-boot",
  "rugix-bundle",
  "rugix-cli",
- "rugix-common",
  "rugix-component-set",
+ "rugix-disk",
+ "rugix-fs",
  "rugix-pki",
  "rugix-store",
  "rugix-version",
@@ -1668,6 +1662,34 @@ dependencies = [
  "tracing",
  "ureq",
  "uuid",
+ "xscript",
+]
+
+[[package]]
+name = "rugix-disk"
+version = "0.1.0"
+dependencies = [
+ "byte-calc",
+ "nix",
+ "rand",
+ "reportify",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tracing",
+ "xscript",
+]
+
+[[package]]
+name = "rugix-fs"
+version = "0.1.0"
+dependencies = [
+ "nix",
+ "reportify",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tracing",
  "xscript",
 ]
 
@@ -1700,7 +1722,7 @@ dependencies = [
  "reportify",
  "rugix-bundle",
  "rugix-chunker",
- "rugix-common",
+ "rugix-fs",
  "si-crypto-hashes",
  "tempfile",
  "tracing",
@@ -1712,9 +1734,11 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "reportify",
- "rugix-common",
+ "rugix-boot",
+ "rugix-disk",
  "serde_json",
  "xscript",
+ "xz2",
 ]
 
 [[package]]

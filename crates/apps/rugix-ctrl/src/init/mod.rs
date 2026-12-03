@@ -16,10 +16,10 @@ use reportify::ErrorExt;
 use reportify::ResultExt;
 use reportify::bail;
 use reportify::ensure;
-use rugix_common::disk::blkdev::BlockDevice;
+use rugix_disk::blkdev::BlockDevice;
 
-use rugix_common::mount::is_mount_point;
-use rugix_common::path::ValidatedRelativePath;
+use rugix_fs::mount::is_mount_point;
+use rugix_fs::path::ValidatedRelativePath;
 use tracing::debug;
 use tracing::error;
 use tracing::info;
@@ -385,7 +385,7 @@ fn write_data_mount_diagnostic(system: &System, diagnostic: &str) {
     let path = config_partition.path().join(".rugix/data-mount-error.log");
     log_ignored_error(
         config_partition
-            .ensure_writable(|| rugix_common::fsutils::atomic_write(&path, diagnostic.as_bytes())),
+            .ensure_writable(|| rugix_fs::fsutils::atomic_write(&path, diagnostic.as_bytes())),
         "unable to make config partition writable for data mount diagnostic",
     )
     .and_then(|result| log_ignored_error(result, "unable to persist data mount diagnostic"));

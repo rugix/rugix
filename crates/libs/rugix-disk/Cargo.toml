@@ -1,9 +1,9 @@
 [package]
-name = "rugix-common"
-description = "Common utilities for Rugix Ctrl and Rugix Bakery."
+name = "rugix-disk"
+description = "Partition tables of disks and disk images."
 edition = "2024"
-version.workspace = true
 authors.workspace = true
+version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
@@ -11,20 +11,14 @@ publish = false
 
 [dependencies]
 byte-calc.workspace = true
-crc32fast.workspace = true
-digest.workspace = true
-jiff.workspace = true
 nix.workspace = true
 rand.workspace = true
 reportify.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha1.workspace = true
-si-crypto-hashes.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 xscript.workspace = true
-xz2.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

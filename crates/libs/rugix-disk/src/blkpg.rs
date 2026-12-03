@@ -17,8 +17,8 @@ use reportify::Report;
 use reportify::ResultExt;
 
 use super::PartitionTable;
-use crate::disk::NumBlocks;
-use crate::utils::units::NumBytes;
+use crate::NumBlocks;
+use byte_calc::NumBytes;
 
 reportify::new_whatever_type! {
     pub BlkpgError
@@ -105,8 +105,8 @@ struct BlkpgPartition {
 impl BlkpgPartition {
     pub fn new(start: NumBytes, size: NumBytes, number: u8) -> Self {
         Self {
-            start: start.into_raw() as c_longlong,
-            length: size.into_raw() as c_longlong,
+            start: start.raw as c_longlong,
+            length: size.raw as c_longlong,
             pno: number as c_int,
             devname: [0; BLKPG_DEVNAMELTH],
             volname: [0; BLKPG_VOLNAMELTH],

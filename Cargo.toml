@@ -20,7 +20,6 @@ console = "0.15.10"
 const-oid = { version = "0.9", features = ["db"] }
 crc32fast = "1.3.2"
 der = { version = "0.7", features = ["std", "alloc", "oid"] }
-digest = "0.10.7"
 flume = { version = "0.11.1", features = ["async"] }
 hashbrown = { version = "0.15.2", features = ["serde"] }
 hex = "0.4.3"
@@ -85,11 +84,13 @@ sidex-build-rs = "0.6.2"
 xscript = { version = "0.4.0", features = ["tokio"] }
 
 # Rugix-specific crates.
+rugix-boot = { path = "crates/libs/rugix-boot" }
 rugix-bundle = { path = "crates/libs/rugix-bundle" }
 rugix-chunker = { path = "crates/libs/rugix-chunker" }
 rugix-cli = { path = "crates/libs/rugix-cli" }
-rugix-common = { path = "crates/libs/rugix-common" }
 rugix-component-set = { path = "crates/libs/rugix-component-set" }
+rugix-disk = { path = "crates/libs/rugix-disk" }
+rugix-fs = { path = "crates/libs/rugix-fs" }
 rugix-store = { path = "crates/libs/rugix-store" }
 rugix-version = { path = "crates/libs/rugix-version" }
 rugix-pki = { path = "crates/libs/rugix-pki" }

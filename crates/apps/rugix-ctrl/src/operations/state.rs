@@ -3,7 +3,7 @@
 use crate::hooks::HooksLoader;
 use reportify::ResultExt;
 use reportify::bail;
-use rugix_common::path::ValidatedRelativePath;
+use rugix_fs::path::ValidatedRelativePath;
 use serde::Deserialize;
 use serde::Serialize;
 use xscript::Vars;

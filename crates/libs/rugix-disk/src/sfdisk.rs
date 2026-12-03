@@ -20,8 +20,8 @@ use super::PartitionType;
 use super::blkdev::BlockDevice;
 use super::gpt::Guid;
 use super::mbr;
-use crate::partitions::DiskError;
-use crate::utils::units::NumBytes;
+use crate::DiskError;
+use byte_calc::NumBytes;
 
 pub(crate) fn sfdisk_read(dev: &Path) -> Result<PartitionTable, Report<DiskError>> {
     let json_table = serde_json::from_str::<SfdiskJson>(
@@ -126,7 +126,7 @@ pub(crate) fn sfdisk_read(dev: &Path) -> Result<PartitionTable, Report<DiskError
     Ok(PartitionTable {
         disk_id: id,
         disk_size: size,
-        block_size: NumBytes::from_raw(json_table.sector_size),
+        block_size: NumBytes::new(json_table.sector_size),
         gpt_first_usable: json_table.first_lba.map(NumBlocks::from_raw),
         gpt_table_length,
         partitions,
@@ -151,7 +151,7 @@ fn sfdisk_script(table: &PartitionTable) -> String {
     }
     writeln!(&mut script, "label-id: {}", table.disk_id).unwrap();
     script.push_str("unit: sectors\n");
-    writeln!(&mut script, "sector-size: {}", table.block_size.into_raw()).unwrap();
+    writeln!(&mut script, "sector-size: {}", table.block_size.raw).unwrap();
     if table.is_gpt() {
         if let Some(first_usable) = table.gpt_first_usable {
             writeln!(&mut script, "first-lba: {}", first_usable.into_raw()).unwrap();
@@ -259,9 +259,9 @@ pub struct SfdiskJsonPartition {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::disk::gpt::gpt_types;
-    use crate::disk::mbr::MbrId;
-    use crate::disk::mbr::mbr_types;
+    use crate::gpt::gpt_types;
+    use crate::mbr::MbrId;
+    use crate::mbr::mbr_types;
 
     #[test]
     fn deserialize_partition_name() {
@@ -314,7 +314,7 @@ mod tests {
             DiskId::Gpt(Guid::from_random_bytes([0; 16])),
             NumBlocks::from_raw(8192),
         );
-        table.block_size = NumBytes::from_raw(4096);
+        table.block_size = NumBytes::new(4096);
         table.gpt_first_usable = Some(NumBlocks::from_raw(64));
         table.gpt_table_length = Some(256);
         table.partitions.push(Partition {

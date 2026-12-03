@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use reportify::ResultExt;
 use rugix_bundle::manifest::AppManifest;
-use rugix_common::path::ValidatedRelativePath;
+use rugix_fs::path::ValidatedRelativePath;
 use serde::Deserialize;
 use serde::Serialize;
 

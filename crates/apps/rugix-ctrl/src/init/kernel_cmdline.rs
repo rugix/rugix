@@ -5,7 +5,7 @@ use std::fs;
 use nix::mount::MsFlags;
 use reportify::ResultExt;
 
-use rugix_common::mount::is_mount_point;
+use rugix_fs::mount::is_mount_point;
 
 use crate::system::SystemResult;
 

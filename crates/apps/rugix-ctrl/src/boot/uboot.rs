@@ -1,6 +1,6 @@
 use reportify::Report;
 use reportify::ResultExt;
-use rugix_common::boot::uboot::UBootEnv;
+use rugix_boot::uboot::UBootEnv;
 
 use crate::system::System;
 use crate::system::boot_flows::BootFlowError;

@@ -25,13 +25,6 @@ impl<R: Read> MaybeCompressed<R> {
             })
         }
     }
-
-    pub fn into_inner(self) -> R {
-        match self.inner {
-            MaybeCompressedInner::Uncompressed(reader) => reader.reader,
-            MaybeCompressedInner::Xz(reader) => reader.into_inner().reader,
-        }
-    }
 }
 
 impl<R: Read> Read for MaybeCompressed<R> {
@@ -82,10 +75,6 @@ impl<R: Read> PeekReader<R> {
             peeked: 0,
             consumed: 0,
         }
-    }
-
-    pub fn into_inner(self) -> R {
-        self.reader
     }
 
     /// The free space in the peek buffer.

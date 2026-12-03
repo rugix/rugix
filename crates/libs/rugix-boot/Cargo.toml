@@ -1,0 +1,25 @@
+[package]
+name = "rugix-boot"
+description = "Boot environments of the bootloaders Rugix supports."
+edition = "2024"
+authors.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[dependencies]
+crc32fast.workspace = true
+hex.workspace = true
+nix.workspace = true
+reportify.workspace = true
+serde.workspace = true
+sha1.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,21 @@
+[package]
+name = "rugix-fs"
+description = "Validated relative paths, durable file writes, and mounts."
+edition = "2024"
+authors.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[dependencies]
+nix.workspace = true
+reportify.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+xscript.workspace = true
+
+[lints]
+workspace = true

@@ -829,9 +829,9 @@ pub fn unpack(src: &Path, dst: &Path) -> BundleResult<()> {
     while let Some(payload_reader) = reader.next_payload()? {
         let filename = &manifest.payloads[payload_reader.idx()].filename;
         info!(%filename, "unpacking bundle payload");
-        let relative = rugix_common::path::ValidatedRelativePath::new(filename.clone())
+        let relative = rugix_fs::path::ValidatedRelativePath::new(filename.clone())
             .whatever("invalid payload filename")?;
-        rugix_common::path::ensure_no_symlink_components(&payload_dir, &relative)
+        rugix_fs::path::ensure_no_symlink_components(&payload_dir, &relative)
             .whatever("payload output path contains a symbolic link")?;
         let target_path = payload_dir.join(&relative);
         if let Some(parent) = target_path.parent() {

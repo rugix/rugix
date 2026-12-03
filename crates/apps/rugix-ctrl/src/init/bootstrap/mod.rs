@@ -14,15 +14,15 @@ use byte_calc::NumBytes;
 use reportify::ResultExt;
 use reportify::bail;
 use reportify::ensure;
-use rugix_common::disk::PartitionTable;
-use rugix_common::disk::PartitionTableType;
-use rugix_common::disk::blkpg::update_kernel_partitions;
-use rugix_common::disk::repart::PartitionSchema;
-use rugix_common::disk::repart::SchemaPartition;
-use rugix_common::disk::repart::generic_efi_partition_schema;
-use rugix_common::disk::repart::generic_mbr_partition_schema;
-use rugix_common::disk::repart::repart;
-use rugix_common::partitions::mkfs_ext4;
+use rugix_disk::PartitionTable;
+use rugix_disk::PartitionTableType;
+use rugix_disk::blkpg::update_kernel_partitions;
+use rugix_disk::mkfs::mkfs_ext4;
+use rugix_disk::repart::PartitionSchema;
+use rugix_disk::repart::SchemaPartition;
+use rugix_disk::repart::generic_efi_partition_schema;
+use rugix_disk::repart::generic_mbr_partition_schema;
+use rugix_disk::repart::repart;
 use sha2::Digest;
 use tracing::info;
 use tracing::warn;
@@ -162,7 +162,7 @@ pub fn run_bootstrap(
             device
                 .size()
                 .whatever("unable to read bootstrap partition size")?
-                == target.blocks_to_bytes(expected.size).into_raw(),
+                == target.blocks_to_bytes(expected.size).raw,
             "kernel geometry for bootstrap partition {number} does not match the plan"
         );
         format_partition(device.path(), number, &layout, &data_config, data_number)
@@ -275,15 +275,15 @@ fn partition_schema(
                     .map(|partition| SchemaPartition {
                         number: None,
                         name: partition.name.clone().map(Into::into),
-                        size: partition.size.map(|size| size.raw.into()),
+                        size: partition.size.map(|size| *size),
                         ty: partition.ty.map(|value| value.0),
                     })
                     .collect(),
             })
         }
         SystemLayoutConfig::Default(layout) => Some(match ty {
-            PartitionTableType::Gpt => generic_efi_partition_schema(layout.system_size.raw.into()),
-            PartitionTableType::Mbr => generic_mbr_partition_schema(layout.system_size.raw.into()),
+            PartitionTableType::Gpt => generic_efi_partition_schema(*layout.system_size),
+            PartitionTableType::Mbr => generic_mbr_partition_schema(*layout.system_size),
         }),
         SystemLayoutConfig::None => None,
     }
@@ -314,8 +314,8 @@ fn read_optional(path: &Path) -> SystemResult<Option<Vec<u8>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rugix_common::disk::DiskId;
-    use rugix_common::disk::NumBlocks;
+    use rugix_disk::DiskId;
+    use rugix_disk::NumBlocks;
 
     const CUSTOM_LAYOUT: &str = r#"
 [layout]
@@ -456,7 +456,7 @@ filesystem = { type = "ext4", label = "data" }
         resized.partitions[4].size = resized.partitions[4].size - NumBlocks::ONE;
         assert!(journal.validate_plan(&resized).is_err());
         let mut sector_size = target.clone();
-        sector_size.block_size = rugix_common::utils::units::NumBytes::from_raw(4096);
+        sector_size.block_size = byte_calc::NumBytes::new(4096);
         assert!(journal.validate_plan(&sector_size).is_err());
         assert!(
             Journal::new(&target, original, vec![4, 4])

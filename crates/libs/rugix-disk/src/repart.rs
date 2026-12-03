@@ -7,13 +7,13 @@ use serde::Deserialize;
 use super::PartitionTable;
 use super::PartitionTableType;
 use super::parse_size;
-use crate::disk::NumBlocks;
-use crate::disk::Partition;
-use crate::disk::PartitionType;
-use crate::disk::gpt::gpt_types;
-use crate::disk::mbr::mbr_types;
-use crate::partitions::DiskError;
-use crate::utils::units::NumBytes;
+use crate::DiskError;
+use crate::NumBlocks;
+use crate::Partition;
+use crate::PartitionType;
+use crate::gpt::gpt_types;
+use crate::mbr::mbr_types;
+use byte_calc::NumBytes;
 
 /// Partition schema.
 #[derive(Debug, Clone, Deserialize)]
@@ -28,6 +28,7 @@ pub struct PartitionSchema {
 pub struct SchemaPartition {
     pub number: Option<u8>,
     pub name: Option<String>,
+    #[serde(default, deserialize_with = "crate::deserialize_size")]
     pub size: Option<NumBytes>,
     #[serde(rename = "type")]
     pub ty: Option<PartitionType>,
@@ -301,15 +302,15 @@ mod tests {
     use super::generic_efi_partition_schema;
     use super::generic_mbr_partition_schema;
     use super::repart;
-    use crate::disk::DiskId;
-    use crate::disk::NumBlocks;
-    use crate::disk::Partition;
-    use crate::disk::PartitionTable;
-    use crate::disk::gpt::Guid;
-    use crate::disk::gpt::gpt_types;
-    use crate::disk::mbr::MbrId;
-    use crate::disk::mbr::mbr_types;
-    use crate::disk::parse_size;
+    use crate::DiskId;
+    use crate::NumBlocks;
+    use crate::Partition;
+    use crate::PartitionTable;
+    use crate::gpt::Guid;
+    use crate::gpt::gpt_types;
+    use crate::mbr::MbrId;
+    use crate::mbr::mbr_types;
+    use crate::parse_size;
 
     #[test]
     fn test_repart_mbr() {

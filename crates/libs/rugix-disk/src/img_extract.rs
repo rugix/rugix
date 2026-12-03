@@ -15,10 +15,10 @@ use xscript::Run;
 use xscript::read_str;
 use xscript::run;
 
-use crate::disk::Partition;
-use crate::disk::PartitionTable;
-use crate::partitions::DiskError;
-use crate::utils::units::NumBytes;
+use crate::DiskError;
+use crate::Partition;
+use crate::PartitionTable;
+use byte_calc::NumBytes;
 
 /// Filesystem type detected by probing the partition image.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,8 +69,8 @@ pub fn extract_partition(
     block_size: NumBytes,
     dst_path: &Path,
 ) -> Result<(), Report<DiskError>> {
-    let start_bytes = partition.start.into_raw() * block_size.into_raw();
-    let size_bytes = partition.size.into_raw() * block_size.into_raw();
+    let start_bytes = partition.start.into_raw() * block_size.raw;
+    let size_bytes = partition.size.into_raw() * block_size.raw;
 
     let mut src = File::open(image_path).whatever("unable to open disk image")?;
     let mut dst = File::create(dst_path).whatever("unable to create partition file")?;

@@ -1,32 +1,28 @@
-//! Common functionality shared between Rugix Bakery and Rugix Ctrl.
+//! Boot environments of the bootloaders Rugix supports.
+//!
+//! - [`grub`] reads and writes GRUB environment blocks.
+//! - [`uboot`] reads and writes Rugix's U-Boot environment files.
+//! - [`tryboot`] and [`rpi`] control the Raspberry Pi firmware's one-time boot flag.
+//!
+//! [`grub_patch_env`] and [`rpi_patch_boot`] point a boot partition at a root
+//! filesystem and optionally make Rugix Ctrl the init process. Rugix Bakery uses them
+//! when building images, and Rugix Ctrl when bootstrapping a system.
 
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-use boot::grub::grub_envblk_decode;
-use boot::grub::grub_envblk_encode;
 use reportify::Report;
 use reportify::ResultExt;
 
-use crate::boot::uboot::UBootEnv;
+use crate::grub::grub_envblk_decode;
+use crate::grub::grub_envblk_encode;
+use crate::uboot::UBootEnv;
 
-pub mod boot;
-pub mod devices;
-pub mod disk;
-#[cfg(target_os = "linux")]
-pub mod fsutils;
-#[cfg(target_os = "linux")]
-pub mod img_extract;
-pub mod maybe_compressed;
-#[cfg(target_os = "linux")]
-pub mod mount;
-pub mod partitions;
-pub mod path;
-pub mod pipe;
-pub mod slots;
-pub mod stream_hasher;
-pub mod utils;
+pub mod grub;
+pub mod rpi;
+pub mod tryboot;
+pub mod uboot;
 
 reportify::new_whatever_type! {
     pub BootPatchError
@@ -132,29 +128,6 @@ pub fn rpi_patch_boot_with_init_overwrite(
     _patch_cmdline(path.as_ref(), root.as_ref(), overwrite_init)
 }
 
-/// Runs a closure on drop.
-pub struct DropGuard<F: FnOnce()>(Option<F>);
-
-impl<F: FnOnce()> DropGuard<F> {
-    /// Construct a new [`DropGuard`] with the given closure.
-    pub fn new(closure: F) -> Self {
-        Self(Some(closure))
-    }
-
-    /// Do not run the closure on drop.
-    pub fn disable(&mut self) {
-        self.0.take();
-    }
-}
-
-impl<F: FnOnce()> Drop for DropGuard<F> {
-    fn drop(&mut self) {
-        if let Some(closure) = self.0.take() {
-            closure()
-        }
-    }
-}
-
 const RUGIX_CTRL_INIT: &str = "/usr/bin/rugix-ctrl";
 
 #[cfg(test)]
@@ -167,9 +140,9 @@ mod tests {
     use super::grub_patch_env_with_init_overwrite;
     use super::rpi_patch_boot;
     use super::rpi_patch_boot_with_init_overwrite;
-    use crate::boot::grub::grub_envblk_decode;
-    use crate::boot::grub::grub_envblk_encode;
-    use crate::boot::uboot::UBootEnv;
+    use crate::grub::grub_envblk_decode;
+    use crate::grub::grub_envblk_encode;
+    use crate::uboot::UBootEnv;
 
     /// Verifies that the default GRUB patch retains its legacy output.
     #[test]

@@ -117,7 +117,7 @@ mod tests {
 
     #[test]
     fn test_decode_env() {
-        UBootEnv::from_bytes(include_bytes!("../../assets/bootpart.a.env")).unwrap();
-        UBootEnv::from_bytes(include_bytes!("../../assets/bootpart.b.env")).unwrap();
+        UBootEnv::from_bytes(include_bytes!("../assets/bootpart.a.env")).unwrap();
+        UBootEnv::from_bytes(include_bytes!("../assets/bootpart.b.env")).unwrap();
     }
 }

@@ -1,35 +1,53 @@
-//! Utilities for working with disks, disk images, and disk streams.
+//! Partition tables of disks and disk images.
+//!
+//! [`PartitionTable`] describes an MBR or GPT partition table. It is read from devices
+//! and images with `sfdisk` and written back with [`PartitionTable::write`]. [`repart`]
+//! adapts an existing table to a [`repart::PartitionSchema`], and [`stream`] reads
+//! partition tables from image streams without seeking. [`img_extract`] and [`mkfs`]
+//! extract partitions from images and create filesystems on them.
 
 #[cfg(target_os = "linux")]
 use std::path::Path;
 
 use rand::RngExt;
 use reportify::Report;
+use reportify::ResultExt;
 use reportify::bail;
 use serde::Deserialize;
 use serde::Serialize;
 use thiserror::Error;
+use xscript::Run;
+use xscript::read_str;
+
+use byte_calc::NumBytes;
 
 use self::gpt::GUID_STRING_LENGTH;
 use self::gpt::Guid;
-use crate::partitions::DiskError;
-use crate::utils::ascii_numbers::Case;
-use crate::utils::ascii_numbers::parse_ascii_decimal_digit;
-use crate::utils::units::NumBytes;
-use crate::utils::units::Quantity;
-use crate::utils::units::Unit;
+use crate::ascii_numbers::Case;
+use crate::ascii_numbers::parse_ascii_decimal_digit;
 
 #[cfg(target_os = "linux")]
 pub mod blkdev;
 #[cfg(target_os = "linux")]
 pub mod blkpg;
 pub mod gpt;
+#[cfg(target_os = "linux")]
+pub mod img_extract;
 pub mod mbr;
+pub mod mkfs;
 pub mod repart;
 pub mod stream;
 
+mod ascii_numbers;
+mod const_helpers;
+
 #[cfg(target_os = "linux")]
 mod sfdisk;
+
+reportify::new_whatever_type! {
+    /// Error reading, writing, or modifying a disk.
+    pub DiskError
+}
 
 /// Default size of blocks.
 pub const DEFAULT_BLOCK_SIZE: u64 = 512;
@@ -89,7 +107,7 @@ impl PartitionTable {
         Self {
             disk_id: id,
             disk_size: size,
-            block_size: NumBytes::from_raw(DEFAULT_BLOCK_SIZE),
+            block_size: NumBytes::new(DEFAULT_BLOCK_SIZE),
             gpt_first_usable: None,
             gpt_table_length: None,
             partitions: Vec::new(),
@@ -104,7 +122,7 @@ impl PartitionTable {
 
     /// The size of the disk in bytes.
     pub fn size(&self) -> NumBytes {
-        NumBytes::from_raw(self.block_size.into_raw() * self.disk_size.into_raw())
+        NumBytes::new(self.block_size.raw * self.disk_size.into_raw())
     }
 
     /// The type of the partition table.
@@ -127,12 +145,12 @@ impl PartitionTable {
 
     /// Convert blocks to bytes.
     pub fn blocks_to_bytes(&self, blocks: NumBlocks) -> NumBytes {
-        NumBytes::from_raw(blocks.into_raw() * self.block_size.into_raw())
+        NumBytes::new(blocks.into_raw() * self.block_size.raw)
     }
 
     /// Convert bytes to blocks.
     pub fn bytes_to_blocks(&self, bytes: NumBytes) -> NumBlocks {
-        NumBlocks::from_raw(bytes.into_raw().div_ceil(self.block_size.into_raw()))
+        NumBlocks::from_raw(bytes.raw.div_ceil(self.block_size.raw))
     }
 
     /// The first usable block.
@@ -164,7 +182,7 @@ impl PartitionTable {
             .gpt_table_length
             .unwrap_or(gpt::GPT_DEFAULT_TABLE_LENGTH);
         let table_bytes = table_length.saturating_mul(gpt::GPT_PARTITION_ENTRY_SIZE);
-        let block_size = self.block_size.into_raw();
+        let block_size = self.block_size.raw;
         if block_size == 0 {
             return gpt::GPT_TABLE_BLOCKS;
         }
@@ -353,25 +371,23 @@ impl std::fmt::Debug for PartitionType {
     }
 }
 
-/// Number of blocks unit.
-pub struct NumBlocksUnit(());
-
-impl Unit for NumBlocksUnit {
-    fn name() -> &'static str {
-        "NumBlocks"
-    }
-
-    fn symbol() -> &'static str {
-        "blocks"
-    }
-}
-
-/// Number of blocks.
-pub type NumBlocks = Quantity<u64, NumBlocksUnit>;
+/// Number of blocks of a disk.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NumBlocks(u64);
 
 impl NumBlocks {
     /// One block.
     pub const ONE: NumBlocks = NumBlocks::from_raw(1);
+
+    /// Construct the number of blocks from a raw value.
+    pub const fn from_raw(raw: u64) -> Self {
+        Self(raw)
+    }
+
+    /// Convert the number of blocks to a raw value.
+    pub const fn into_raw(self) -> u64 {
+        self.0
+    }
 
     /// Align the block number rounding downward.
     #[must_use]
@@ -386,11 +402,26 @@ impl NumBlocks {
     }
 }
 
+/// Read the disk ID of the provided image or device.
+pub fn get_disk_id(path: impl AsRef<Path>) -> Result<String, Report<DiskError>> {
+    fn _disk_id(path: &Path) -> Result<String, Report<DiskError>> {
+        let disk_id = read_str!(["sfdisk", "--disk-id", path])
+            .whatever("unable to retrieve disk id")
+            .field_debug("disk", path)?;
+        if let Some(dos_id) = disk_id.strip_prefix("0x") {
+            Ok(dos_id.to_owned())
+        } else {
+            Ok(disk_id)
+        }
+    }
+    _disk_id(path.as_ref())
+}
+
 /// Convert a size string to bytes.
 pub const fn parse_size(size: &str) -> Result<NumBytes, InvalidSize> {
     let size = size.as_bytes();
     if size.is_empty() {
-        return Ok(NumBytes::from_raw(0));
+        return Ok(NumBytes::new(0));
     }
     let mut last = size.len() - 1;
     let factor: u64 = match size[last] {
@@ -418,7 +449,7 @@ pub const fn parse_size(size: &str) -> Result<NumBytes, InvalidSize> {
         }
         pos += 1;
     }
-    Ok(NumBytes::from_raw(value * factor))
+    Ok(NumBytes::new(value * factor))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize, Default)]
@@ -455,18 +486,69 @@ pub struct InvalidSize {
     pos: usize,
 }
 
-impl<'de> serde::Deserialize<'de> for NumBytes {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let string = String::deserialize(deserializer)?;
-        parse_size(&string).map_err(|_| {
-            <D::Error as serde::de::Error>::invalid_value(
-                serde::de::Unexpected::Str(&string),
-                &"a size",
-            )
-        })
+/// Deserialize a size in the format accepted by [`parse_size`].
+pub fn deserialize_size<'de, D>(deserializer: D) -> Result<Option<NumBytes>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let Some(string) = Option::<String>::deserialize(deserializer)? else {
+        return Ok(None);
+    };
+    parse_size(&string).map(Some).map_err(|_| {
+        <D::Error as serde::de::Error>::invalid_value(
+            serde::de::Unexpected::Str(&string),
+            &"a size",
+        )
+    })
+}
+
+impl From<u64> for NumBlocks {
+    fn from(value: u64) -> Self {
+        Self(value)
+    }
+}
+
+impl std::fmt::Display for NumBlocks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} blocks", self.0)
+    }
+}
+
+impl std::ops::Add for NumBlocks {
+    type Output = NumBlocks;
+
+    fn add(self, rhs: Self) -> Self::Output {
+        Self(self.0 + rhs.0)
+    }
+}
+
+impl std::ops::AddAssign for NumBlocks {
+    fn add_assign(&mut self, rhs: Self) {
+        self.0 += rhs.0;
+    }
+}
+
+impl std::ops::Sub for NumBlocks {
+    type Output = NumBlocks;
+
+    fn sub(self, rhs: Self) -> Self::Output {
+        Self(self.0 - rhs.0)
+    }
+}
+
+impl std::ops::Mul<u64> for NumBlocks {
+    type Output = NumBlocks;
+
+    fn mul(self, rhs: u64) -> Self::Output {
+        Self(self.0 * rhs)
+    }
+}
+
+impl std::ops::Div for NumBlocks {
+    type Output = u64;
+
+    fn div(self, rhs: Self) -> Self::Output {
+        self.0 / rhs.0
     }
 }
 
@@ -476,10 +558,7 @@ mod tests {
 
     #[test]
     pub fn test_parse_size() {
-        assert_eq!(
-            parse_size("512M").unwrap(),
-            NumBytes::from_raw(512 * (1 << 20))
-        );
+        assert_eq!(parse_size("512M").unwrap(), NumBytes::new(512 * (1 << 20)));
     }
 
     #[test]
@@ -508,7 +587,7 @@ mod tests {
             DiskId::Gpt(Guid::from_random_bytes([0; 16])),
             NumBlocks::from_raw(8192),
         );
-        table.block_size = NumBytes::from_raw(4096);
+        table.block_size = NumBytes::new(4096);
         table.gpt_table_length = Some(256);
 
         assert_eq!(table.last_usable_block(), NumBlocks::from_raw(8182));

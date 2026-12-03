@@ -10,7 +10,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use reportify::ResultExt;
-use rugix_common::partitions::mkfs_ext4;
+use rugix_disk::mkfs::mkfs_ext4;
 use tracing::info;
 use tracing::warn;
 use xscript::ParentEnv;

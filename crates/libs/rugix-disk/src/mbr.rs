@@ -31,7 +31,7 @@ impl std::fmt::Debug for MbrId {
 
 /// MBR partition types.
 pub mod mbr_types {
-    use crate::disk::PartitionType;
+    use crate::PartitionType;
 
     /// Extended partition with CHS addressing.
     pub const EXTENDED_CHS: PartitionType = PartitionType::Mbr(0x05);

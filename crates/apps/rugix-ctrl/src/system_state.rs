@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use reportify::ResultExt;
-use rugix_common::disk::blkdev::find_block_device;
+use rugix_disk::blkdev::find_block_device;
 use tracing::error;
 
 use crate::payload_db;

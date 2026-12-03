@@ -9,7 +9,7 @@ use custom::CustomBootFlow;
 use reportify::Report;
 use reportify::ResultExt;
 use reportify::bail;
-use rugix_common::disk::PartitionTable;
+use rugix_disk::PartitionTable;
 use serde::Deserialize;
 use serde::Serialize;
 use tempfile::tempdir;
@@ -29,19 +29,18 @@ use crate::system::boot_flows::mender::MenderUboot;
 use crate::system::boot_flows::rauc::RaucGrub;
 use crate::system::boot_flows::rauc::RaucUboot;
 use crate::system::slots::SlotKind;
-use rugix_common::boot::grub::RUGIX_BOOTPART;
-use rugix_common::boot::grub::load_grub_env;
-use rugix_common::boot::grub::write_with_hash;
-use rugix_common::boot::tryboot::AUTOBOOT_A;
-use rugix_common::boot::tryboot::AUTOBOOT_B;
-use rugix_common::boot::tryboot::AutobootSection;
-use rugix_common::boot::tryboot::{self};
-use rugix_common::boot::uboot::UBootEnv;
-use rugix_common::grub_patch_env_with_init_overwrite;
-use rugix_common::mount::Mounted;
-use rugix_common::partitions::get_disk_id;
-use rugix_common::rpi_patch_boot_with_init_overwrite;
-use rugix_common::utils::ascii_numbers;
+use rugix_boot::grub::RUGIX_BOOTPART;
+use rugix_boot::grub::load_grub_env;
+use rugix_boot::grub::write_with_hash;
+use rugix_boot::grub_patch_env_with_init_overwrite;
+use rugix_boot::rpi_patch_boot_with_init_overwrite;
+use rugix_boot::tryboot::AUTOBOOT_A;
+use rugix_boot::tryboot::AUTOBOOT_B;
+use rugix_boot::tryboot::AutobootSection;
+use rugix_boot::tryboot::{self};
+use rugix_boot::uboot::UBootEnv;
+use rugix_disk::get_disk_id;
+use rugix_fs::mount::Mounted;
 
 pub mod custom;
 pub mod mender;
@@ -335,7 +334,7 @@ fn require_gpt_partition_uuid(
         ))
     })?;
     Ok(partition_id
-        .to_hex_str(ascii_numbers::Case::Lower)
+        .to_hex_str(rugix_disk::gpt::Case::Lower)
         .to_string())
 }
 
@@ -710,12 +709,12 @@ impl BootFlow for GrubEfi {
 
 #[cfg(test)]
 mod tests {
-    use rugix_common::disk::DiskId;
-    use rugix_common::disk::NumBlocks;
-    use rugix_common::disk::Partition;
-    use rugix_common::disk::PartitionTable;
-    use rugix_common::disk::PartitionType;
-    use rugix_common::disk::gpt::Guid;
+    use rugix_disk::DiskId;
+    use rugix_disk::NumBlocks;
+    use rugix_disk::Partition;
+    use rugix_disk::PartitionTable;
+    use rugix_disk::PartitionType;
+    use rugix_disk::gpt::Guid;
 
     use super::from_config;
     use super::require_gpt_partition_uuid;

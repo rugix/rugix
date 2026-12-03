@@ -5,7 +5,7 @@
 
 use crate::BundleResult;
 use reportify::ResultExt;
-use rugix_common::path::ValidatedRelativePath;
+use rugix_fs::path::ValidatedRelativePath;
 
 sidex::include_bundle! {
     #[allow(

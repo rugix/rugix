@@ -5,11 +5,11 @@ use std::ops::Deref;
 use thiserror::Error;
 
 use super::NumBlocks;
-use crate::utils::ascii_numbers::Case;
-use crate::utils::ascii_numbers::byte_to_ascii_hex;
-use crate::utils::ascii_numbers::parse_ascii_hex_byte;
-use crate::utils::ascii_numbers::{self};
-use crate::utils::const_helpers::const_for;
+pub use crate::ascii_numbers::Case;
+use crate::ascii_numbers::byte_to_ascii_hex;
+use crate::ascii_numbers::parse_ascii_hex_byte;
+use crate::ascii_numbers::{self};
+use crate::const_helpers::const_for;
 
 /// Number of blocks used by a GPT partition table.
 pub const GPT_TABLE_BLOCKS: NumBlocks = NumBlocks::from_raw(33);
@@ -134,8 +134,8 @@ impl<'de> serde::Deserialize<'de> for Guid {
 /// GPT partition types.
 pub mod gpt_types {
     use super::Guid;
-    use crate::disk::PartitionType;
-    use crate::utils::const_helpers::const_unwrap_result;
+    use crate::PartitionType;
+    use crate::const_helpers::const_unwrap_result;
 
     /// EFI GPT partition type.
     pub const EFI: PartitionType = PartitionType::Gpt(const_unwrap_result!(Guid::from_hex_str(
@@ -194,8 +194,8 @@ pub enum InvalidGuid {
 pub mod tests {
     use std::ops::Deref;
 
-    use crate::disk::gpt::Guid;
-    use crate::utils::ascii_numbers;
+    use crate::ascii_numbers;
+    use crate::gpt::Guid;
 
     #[test]
     pub fn test_guid_roundtrip() {

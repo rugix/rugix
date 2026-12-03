@@ -12,9 +12,6 @@ use sha1::Digest;
 use sha1::Sha1;
 use thiserror::Error;
 
-use crate::utils::ascii_numbers::bytes_to_ascii_hex;
-use crate::utils::ascii_numbers::{self};
-
 /// Signature of Grub environment blocks.
 const ENVBLK_SIGNATURE: &str = "# GRUB Environment Block\n";
 
@@ -127,7 +124,7 @@ pub fn write_with_hash(
     path_sha1.push(".sha1");
     let mut hash = Sha1::new();
     hash.update(encoded);
-    let digest = bytes_to_ascii_hex(&hash.finalize(), ascii_numbers::Case::Lower);
+    let digest = hex::encode(hash.finalize());
     std::fs::write(&path_sha1, format!("{digest}  {abs_path}"))
         .whatever("unable to write digest file")?;
     std::fs::rename(path_new, path).whatever("unable to rename Grub environment")?;
@@ -194,23 +191,23 @@ pub fn save_grub_env<P: AsRef<Path>>(path: P, env: &GrubEnv) -> Result<(), Repor
 mod tests {
     use std::collections::HashMap;
 
-    use crate::boot::grub::grub_envblk_decode;
-    use crate::boot::grub::grub_envblk_encode;
+    use crate::grub::grub_envblk_decode;
+    use crate::grub::grub_envblk_encode;
 
     #[test]
     pub fn test_empty() {
-        const GRUBENV: &str = include_str!("../../assets/grub/grubenv");
+        const GRUBENV: &str = include_str!("../assets/grub/grubenv");
         assert_eq!(GRUBENV, grub_envblk_encode(&HashMap::new()).unwrap());
     }
 
     #[test]
     pub fn test_roundtrip() {
-        const GRUBENV: &str = include_str!("../../assets/grub/grubenv");
+        const GRUBENV: &str = include_str!("../assets/grub/grubenv");
         assert_eq!(
             GRUBENV,
             grub_envblk_encode(&grub_envblk_decode(GRUBENV).unwrap()).unwrap()
         );
-        const DEFAULT: &str = include_str!("../../assets/grub/default.env");
+        const DEFAULT: &str = include_str!("../assets/grub/default.env");
         assert_eq!(
             DEFAULT,
             grub_envblk_encode(&grub_envblk_decode(DEFAULT).unwrap()).unwrap()
