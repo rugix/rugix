@@ -90,7 +90,7 @@ impl BundleError {
     }
 
     /// Create a report of this kind with the given message.
-    pub(crate) fn report(self, message: impl reportify::IntoMessage) -> Report<BundleError> {
+    pub(crate) fn report(self, message: impl reportify::IntoText) -> Report<BundleError> {
         Report::new(self).message(message)
     }
 }
