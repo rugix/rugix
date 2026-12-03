@@ -47,9 +47,9 @@ anyver = "0.3.0"
 byte-calc = { version = "0.2.0", features = ["serde", "bytes"] }
 reportify = "0.2.2"
 si-crypto-hashes = { version = "0.1.2", features = ["serde", "legacy"] }
-si-observability = { version = "0.1.2", features = ["clap4"] }
-sidex = { git = "https://github.com/silitics/sidex.git", tag = "v0.4.1", features = ["serde-1"] }
-sidex-build-rs = { git = "https://github.com/silitics/sidex.git", tag = "v0.4.1" }
+si-observability = { version = "0.1.4", features = ["clap4"] }
+sidex = { version = "0.6.2", features = ["serde-1"] }
+sidex-build-rs = "0.6.2"
 xscript = { version = "0.4.0", features = ["tokio"] }
 
 # Rugix-specific crates.

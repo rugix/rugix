@@ -6,11 +6,11 @@ lockfile = true
 [tools]
 python = "3.11"
 uv = "latest"
-"github:silitics/sidex" = { version = "0.4.1", exe = "sidex" }
+"github:silitics/sidex" = { version = "0.6.2", bin = "sidex" }
 "cargo:cargo-deny" = "latest"
-"github:google/osv-scanner" = { version = "latest", exe = "osv-scanner" }
-"github:cross-rs/cross" = { version = "latest", exe = "cross", os = ["linux/x64"] }
-"github:CycloneDX/cyclonedx-rust-cargo" = { version = "latest", exe = "cargo-cyclonedx" }
+"github:google/osv-scanner" = { version = "latest", bin = "osv-scanner" }
+"github:cross-rs/cross" = { version = "latest", os = ["linux/x64"] }
+"github:CycloneDX/cyclonedx-rust-cargo" = { version = "latest", bin = "cargo-cyclonedx" }
 
 [env]
 RUST_BACKTRACE = "1"

@@ -592,7 +592,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -958,7 +958,7 @@ dependencies = [
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1246,7 +1246,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1959,7 +1959,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2016,7 +2016,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2232,20 +2232,21 @@ dependencies = [
 
 [[package]]
 name = "si-observability"
-version = "0.1.3"
+version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f995acb80b95805f6cadb348fbc65ebccfe30a9772b21186cffa080515cc659"
+checksum = "e201993e59207840f83a0462fee01c9bdc215b4f357f569b330d0c7f4152cbb7"
 dependencies = [
  "clap",
- "console 0.15.11",
+ "console 0.16.4",
  "tracing",
  "tracing-subscriber",
 ]
 
 [[package]]
 name = "sidex"
-version = "0.4.1"
-source = "git+https://github.com/silitics/sidex.git?tag=v0.4.1#76909d137a1d4baeea27d6c590c81442268d7577"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4b18340705a5c48bbecbd25a80ac385c0ecce78c65374a5942ef435fb25fb217"
 dependencies = [
  "base64 0.23.1",
  "indexmap",
@@ -2258,8 +2259,9 @@ dependencies = [
 
 [[package]]
 name = "sidex-attrs-api"
-version = "0.4.1"
-source = "git+https://github.com/silitics/sidex.git?tag=v0.4.1#76909d137a1d4baeea27d6c590c81442268d7577"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d7b673aa69df74d7676478de82fff228ba20b7b8c5b133fedda45a126bcecc4a"
 dependencies = [
  "semver",
  "serde",
@@ -2271,8 +2273,9 @@ dependencies = [
 
 [[package]]
 name = "sidex-attrs-json"
-version = "0.4.1"
-source = "git+https://github.com/silitics/sidex.git?tag=v0.4.1#76909d137a1d4baeea27d6c590c81442268d7577"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2410cf6020fae405ec591f83125315f5c1065258a241f1a849aa1de3925832fc"
 dependencies = [
  "serde",
  "serde_json",
@@ -2284,8 +2287,9 @@ dependencies = [
 
 [[package]]
 name = "sidex-attrs-rust"
-version = "0.4.1"
-source = "git+https://github.com/silitics/sidex.git?tag=v0.4.1#76909d137a1d4baeea27d6c590c81442268d7577"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d6976a1bcd1f19b37f2f159dcf35d9f6d9fd74f9eeef3edebf8564b7ab1cbada"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2299,8 +2303,9 @@ dependencies = [
 
 [[package]]
 name = "sidex-attrs-validate"
-version = "0.4.1"
-source = "git+https://github.com/silitics/sidex.git?tag=v0.4.1#76909d137a1d4baeea27d6c590c81442268d7577"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d5c7a005b4ddd2a233f8f235ced6d915f2b598fe02d6b58d6512d9df7b678bfe"
 dependencies = [
  "serde",
  "serde_json",
@@ -2313,19 +2318,22 @@ dependencies = [
 
 [[package]]
 name = "sidex-build-rs"
-version = "0.4.1"
-source = "git+https://github.com/silitics/sidex.git?tag=v0.4.1#76909d137a1d4baeea27d6c590c81442268d7577"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "26ab35b324d81b5a619f49bc771a4491137878dd5f92f71f07cde836150c6b23"
 dependencies = [
  "serde_json",
  "sidex-core",
  "sidex-gen",
  "sidex-gen-rs",
+ "sidex-gen-rs-embedded",
 ]
 
 [[package]]
 name = "sidex-core"
-version = "0.4.1"
-source = "git+https://github.com/silitics/sidex.git?tag=v0.4.1#76909d137a1d4baeea27d6c590c81442268d7577"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d541b137b478fc7319cff13f1619da67a1dc4f373f24317cb34f99c465d3fd9"
 dependencies = [
  "eyre",
  "hashbrown 0.13.2",
@@ -2335,6 +2343,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sidex",
+ "sidex-attrs-api",
  "sidex-attrs-json",
  "sidex-diagnostics",
  "sidex-ir",
@@ -2345,8 +2354,9 @@ dependencies = [
 
 [[package]]
 name = "sidex-diagnostics"
-version = "0.4.1"
-source = "git+https://github.com/silitics/sidex.git?tag=v0.4.1#76909d137a1d4baeea27d6c590c81442268d7577"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7609fef850182b6a696497cc6ce9df92fe9b001d5260a774fc40664bbc663c2a"
 dependencies = [
  "anyhow",
  "ariadne",
@@ -2357,8 +2367,9 @@ dependencies = [
 
 [[package]]
 name = "sidex-gen"
-version = "0.4.1"
-source = "git+https://github.com/silitics/sidex.git?tag=v0.4.1#76909d137a1d4baeea27d6c590c81442268d7577"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bb95f725584d2ee68085ae18c51cd32dc76b3d8767f6b61a8ff9ccd7d82dc416"
 dependencies = [
  "serde_json",
  "sidex-diagnostics",
@@ -2368,8 +2379,9 @@ dependencies = [
 
 [[package]]
 name = "sidex-gen-rs"
-version = "0.4.1"
-source = "git+https://github.com/silitics/sidex.git?tag=v0.4.1#76909d137a1d4baeea27d6c590c81442268d7577"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a571388493dbef3690a9e1fbc308677a518d7b763430d9616fca8f4f0511d7de"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2385,17 +2397,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "sidex-gen-rs-embedded"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e3b719ab4c83c76b3efe5c74bf0b5d2cab0be0d73287c2d27b22b90e7d6217b6"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "serde",
+ "sidex-attrs-api",
+ "sidex-attrs-json",
+ "sidex-attrs-rust",
+ "sidex-gen",
+ "syn 2.0.117",
+]
+
+[[package]]
 name = "sidex-ir"
-version = "0.4.1"
-source = "git+https://github.com/silitics/sidex.git?tag=v0.4.1#76909d137a1d4baeea27d6c590c81442268d7577"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1fe02b790f04b19fb823ff69580c8318b72e7878e5a6905b5bd3ed2ec91c9789"
 dependencies = [
  "sidex",
 ]
 
 [[package]]
 name = "sidex-syntax"
-version = "0.4.1"
-source = "git+https://github.com/silitics/sidex.git?tag=v0.4.1#76909d137a1d4baeea27d6c590c81442268d7577"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f757eb8866e5498b601b57ef494c0c8a4cb16127018de4f949a57f6bfbd345ae"
 dependencies = [
  "sidex-diagnostics",
  "sidex-ir",
@@ -2403,8 +2433,9 @@ dependencies = [
 
 [[package]]
 name = "sidex-validate-expr"
-version = "0.4.1"
-source = "git+https://github.com/silitics/sidex.git?tag=v0.4.1#76909d137a1d4baeea27d6c590c81442268d7577"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1165d7d801b430d7a110fb7f3655ef2f5523fa5fd87c0c97453dde5dd9c01d43"
 dependencies = [
  "regex",
  "sidex-diagnostics",
@@ -2537,7 +2568,7 @@ dependencies = [
  "getrandom 0.4.2",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3088,7 +3119,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
