@@ -9,9 +9,10 @@
 - Require post-quantum signatures, or any other set of key algorithms, with
   `signatures.algorithms` in `/etc/rugix/ctrl.toml`.
 
-**Upgrade guidance:** Rugix Ctrl 1.5 and earlier cannot verify ML-DSA
-signatures. Until all devices, including rollback images, run a version with
-ML-DSA support, also sign bundles with a classical key.
+**Upgrade guidance:** Rugix Ctrl 1.5.0 and earlier cannot verify ML-DSA
+signatures and silently ignore `signatures.algorithms`. Until all devices,
+including rollback images, run Rugix Ctrl 1.5.1 or later, also sign bundles with
+a classical key.
 
 <details>
 <summary>Detailed changes and compatibility notes</summary>
