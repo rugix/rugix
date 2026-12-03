@@ -31,6 +31,8 @@ use rugix_bundle::manifest::HashAlgorithm;
 use rugix_bundle::manifest::XzCompression;
 use rugix_bundle::reader::BundleReader;
 use rugix_bundle::reader::BundleSource;
+use rugix_bundle::signature::SignatureCheck;
+use rugix_bundle::signature::check_signatures;
 use rugix_bundle::signed_metadata;
 use rugix_bundle::xdelta::xdelta_compress;
 use rugix_chunker::ChunkerAlgorithm;
@@ -298,12 +300,21 @@ pub enum SignaturesCmd {
         /// Output path.
         out: PathBuf,
     },
-    /// Verify that the bundle has been signed using the given certificate.
+    /// Verify that the bundle has been signed by one of the given root certificates.
+    ///
+    /// Applies the same check as Rugix Ctrl with the same roots and algorithms.
     Verify {
+        /// Accept only signatures with these key algorithms, such as `ml-dsa-65`.
+        ///
+        /// Applies to the signer and every certificate in the chain. By default, all
+        /// supported algorithms are accepted.
+        #[clap(long = "algorithm")]
+        algorithms: Vec<rugix_pki::KeyAlgorithm>,
         /// Bundle to verify.
         bundle: PathBuf,
-        /// Root certificate.
-        cert: PathBuf,
+        /// Root certificates.
+        #[clap(required = true)]
+        certs: Vec<PathBuf>,
     },
 }
 
@@ -716,38 +727,38 @@ fn main() -> BundleResult<()> {
                 let signature = signer.sign(&metadata).whatever("unable to sign bundle")?;
                 add_bundle_signature(&bundle, signature, &out)?;
             }
-            SignaturesCmd::Verify { bundle, cert } => {
+            SignaturesCmd::Verify {
+                algorithms,
+                bundle,
+                certs,
+            } => {
                 let source = BundleSource::from_seekable(
                     File::open(&bundle).whatever("unable to open bundle")?,
                 )?;
                 let reader = BundleReader::start(source, None)?;
-                let Some(signatures) = reader.signatures() else {
-                    bail!("no signatures found");
-                };
-                let cert_pem = std::fs::read(&cert).whatever("unable to read root certificate")?;
-                let verifier = rugix_pki::CmsVerifier::new(&cert_pem)
-                    .whatever("unable to create CMS verifier")?;
-                let mut found_valid_signature = false;
-                for signature in signatures.cms_signatures.iter() {
-                    let result = match verifier.verify(&signature.raw) {
-                        Ok(result) => result,
-                        Err(error) => {
-                            println!("{error}");
-                            continue;
-                        }
-                    };
-                    let signed_metadata = decode_slice::<format::SignedMetadata>(&result.content)
-                        .whatever("unable to decode signed metadata")?;
-                    if signed_metadata.header_hash
-                        == reader.header_hash(signed_metadata.header_hash.algorithm())
-                    {
-                        found_valid_signature = true;
-                        println!("Found valid signature!");
-                        break;
-                    }
+                let mut roots = Vec::new();
+                for cert in &certs {
+                    let cert_pem = std::fs::read(cert)
+                        .whatever_with(|_| format!("unable to read root certificate {cert:?}"))?;
+                    let verifier = rugix_pki::CmsVerifier::new(&cert_pem)
+                        .whatever("unable to create CMS verifier")?;
+                    roots.push(if algorithms.is_empty() {
+                        verifier
+                    } else {
+                        verifier.with_allowed_key_algorithms(&algorithms)
+                    });
                 }
-                if !found_valid_signature {
-                    bail!("no valid signature found");
+                match check_signatures(&reader, &roots) {
+                    SignatureCheck::Verified { signature } => {
+                        println!("Signature {signature} is valid.");
+                    }
+                    SignatureCheck::Rejected { failures } => {
+                        for failure in failures {
+                            eprintln!("Signature {}: {:?}", failure.signature, failure.error);
+                        }
+                        bail!("no valid signature found");
+                    }
+                    _ => bail!("no signatures found"),
                 }
             }
         },

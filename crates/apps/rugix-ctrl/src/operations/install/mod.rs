@@ -12,12 +12,12 @@ use byte_calc::NumBytes;
 use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
-use rugix_bundle::format;
-use rugix_bundle::format::decode::decode_slice;
 use rugix_bundle::reader::BundleReader;
 use rugix_bundle::reader::BundleSource;
 use rugix_bundle::reader::PayloadTarget;
 use rugix_bundle::reader::ReaderOptions;
+use rugix_bundle::signature::SignatureCheck;
+use rugix_bundle::signature::check_signatures;
 use serde::Deserialize;
 use serde::Serialize;
 use si_crypto_hashes::HashAlgorithm;
@@ -706,37 +706,24 @@ fn verify_bundle_signature(
         root_count = verifiers.len(),
         "checking bundle signatures"
     );
-    let mut verification_errors = 0usize;
-    for (signature_index, signature) in signatures.cms_signatures.iter().enumerate() {
-        let result = match rugix_pki::CmsVerifier::verify_with_any_root(&signature.raw, &verifiers)
-        {
-            Ok(result) => result,
-            Err(error) => {
-                verification_errors += 1;
-                info!(signature_index, error = %error, "signature did not verify");
-                continue;
-            }
-        };
-        let signed_metadata = match decode_slice::<format::SignedMetadata>(&result.content) {
-            Ok(metadata) => metadata,
-            Err(error) => {
-                verification_errors += 1;
-                info!(signature_index, error = ?error, "signed metadata is invalid");
-                continue;
-            }
-        };
-        if signed_metadata.header_hash
-            == bundle_reader.header_hash(signed_metadata.header_hash.algorithm())
-        {
-            info!(signature_index, "found valid signature");
-            return Ok(true);
+    match check_signatures(bundle_reader, &verifiers) {
+        SignatureCheck::Verified { signature } => {
+            info!(signature_index = signature, "found valid signature");
+            Ok(true)
         }
+        SignatureCheck::Rejected { failures } => {
+            for failure in &failures {
+                info!(signature_index = failure.signature, error = ?failure.error, "signature rejected");
+            }
+            warn!(
+                root_errors,
+                verification_errors = failures.len(),
+                "no configured signature root accepted a bundle signature"
+            );
+            Ok(false)
+        }
+        _ => Ok(false),
     }
-    warn!(
-        root_errors,
-        verification_errors, "no configured signature root accepted a bundle signature"
-    );
-    Ok(false)
 }
 
 fn requires_bundle_components(config: &Config) -> bool {

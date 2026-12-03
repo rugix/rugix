@@ -61,6 +61,7 @@ mod verify;
 pub use inspect::CmsInspection;
 pub use inspect::inspect_cms;
 pub use key_algorithm::KeyAlgorithm;
+pub use key_algorithm::UnknownKeyAlgorithmError;
 pub use sign::CmsSigner;
 pub use sign::CmsSignerBuilder;
 pub use sign::RsaHashAlgorithm;

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Signed Updates
+
+- `rugix-bundler signatures verify` applies the same check as Rugix Ctrl. It
+  accepts several root certificates and restricts key algorithms with
+  `--algorithm`, for example `--algorithm ml-dsa-65`. Previously, it ignored the
+  algorithm restrictions that devices enforce, so it could accept bundles that a
+  device configured with `signatures.algorithms` rejects.
+
 ### Fixes
 
 - Rugix Bundler writes bundles to bare output file names, such as

@@ -14,6 +14,7 @@
 //!   tools.
 //! - [`block_encoding`] builds encoded payloads and block indices.
 //! - [`compression`] compresses and decompresses blocks with bounded memory.
+//! - [`signature`] checks bundle signatures against trust roots.
 //! - [`xdelta`] integrates Xdelta compression and decompression.
 //!
 //! [`bundle_hash`], [`signed_metadata`], and [`add_bundle_signature`] support external
@@ -45,6 +46,7 @@ pub mod compression;
 pub mod format;
 pub mod manifest;
 pub mod reader;
+pub mod signature;
 pub mod xdelta;
 
 /// Start sequence of an update bundle.

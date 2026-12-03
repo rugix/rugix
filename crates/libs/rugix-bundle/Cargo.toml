@@ -16,6 +16,7 @@ hashbrown.workspace = true
 reportify.workspace = true
 rugix-chunker.workspace = true
 rugix-fs.workspace = true
+rugix-pki.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 si-crypto-hashes.workspace = true
@@ -25,6 +26,9 @@ thiserror.workspace = true
 toml.workspace = true
 tracing.workspace = true
 xz2.workspace = true
+
+[dev-dependencies]
+rcgen.workspace = true
 
 [build-dependencies]
 sidex-build-rs.workspace = true
