@@ -100,7 +100,7 @@ mise run codegen
 mise run build x86_64-unknown-linux-musl
 mise run package:deb x86_64-unknown-linux-musl
 mise run test:system -n 4
-mise run fuzz bundle_reader -- -max_total_time=60
+mise run fuzz bundle_reader -max_total_time=60
 ```
 
 The fuzz targets in `fuzz/` feed arbitrary input to the parsers of untrusted data:

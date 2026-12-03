@@ -66,13 +66,9 @@ depends = ["test:unit"]
 
 [tasks.fuzz]
 shell = "nix develop \"{{config_root}}\" --command bash -euo pipefail -c"
-description = "Fuzz a target with the pinned nightly, for example `mise run fuzz bundle_reader -- -max_total_time=60`."
+description = "Fuzz a target with the pinned nightly, for example `mise run fuzz bundle_reader -max_total_time=60`."
 depends = ["setup:nightly"]
-run = '''
-cd fuzz
-mkdir -p "corpus/$1"
-cargo +$NIGHTLY_TOOLCHAIN fuzz run "$1" "corpus/$1" "seeds/$1" "${@:2}"
-'''
+run = 'bash scripts/fuzz.sh "$@"'
 
 [tasks."test:unit"]
 shell = "nix develop \"{{config_root}}\" --command bash -euo pipefail -c"

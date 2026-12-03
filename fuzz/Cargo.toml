@@ -9,7 +9,6 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-rcgen = "0.13"
 rugix-boot = { path = "../crates/libs/rugix-boot" }
 rugix-bundle = { path = "../crates/libs/rugix-bundle" }
 rugix-disk = { path = "../crates/libs/rugix-disk" }

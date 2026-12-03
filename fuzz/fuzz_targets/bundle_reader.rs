@@ -1,5 +1,5 @@
 //! Reads arbitrary bytes as a bundle, both streamed and with random access, and decodes
-//! every payload.
+//! every payload. Both readers must decode the same payloads when both succeed.
 
 #![no_main]
 
@@ -21,18 +21,22 @@ impl PayloadTarget for &mut Memory {
     }
 }
 
-fn read(source: BundleSource) -> BundleResult<()> {
+/// Decode every payload of a bundle.
+fn read(source: BundleSource) -> BundleResult<Vec<Vec<u8>>> {
     let mut reader = BundleReader::start(source, None)?;
+    let mut payloads = Vec::new();
     while let Some(payload) = reader.next_payload()? {
         let mut memory = Memory(Vec::new());
         payload.decode_into(&mut memory, None, &mut |_| {})?;
+        payloads.push(memory.0);
     }
-    Ok(())
+    Ok(payloads)
 }
 
 fuzz_target!(|data: &[u8]| {
-    let _ = read(BundleSource::StreamSource(Box::new(Cursor::new(data.to_vec()))));
-    if let Ok(source) = BundleSource::from_seekable(Cursor::new(data.to_vec())) {
-        let _ = read(source);
+    let streamed = read(BundleSource::StreamSource(Box::new(Cursor::new(data.to_vec()))));
+    let seeked = BundleSource::from_seekable(Cursor::new(data.to_vec())).and_then(read);
+    if let (Ok(streamed), Ok(seeked)) = (streamed, seeked) {
+        assert_eq!(streamed, seeked, "readers decoded different payloads");
     }
 });
