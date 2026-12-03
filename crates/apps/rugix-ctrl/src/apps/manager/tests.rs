@@ -1,0 +1,1084 @@
+//! Tests of the app manager.
+//!
+//! They exercise the manager across its topic modules, so they live in their own module
+//! instead of at the end of one of them.
+
+use std::os::unix::fs::PermissionsExt;
+
+use crate::config::apps::AppGeneration;
+use crate::config::apps::AppState;
+use crate::config::apps::AppStateActive;
+use crate::config::apps::AppStateError;
+use crate::config::apps::AppStateSwitching;
+use std::io::Write;
+
+use crate::apps::files::GenerationFiles;
+use crate::config::apps::AppsConfig;
+use rugix_fs::path::ValidatedRelativePath;
+use rugix_store::DEFAULT_CHUNKER;
+use rugix_store::DEFAULT_HASH_ALGORITHM;
+use rugix_store::Store;
+
+use super::AppDeployment;
+use super::AppLock;
+use super::AppManager;
+use super::finalize_generation_with;
+
+fn setup_generation(manager: &AppManager, app: &str, generation: u64, script: &str) {
+    let dir = manager.generation_dir(app, generation).unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("app.toml"), "orchestrator = \"generic\"\n").unwrap();
+    let orchestrator = dir.join("orchestrator");
+    std::fs::write(&orchestrator, script).unwrap();
+    std::fs::set_permissions(&orchestrator, std::fs::Permissions::from_mode(0o755)).unwrap();
+    manager
+        .write_generation_metadata(
+            &dir,
+            &AppGeneration::new(generation, "2026-07-13T00:00:00Z".to_owned()),
+        )
+        .unwrap();
+    AppManager::mark_complete(&dir).unwrap();
+}
+
+fn write_configuration(manager: &AppManager, app: &str, revision: u64, content: &str) {
+    std::fs::create_dir_all(manager.configurations_dir(app)).unwrap();
+    std::fs::write(manager.configuration_path(app, revision), content).unwrap();
+}
+
+/// Activate a generation the way a caller without an explicit document does.
+fn activate(manager: &AppManager, lock: &AppLock, generation: u64) -> super::AppsResult<()> {
+    let target = manager.prepare_configuration(lock, generation, None)?;
+    manager.activate_deployment(lock, target)
+}
+
+/// Declare a configuration schema for an existing generation.
+fn declare_configuration_schema(manager: &AppManager, app: &str, generation: u64, schema: &str) {
+    let dir = manager.generation_dir(app, generation).unwrap();
+    std::fs::write(dir.join("config.schema.json"), schema).unwrap();
+    std::fs::write(
+        dir.join("app.toml"),
+        "orchestrator = \"generic\"\n[configuration]\nschema = \"config.schema.json\"\n",
+    )
+    .unwrap();
+}
+
+/// Publication failure restores prior contributions and retains recoverable state.
+#[test]
+fn failed_link_publication_restores_transition_state() {
+    // Root bypasses the directory permissions used to inject this failure.
+    if nix::unistd::geteuid().is_root() {
+        return;
+    }
+    for recovering_error in [false, true] {
+        let tempdir = tempfile::tempdir().unwrap();
+        let manager = AppManager::new(
+            tempdir.path().join("apps"),
+            Store::new(tempdir.path().join("store")),
+            AppsConfig::new(),
+        );
+        setup_generation(&manager, "example", 1, "#!/bin/sh\nexit 0\n");
+        setup_generation(
+            &manager,
+            "example",
+            2,
+            r#"#!/bin/sh
+case "$1" in
+activate) chmod 300 "$RUGIX_APP_DIR" ;;
+deactivate) touch "$RUGIX_APP_DIR/cleanup" ;;
+esac
+"#,
+        );
+        let lock = manager.lock_app("example").unwrap();
+        if recovering_error {
+            manager
+                .write_state(
+                    "example",
+                    &AppState::Error(crate::config::apps::AppStateError::new(2, "failed")),
+                )
+                .unwrap();
+        } else {
+            activate(&manager, &lock, 1).unwrap();
+        }
+        let result = if recovering_error {
+            manager.recover_app(&lock)
+        } else {
+            activate(&manager, &lock, 2)
+        };
+        let app_dir = manager.app_dir("example");
+        std::fs::set_permissions(&app_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(result.is_err());
+        assert!(matches!(
+            (recovering_error, manager.read_state("example").unwrap()),
+            (true, AppState::Error(_)) | (false, AppState::Switching(_))
+        ));
+        assert!(!app_dir.join("cleanup").exists());
+        let current = app_dir.join("current");
+        if recovering_error {
+            assert_eq!(
+                std::fs::symlink_metadata(&current).unwrap_err().kind(),
+                std::io::ErrorKind::NotFound
+            );
+        } else {
+            assert_eq!(
+                std::fs::read_link(&current).unwrap(),
+                std::path::Path::new("generations/1")
+            );
+            assert_eq!(manager.contribution_generation("example").unwrap(), Some(1));
+        }
+        std::fs::write(
+            manager
+                .generation_dir("example", 2)
+                .unwrap()
+                .join("orchestrator"),
+            "#!/bin/sh\nexit 0\n",
+        )
+        .unwrap();
+        manager.recover_app(&lock).unwrap();
+        assert_eq!(
+            std::fs::read_link(&current).unwrap(),
+            std::path::Path::new("generations/2")
+        );
+    }
+}
+
+/// Verifies that locking records the directory format and that Rugix Ctrl refuses to
+/// read or change an app directory with a newer format.
+#[test]
+fn app_directories_with_newer_formats_are_refused() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = AppManager::new(
+        tempdir.path().join("apps"),
+        Store::new(tempdir.path().join("store")),
+        AppsConfig::new(),
+    );
+    drop(manager.lock_app("example").unwrap());
+    let format_path = manager.directory_format_path("example");
+    assert_eq!(
+        std::fs::read_to_string(&format_path).unwrap(),
+        "{\n  \"formatVersion\": 1\n}"
+    );
+    manager.read_state("example").unwrap();
+
+    std::fs::write(&format_path, r#"{"formatVersion": 2}"#).unwrap();
+    for result in [
+        manager.read_state("example").map(drop),
+        manager.lock_app("example").map(drop),
+        manager.list_generations("example").map(drop),
+    ] {
+        let error = result.unwrap_err();
+        assert!(format!("{error:?}").contains("directory format version 2"));
+    }
+}
+
+/// Component and health paths retain the old generation until activation completes.
+#[test]
+fn current_generation_link_follows_the_app_lifecycle() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = AppManager::new(
+        tempdir.path().join("apps"),
+        Store::new(tempdir.path().join("store")),
+        AppsConfig::new(),
+    );
+    let script = r#"#!/bin/sh
+generation=$(basename "$RUGIX_APP_GENERATION_DIR")
+case "$1:$generation" in
+activate:1) [ ! -L "$RUGIX_APP_DIR/current" ] || exit 1 ;;
+activate:2) expected=1 ;;
+*) expected=$generation ;;
+esac
+if [ -n "$expected" ]; then
+for collection in components health/nodes; do
+    [ "$(cat "$RUGIX_APP_DIR/current/.rugix/$collection/example.toml")" = "$expected" ] || exit 1
+done
+fi
+"#;
+    for generation in 1..=2 {
+        setup_generation(&manager, "example", generation, script);
+        let dir = manager.generation_dir("example", generation).unwrap();
+        for collection in ["components", "health/nodes"] {
+            let directory = dir.join(".rugix").join(collection);
+            std::fs::create_dir_all(&directory).unwrap();
+            std::fs::write(directory.join("example.toml"), generation.to_string()).unwrap();
+        }
+    }
+    let lock = manager.lock_app("example").unwrap();
+    let current = manager.app_dir("example").join("current");
+    for generation in 1..=2 {
+        activate(&manager, &lock, generation).unwrap();
+        manager.stop_app(&lock).unwrap();
+        manager.start_app(&lock).unwrap();
+        for collection in ["components", "health/nodes"] {
+            assert_eq!(
+                std::fs::read_to_string(
+                    current.join(".rugix").join(collection).join("example.toml")
+                )
+                .unwrap(),
+                generation.to_string()
+            );
+        }
+    }
+    manager.deactivate(&lock).unwrap();
+    assert_eq!(
+        std::fs::symlink_metadata(&current).unwrap_err().kind(),
+        std::io::ErrorKind::NotFound
+    );
+}
+
+/// Recovery backfills legacy active state, repairs stale links, and preserves other
+/// files.
+#[test]
+fn recovery_reconciles_current_generation_links() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = AppManager::new(
+        tempdir.path().join("apps"),
+        Store::new(tempdir.path().join("store")),
+        AppsConfig::new(),
+    );
+    setup_generation(&manager, "example", 1, "#!/bin/sh\nexit 0\n");
+    let lock = manager.lock_app("example").unwrap();
+    std::fs::write(
+        manager.state_path("example"),
+        serde_json::to_vec(&AppState::Active(AppStateActive::new(1))).unwrap(),
+    )
+    .unwrap();
+    let current = manager.app_dir("example").join("current");
+    manager.recover_app(&lock).unwrap();
+    assert_eq!(
+        std::fs::read_link(&current).unwrap(),
+        std::path::Path::new("generations/1")
+    );
+    std::fs::remove_file(&current).unwrap();
+    std::os::unix::fs::symlink("generations/999", &current).unwrap();
+    manager.recover_app(&lock).unwrap();
+    assert_eq!(
+        std::fs::read_link(&current).unwrap(),
+        std::path::Path::new("generations/1")
+    );
+    std::fs::write(
+        manager.state_path("example"),
+        serde_json::to_vec(&AppState::Inactive).unwrap(),
+    )
+    .unwrap();
+    manager.recover_app(&lock).unwrap();
+    assert!(std::fs::symlink_metadata(&current).is_err());
+    std::fs::write(&current, "keep").unwrap();
+    assert!(manager.recover_app(&lock).is_err());
+    assert_eq!(std::fs::read_to_string(&current).unwrap(), "keep");
+}
+
+#[test]
+fn invalid_app_names_are_rejected_before_lock_paths_are_created() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let apps_dir = tempdir.path().join("apps");
+    let manager = AppManager::new(
+        apps_dir,
+        Store::new(tempdir.path().join("store")),
+        AppsConfig::new(),
+    );
+
+    assert!(manager.lock_app("../escape").is_err());
+    assert!(manager.generation_dir("../escape", 1).is_err());
+    assert!(manager.read_state("../escape").is_err());
+    assert!(manager.list_generations("../escape").is_err());
+    assert!(manager.current_generation("../escape").is_err());
+    assert!(manager.app_status("../escape").is_err());
+    assert!(!tempdir.path().join("escape").exists());
+}
+
+/// Failed activation preserves prior contributions through cleanup and rollback.
+#[test]
+fn failed_activation_returns_error_after_successful_rollback() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = AppManager::new(
+        tempdir.path().join("apps"),
+        Store::new(tempdir.path().join("store")),
+        AppsConfig::new(),
+    );
+    setup_generation(
+        &manager,
+        "example",
+        1,
+        r#"#!/bin/sh
+[ "$(readlink "$RUGIX_APP_DIR/current")" = generations/1 ]
+"#,
+    );
+    setup_generation(
+        &manager,
+        "example",
+        2,
+        r#"#!/bin/sh
+[ "$(readlink "$RUGIX_APP_DIR/current")" = generations/1 ] || exit 2
+[ "$1" = activate ] && exit 1
+exit 0
+"#,
+    );
+    manager
+        .write_state("example", &AppState::Active(AppStateActive::new(1)))
+        .unwrap();
+
+    let error = manager
+        .do_switch(
+            "example",
+            Some(AppDeployment::new(1, None)),
+            Some(AppDeployment::new(2, None)),
+            false,
+        )
+        .unwrap_err();
+    assert!(format!("{error:?}").contains("successfully rolled back"));
+    assert!(matches!(
+        manager.read_state("example").unwrap(),
+        AppState::Active(AppStateActive { generation: 1, .. })
+    ));
+    assert_eq!(
+        std::fs::read_link(manager.app_dir("example").join("current")).unwrap(),
+        std::path::Path::new("generations/1")
+    );
+}
+
+#[test]
+fn successful_activation_returns_success_and_persists_active_state() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = AppManager::new(
+        tempdir.path().join("apps"),
+        Store::new(tempdir.path().join("store")),
+        AppsConfig::new(),
+    );
+    setup_generation(&manager, "example", 1, "#!/bin/sh\nexit 0\n");
+
+    manager
+        .do_switch("example", None, Some(AppDeployment::new(1, None)), false)
+        .unwrap();
+    assert!(matches!(
+        manager.read_state("example").unwrap(),
+        AppState::Active(AppStateActive { generation: 1, .. })
+    ));
+}
+
+#[test]
+fn failed_activation_and_rollback_persist_error_state() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = AppManager::new(
+        tempdir.path().join("apps"),
+        Store::new(tempdir.path().join("store")),
+        AppsConfig::new(),
+    );
+    setup_generation(
+        &manager,
+        "example",
+        1,
+        "#!/bin/sh\n[ \"$1\" = activate ] && [ \"$RUGIX_APP_RECOVERY\" = true ] && exit 1\nexit 0\n",
+    );
+    setup_generation(
+        &manager,
+        "example",
+        2,
+        "#!/bin/sh\n[ \"$1\" = activate ] && exit 1\nexit 0\n",
+    );
+    manager
+        .write_state("example", &AppState::Active(AppStateActive::new(1)))
+        .unwrap();
+
+    assert!(
+        manager
+            .do_switch(
+                "example",
+                Some(AppDeployment::new(1, None)),
+                Some(AppDeployment::new(2, None)),
+                false,
+            )
+            .is_err()
+    );
+    assert!(matches!(
+        manager.read_state("example").unwrap(),
+        AppState::Error(_)
+    ));
+    let current = manager.app_dir("example").join("current");
+    assert!(std::fs::symlink_metadata(&current).is_err());
+    std::os::unix::fs::symlink("generations/1", &current).unwrap();
+    let lock = manager.lock_app("example").unwrap();
+    manager.recover_app(&lock).unwrap();
+    assert!(std::fs::symlink_metadata(&current).is_err());
+}
+
+/// Verifies recovery activates the exact generation and configuration revision
+/// requested.
+#[test]
+fn interrupted_switch_is_recovered_to_the_requested_deployment() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = AppManager::new(
+        tempdir.path().join("apps"),
+        Store::new(tempdir.path().join("store")),
+        AppsConfig::new(),
+    );
+    setup_generation(&manager, "example", 1, "#!/bin/sh\nexit 0\n");
+    setup_generation(
+        &manager,
+        "example",
+        2,
+        r#"#!/bin/sh
+[ "$(readlink "$RUGIX_APP_DIR/current")" = generations/1 ]
+"#,
+    );
+    write_configuration(&manager, "example", 1, r#"{"revision":1}"#);
+    write_configuration(&manager, "example", 2, r#"{"revision":2}"#);
+    manager
+        .write_configuration_revision("example", Some(1))
+        .unwrap();
+    manager
+        .write_state(
+            "example",
+            &AppState::Switching(
+                AppStateSwitching::new()
+                    .with_from(Some(1))
+                    .with_from_configuration_revision(Some(1))
+                    .with_to(Some(2))
+                    .with_to_configuration_revision(Some(2)),
+            ),
+        )
+        .unwrap();
+
+    assert_eq!(manager.contribution_generation("example").unwrap(), Some(1));
+    let current = manager.app_dir("example").join("current");
+    assert_eq!(
+        std::fs::read_link(&current).unwrap(),
+        std::path::Path::new("generations/1")
+    );
+    std::fs::remove_file(&current).unwrap();
+    std::os::unix::fs::symlink("generations/2", &current).unwrap();
+    let lock = manager.lock_app("example").unwrap();
+    manager.recover_app(&lock).unwrap();
+    assert!(matches!(
+        manager.read_state("example").unwrap(),
+        AppState::Active(AppStateActive {
+            generation: 2,
+            configuration_revision: Some(2),
+        })
+    ));
+    assert_eq!(
+        manager.read_configuration("example").unwrap(),
+        Some(crate::apps::configuration::parse(r#"{"revision":2}"#).unwrap())
+    );
+    assert_eq!(
+        std::fs::read_link(manager.app_dir("example").join("current")).unwrap(),
+        std::path::Path::new("generations/2")
+    );
+}
+
+/// Verifies removal deactivates both deployments of an interrupted switch, even if
+/// the first fails, and keeps the app for a retry if a deactivation fails.
+#[test]
+fn removal_deactivates_the_deployments_of_an_interrupted_switch() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = AppManager::new(
+        tempdir.path().join("apps"),
+        Store::new(tempdir.path().join("store")),
+        AppsConfig::new(),
+    );
+    let log = tempdir.path().join("deactivations");
+    let failure = tempdir.path().join("fail");
+    let script = format!(
+        r#"#!/bin/sh
+[ "$1" = deactivate ] || exit 0
+generation=$(basename "$RUGIX_APP_GENERATION_DIR")
+echo "$generation" >> "{}"
+[ "$generation" != 1 ] || [ ! -e "{}" ]
+"#,
+        log.display(),
+        failure.display()
+    );
+    for generation in 1..=2 {
+        setup_generation(&manager, "example", generation, &script);
+    }
+    manager
+        .write_state(
+            "example",
+            &AppState::Switching(AppStateSwitching::new().with_from(Some(1)).with_to(Some(2))),
+        )
+        .unwrap();
+
+    let lock = manager.lock_app("example").unwrap();
+    std::fs::write(&failure, "").unwrap();
+    manager.remove_app(&lock).unwrap_err();
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "1\n2\n");
+    assert!(matches!(
+        manager.read_state("example").unwrap(),
+        AppState::Switching(_)
+    ));
+
+    std::fs::remove_file(&failure).unwrap();
+    manager.remove_app(&lock).unwrap();
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "1\n2\n1\n2\n");
+    assert!(!manager.app_dir("example").exists());
+}
+
+/// Verifies updates use desired configuration and rollback restores the old pairing.
+#[test]
+fn app_update_and_rollback_use_their_expected_configuration_revisions() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = AppManager::new(
+        tempdir.path().join("apps"),
+        Store::new(tempdir.path().join("store")),
+        AppsConfig::new(),
+    );
+    setup_generation(&manager, "example", 1, "#!/bin/sh\nexit 0\n");
+    setup_generation(&manager, "example", 2, "#!/bin/sh\nexit 0\n");
+    write_configuration(&manager, "example", 1, r#"{"revision":1}"#);
+    write_configuration(&manager, "example", 2, r#"{"revision":2}"#);
+    AppManager::mark_activated(&manager.generation_dir("example", 1).unwrap(), Some(1)).unwrap();
+    manager
+        .write_configuration_revision("example", Some(2))
+        .unwrap();
+    manager
+        .write_state(
+            "example",
+            &AppState::Active(AppStateActive::new(1).with_configuration_revision(Some(1))),
+        )
+        .unwrap();
+    let lock = manager.lock_app("example").unwrap();
+
+    activate(&manager, &lock, 2).unwrap();
+    assert!(matches!(
+        manager.read_state("example").unwrap(),
+        AppState::Active(AppStateActive {
+            generation: 2,
+            configuration_revision: Some(2),
+        })
+    ));
+
+    let current = manager.app_dir("example").join("current");
+    assert_eq!(
+        std::fs::read_link(&current).unwrap(),
+        std::path::Path::new("generations/2")
+    );
+    manager.rollback(&lock).unwrap();
+    assert_eq!(
+        std::fs::read_link(&current).unwrap(),
+        std::path::Path::new("generations/1")
+    );
+    assert!(matches!(
+        manager.read_state("example").unwrap(),
+        AppState::Active(AppStateActive {
+            generation: 1,
+            configuration_revision: Some(1),
+        })
+    ));
+    assert_eq!(
+        manager.read_configuration_revision("example").unwrap(),
+        Some(1)
+    );
+}
+
+/// Verifies configuration set while inactive becomes the next activation's
+/// configuration.
+#[test]
+fn inactive_configuration_is_used_during_the_next_activation() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = AppManager::new(
+        tempdir.path().join("apps"),
+        Store::new(tempdir.path().join("store")),
+        AppsConfig::new(),
+    );
+    setup_generation(&manager, "example", 1, "#!/bin/sh\nexit 0\n");
+    let lock = manager.lock_app("example").unwrap();
+    let configuration = crate::apps::configuration::parse(r#"{"enabled":true}"#).unwrap();
+
+    assert_eq!(manager.set_configuration(&lock, &configuration).unwrap(), 1);
+    assert!(matches!(
+        manager.read_state("example").unwrap(),
+        AppState::Inactive
+    ));
+
+    activate(&manager, &lock, 1).unwrap();
+    assert!(matches!(
+        manager.read_state("example").unwrap(),
+        AppState::Active(AppStateActive {
+            generation: 1,
+            configuration_revision: Some(1),
+        })
+    ));
+}
+
+/// Verifies a generation whose schema rejects the carried-forward document can
+/// still be activated with a document supplied for that generation.
+#[test]
+fn activating_a_generation_with_a_stricter_schema_requires_a_matching_document() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = AppManager::new(
+        tempdir.path().join("apps"),
+        Store::new(tempdir.path().join("store")),
+        AppsConfig::new(),
+    );
+    setup_generation(&manager, "example", 1, "#!/bin/sh\nexit 0\n");
+    setup_generation(&manager, "example", 2, "#!/bin/sh\nexit 0\n");
+    declare_configuration_schema(
+        &manager,
+        "example",
+        2,
+        r#"{"type":"object","required":["endpoint"]}"#,
+    );
+    write_configuration(&manager, "example", 1, r#"{"url":"https://example.com"}"#);
+    manager
+        .write_configuration_revision("example", Some(1))
+        .unwrap();
+    manager
+        .write_state(
+            "example",
+            &AppState::Active(AppStateActive::new(1).with_configuration_revision(Some(1))),
+        )
+        .unwrap();
+    let lock = manager.lock_app("example").unwrap();
+
+    assert!(activate(&manager, &lock, 2).is_err());
+    assert!(matches!(
+        manager.read_state("example").unwrap(),
+        AppState::Active(AppStateActive {
+            generation: 1,
+            configuration_revision: Some(1),
+        })
+    ));
+
+    let migrated =
+        crate::apps::configuration::parse(r#"{"endpoint":"mqtts://example.com"}"#).unwrap();
+    let target = manager
+        .prepare_configuration(&lock, 2, Some(&migrated))
+        .unwrap();
+    assert_eq!(target, AppDeployment::new(2, Some(2)));
+    manager.activate_deployment(&lock, target).unwrap();
+
+    assert!(matches!(
+        manager.read_state("example").unwrap(),
+        AppState::Active(AppStateActive {
+            generation: 2,
+            configuration_revision: Some(2),
+        })
+    ));
+    assert_eq!(
+        manager.read_configuration("example").unwrap(),
+        Some(migrated)
+    );
+}
+
+/// Verifies the most recently activated generation is found even when timestamps
+/// differ only in whether they carry fractional seconds.
+#[test]
+fn the_last_activated_generation_is_ordered_by_instant() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = AppManager::new(
+        tempdir.path().join("apps"),
+        Store::new(tempdir.path().join("store")),
+        AppsConfig::new(),
+    );
+    for generation in 1..=3 {
+        setup_generation(&manager, "example", generation, "#!/bin/sh\nexit 0\n");
+    }
+    // Generation 2 activated half a second after generation 3, but sorts before it
+    // as a string, because `Z` is greater than `.`.
+    for (generation, activated) in [
+        (1, "2026-07-13T00:00:00Z"),
+        (3, "2026-07-13T00:00:05Z"),
+        (2, "2026-07-13T00:00:05.5Z"),
+    ] {
+        let dir = manager.generation_dir("example", generation).unwrap();
+        manager
+            .write_generation_metadata(
+                &dir,
+                &AppGeneration::new(generation, "2026-07-13T00:00:00Z".to_owned())
+                    .with_last_activated(Some(activated.to_owned().into())),
+            )
+            .unwrap();
+    }
+
+    assert_eq!(
+        manager.last_activated_generation("example").unwrap(),
+        Some(2)
+    );
+}
+
+/// Verifies re-applying an active document leaves the workload alone while new
+/// content never reuses a collected revision number.
+#[test]
+fn setting_an_identical_configuration_reuses_its_revision() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = AppManager::new(
+        tempdir.path().join("apps"),
+        Store::new(tempdir.path().join("store")),
+        AppsConfig::new(),
+    );
+    setup_generation(
+        &manager,
+        "example",
+        1,
+        "#!/bin/sh\n[ \"$1\" = activate ] && echo x >> \"$RUGIX_APP_DATA_DIR/activations\"\nexit 0\n",
+    );
+    std::fs::create_dir_all(manager.data_dir("example")).unwrap();
+    let activations = manager.data_dir("example").join("activations");
+    let count = || {
+        std::fs::read_to_string(&activations)
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    let lock = manager.lock_app("example").unwrap();
+    let first = crate::apps::configuration::parse(r#"{"enabled":true}"#).unwrap();
+    let second = crate::apps::configuration::parse(r#"{"enabled":false}"#).unwrap();
+
+    activate(&manager, &lock, 1).unwrap();
+    assert_eq!(count(), 1);
+    assert_eq!(manager.set_configuration(&lock, &first).unwrap(), 1);
+    assert_eq!(count(), 2);
+    assert_eq!(manager.set_configuration(&lock, &first).unwrap(), 1);
+    assert_eq!(count(), 2);
+    assert_eq!(manager.set_configuration(&lock, &second).unwrap(), 2);
+    assert_eq!(count(), 3);
+
+    manager.gc(&lock, 1).unwrap();
+    assert!(!manager.configuration_path("example", 1).exists());
+    assert_eq!(manager.set_configuration(&lock, &first).unwrap(), 3);
+}
+
+/// Verifies configuration changes cannot overwrite lifecycle recovery intent.
+#[test]
+fn configuration_changes_require_a_stable_lifecycle_state() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = AppManager::new(
+        tempdir.path().join("apps"),
+        Store::new(tempdir.path().join("store")),
+        AppsConfig::new(),
+    );
+    setup_generation(&manager, "example", 1, "#!/bin/sh\nexit 0\n");
+    manager
+        .write_state(
+            "example",
+            &AppState::Switching(AppStateSwitching::new().with_to(Some(1))),
+        )
+        .unwrap();
+    let lock = manager.lock_app("example").unwrap();
+    let configuration = crate::apps::configuration::parse("{}").unwrap();
+
+    assert!(manager.set_configuration(&lock, &configuration).is_err());
+    assert!(!manager.configurations_dir("example").exists());
+}
+
+/// Verifies a failed configuration switch restores the last working revision.
+#[test]
+fn failed_configuration_application_restores_the_last_working_revision() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = AppManager::new(
+        tempdir.path().join("apps"),
+        Store::new(tempdir.path().join("store")),
+        AppsConfig::new(),
+    );
+    setup_generation(
+        &manager,
+        "example",
+        1,
+        "#!/bin/sh\nif [ \"$1\" = activate ] && grep -q '\"fail\": true' \"$RUGIX_APP_CONFIG_PATH\"; then exit 1; fi\nexit 0\n",
+    );
+    declare_configuration_schema(
+        &manager,
+        "example",
+        1,
+        r#"{"type":"object","properties":{"fail":{"type":"boolean"}},"required":["fail"]}"#,
+    );
+    manager
+        .write_state("example", &AppState::Active(AppStateActive::new(1)))
+        .unwrap();
+    let lock = manager.lock_app("example").unwrap();
+
+    let working = crate::apps::configuration::parse(r#"{"fail":false}"#).unwrap();
+    assert_eq!(manager.set_configuration(&lock, &working).unwrap(), 1);
+    let failing = crate::apps::configuration::parse(r#"{"fail":true}"#).unwrap();
+    assert!(manager.set_configuration(&lock, &failing).is_err());
+
+    assert!(matches!(
+        manager.read_state("example").unwrap(),
+        AppState::Active(AppStateActive {
+            generation: 1,
+            configuration_revision: Some(1),
+        })
+    ));
+    assert_eq!(
+        manager.read_configuration("example").unwrap(),
+        Some(working.clone())
+    );
+
+    manager.gc(&lock, 1).unwrap();
+    assert!(!manager.configuration_path("example", 2).exists());
+}
+
+#[test]
+fn garbage_collection_preserves_current_and_recent_rollback_generation() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = AppManager::new(
+        tempdir.path().join("apps"),
+        Store::new(tempdir.path().join("store")),
+        AppsConfig::new(),
+    );
+    for generation in 1..=4 {
+        setup_generation(&manager, "example", generation, "#!/bin/sh\nexit 0\n");
+    }
+    for generation in 1..=3 {
+        AppManager::mark_activated(
+            &manager.generation_dir("example", generation).unwrap(),
+            None,
+        )
+        .unwrap();
+    }
+    manager
+        .write_state("example", &AppState::Active(AppStateActive::new(3)))
+        .unwrap();
+
+    let lock = manager.lock_app("example").unwrap();
+    assert_eq!(manager.gc(&lock, 1).unwrap(), vec![1, 4]);
+    assert!(manager.generation_dir("example", 2).unwrap().exists());
+    assert!(manager.generation_dir("example", 3).unwrap().exists());
+}
+
+/// Verifies that garbage collection keeps complete generations installed without
+/// activation until a newer generation is activated.
+#[test]
+fn garbage_collection_keeps_staged_generations_until_superseded() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = AppManager::new(
+        tempdir.path().join("apps"),
+        Store::new(tempdir.path().join("store")),
+        AppsConfig::new(),
+    );
+    for generation in 1..=5 {
+        setup_generation(&manager, "example", generation, "#!/bin/sh\nexit 0\n");
+    }
+    // Generation 2 is staged but superseded by the activation of generation 3.
+    // Generation 4 waits for its activation. Generation 5 is a staged
+    // installation that was interrupted.
+    for generation in [2, 4, 5] {
+        let dir = manager.generation_dir("example", generation).unwrap();
+        manager
+            .write_generation_metadata(
+                &dir,
+                &AppGeneration::new(generation, "2026-07-13T00:00:00Z".to_owned())
+                    .with_staged(Some(true)),
+            )
+            .unwrap();
+    }
+    std::fs::remove_file(
+        manager
+            .generation_dir("example", 5)
+            .unwrap()
+            .join(".rugix/complete"),
+    )
+    .unwrap();
+    for generation in [1, 3] {
+        AppManager::mark_activated(
+            &manager.generation_dir("example", generation).unwrap(),
+            None,
+        )
+        .unwrap();
+    }
+    manager
+        .write_state("example", &AppState::Active(AppStateActive::new(3)))
+        .unwrap();
+
+    let lock = manager.lock_app("example").unwrap();
+    assert_eq!(manager.gc(&lock, 0).unwrap(), vec![1, 2, 5]);
+    assert!(manager.generation_dir("example", 4).unwrap().exists());
+
+    AppManager::mark_activated(&manager.generation_dir("example", 4).unwrap(), None).unwrap();
+    manager
+        .write_state("example", &AppState::Active(AppStateActive::new(4)))
+        .unwrap();
+    assert_eq!(manager.gc(&lock, 0).unwrap(), vec![3]);
+}
+
+/// Store a file for a generation without creating the generation.
+fn store_file(manager: &AppManager, app: &str, generation: u64) {
+    let mut writer = manager
+        .store()
+        .writer(DEFAULT_CHUNKER, DEFAULT_HASH_ALGORITHM)
+        .unwrap();
+    write!(writer, "{app}/{generation}").unwrap();
+    let path = ValidatedRelativePath::new("images/app.tar").unwrap();
+    writer
+        .commit(&GenerationFiles::file_ref(app, generation, &path))
+        .unwrap();
+}
+
+/// Verifies that garbage collection removes the refs of stored files of removed
+/// and missing generations and apps, so that the store can free their content.
+#[test]
+fn garbage_collection_releases_stored_files_of_removed_generations() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = AppManager::new(
+        tempdir.path().join("apps"),
+        Store::new(tempdir.path().join("store")),
+        AppsConfig::new(),
+    );
+    for generation in 1..=3 {
+        setup_generation(&manager, "example", generation, "#!/bin/sh\nexit 0\n");
+        AppManager::mark_activated(
+            &manager.generation_dir("example", generation).unwrap(),
+            None,
+        )
+        .unwrap();
+    }
+    manager
+        .write_state("example", &AppState::Active(AppStateActive::new(3)))
+        .unwrap();
+    // Generation 9 and the app `removed` do not exist, as after a removal by a
+    // Rugix Ctrl version without the store.
+    for (app, generation) in [
+        ("example", 1),
+        ("example", 3),
+        ("example", 9),
+        ("removed", 1),
+    ] {
+        store_file(&manager, app, generation);
+    }
+
+    let lock = manager.lock_app("example").unwrap();
+    assert_eq!(manager.gc(&lock, 0).unwrap(), vec![1, 2]);
+    let summary = manager.collect_store_garbage().unwrap();
+    assert_eq!((summary.removed_refs, summary.removed_objects), (3, 3));
+    let refs = manager
+        .store()
+        .list(None)
+        .unwrap()
+        .into_iter()
+        .map(|stored| stored.name)
+        .collect::<Vec<_>>();
+    assert_eq!(refs, ["apps/example/3/images/app.tar"]);
+}
+
+/// Verifies that a new generation does not inherit stored files left behind by an
+/// earlier generation with the same number.
+#[test]
+fn new_generations_do_not_inherit_stale_stored_files() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = AppManager::new(
+        tempdir.path().join("apps"),
+        Store::new(tempdir.path().join("store")),
+        AppsConfig::new(),
+    );
+    store_file(&manager, "example", 1);
+
+    let lock = manager.lock_app("example").unwrap();
+    let (generation, _) = manager.create_generation(&lock).unwrap();
+    assert_eq!(generation, 1);
+    assert!(manager.store().list(None).unwrap().is_empty());
+}
+
+/// Verifies garbage collection retains only revisions required for rollback.
+#[test]
+fn garbage_collection_preserves_only_configuration_revisions_needed_for_rollback() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = AppManager::new(
+        tempdir.path().join("apps"),
+        Store::new(tempdir.path().join("store")),
+        AppsConfig::new(),
+    );
+    for generation in 1..=2 {
+        setup_generation(&manager, "example", generation, "#!/bin/sh\nexit 0\n");
+    }
+    for (generation, revision) in [(1, 1), (2, 2)] {
+        AppManager::mark_activated(
+            &manager.generation_dir("example", generation).unwrap(),
+            Some(revision),
+        )
+        .unwrap();
+    }
+    let configurations_dir = manager.configurations_dir("example");
+    std::fs::create_dir_all(&configurations_dir).unwrap();
+    for revision in 1..=3 {
+        std::fs::write(
+            manager.configuration_path("example", revision),
+            format!("{{\"revision\":{revision}}}"),
+        )
+        .unwrap();
+    }
+    manager
+        .write_configuration_revision("example", Some(2))
+        .unwrap();
+    manager
+        .write_state(
+            "example",
+            &AppState::Active(AppStateActive::new(2).with_configuration_revision(Some(2))),
+        )
+        .unwrap();
+
+    let lock = manager.lock_app("example").unwrap();
+    manager.gc(&lock, 1).unwrap();
+
+    assert!(manager.configuration_path("example", 1).exists());
+    assert!(manager.configuration_path("example", 2).exists());
+    assert!(!manager.configuration_path("example", 3).exists());
+
+    assert_eq!(manager.gc(&lock, 0).unwrap(), vec![1]);
+    assert!(!manager.configuration_path("example", 1).exists());
+    assert!(manager.configuration_path("example", 2).exists());
+}
+
+/// Verifies GC preserves both sides of interrupted and failed lifecycle switches.
+#[test]
+fn garbage_collection_preserves_recovery_deployments() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = AppManager::new(
+        tempdir.path().join("apps"),
+        Store::new(tempdir.path().join("store")),
+        AppsConfig::new(),
+    );
+    for (app, state) in [
+        (
+            "switching",
+            AppState::Switching(
+                AppStateSwitching::new()
+                    .with_from(Some(1))
+                    .with_from_configuration_revision(Some(1))
+                    .with_to(Some(2))
+                    .with_to_configuration_revision(Some(2)),
+            ),
+        ),
+        (
+            "error",
+            AppState::Error(
+                AppStateError::new(2, "activation and rollback failed".to_owned())
+                    .with_from(Some(1))
+                    .with_from_configuration_revision(Some(1))
+                    .with_to_configuration_revision(Some(2)),
+            ),
+        ),
+    ] {
+        for generation in 1..=3 {
+            setup_generation(&manager, app, generation, "#!/bin/sh\nexit 0\n");
+            write_configuration(
+                &manager,
+                app,
+                generation,
+                &format!(r#"{{"revision":{generation}}}"#),
+            );
+        }
+        AppManager::mark_activated(&manager.generation_dir(app, 1).unwrap(), Some(1)).unwrap();
+        manager.write_configuration_revision(app, Some(1)).unwrap();
+        manager.write_state(app, &state).unwrap();
+
+        let lock = manager.lock_app(app).unwrap();
+        assert_eq!(manager.gc(&lock, 0).unwrap(), vec![3]);
+        assert!(manager.generation_dir(app, 1).unwrap().exists());
+        assert!(manager.generation_dir(app, 2).unwrap().exists());
+        assert!(manager.configuration_path(app, 1).exists());
+        assert!(manager.configuration_path(app, 2).exists());
+        assert!(!manager.configuration_path(app, 3).exists());
+    }
+}
+
+#[test]
+fn synchronization_failure_prevents_generation_completion() {
+    let completed = std::cell::Cell::new(false);
+    let result = finalize_generation_with(
+        || -> super::AppsResult<()> { reportify::bail!("injected synchronization failure") },
+        || {
+            completed.set(true);
+            Ok(())
+        },
+    );
+    assert!(result.is_err());
+    assert!(!completed.get());
+}
