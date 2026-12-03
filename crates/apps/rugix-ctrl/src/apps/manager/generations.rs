@@ -31,6 +31,7 @@ impl AppManager {
         fs::create_dir_all(&generations_dir).whatever("unable to create generations directory")?;
         fs::create_dir_all(self.data_dir(app_name))
             .whatever("unable to create app data directory")?;
+        self.ensure_directory_format(app_name)?;
 
         let next = self.next_generation_number(app_name)?;
         // Generation numbers are reused after the highest generation is removed. Refs

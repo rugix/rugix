@@ -151,6 +151,7 @@ fn app_directories_with_newer_formats_are_refused() {
         Store::new(tempdir.path().join("store")),
         AppsConfig::new(),
     );
+    std::fs::create_dir_all(manager.app_dir("example")).unwrap();
     drop(manager.lock_app("example").unwrap());
     let format_path = manager.directory_format_path("example");
     assert_eq!(
@@ -283,6 +284,20 @@ fn invalid_app_names_are_rejected_before_lock_paths_are_created() {
     assert!(manager.current_generation("../escape").is_err());
     assert!(manager.app_status("../escape").is_err());
     assert!(!tempdir.path().join("escape").exists());
+}
+
+/// Locking an app that does not exist, as queries do, does not create it.
+#[test]
+fn locking_missing_apps_creates_no_app() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = AppManager::new(
+        tempdir.path().join("apps"),
+        Store::new(tempdir.path().join("store")),
+        AppsConfig::new(),
+    );
+    drop(manager.lock_app("missing").unwrap());
+    assert!(!manager.app_dir("missing").exists());
+    assert!(manager.list_apps().unwrap().is_empty());
 }
 
 /// Removing an app keeps its lock, so a waiter acquires the same lock afterwards.

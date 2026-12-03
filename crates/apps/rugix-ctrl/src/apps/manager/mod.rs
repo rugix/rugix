@@ -115,7 +115,8 @@ impl AppManager {
     /// operation. The lock is released when the guard is dropped.
     ///
     /// Fails for an app directory with an unsupported format version and records the
-    /// format version of an app directory that has none.
+    /// format version of an app directory that has none. Locking an app that does not
+    /// exist creates no app directory.
     pub fn lock_app(&self, app_name: &str) -> AppsResult<AppLock> {
         validate_app_name(app_name)?;
         let lock_path = self.lock_path(app_name);
@@ -135,6 +136,16 @@ impl AppManager {
             app: app_name.to_owned(),
             _flock: lock,
         };
+        if self.app_dir(app_name).is_dir() {
+            self.ensure_directory_format(app_name)?;
+        }
+        Ok(lock)
+    }
+
+    /// Record the format version of an app directory that has none.
+    ///
+    /// Fails for an app directory with an unsupported format version.
+    fn ensure_directory_format(&self, app_name: &str) -> AppsResult<()> {
         if self.read_directory_format_version(app_name)?.is_none() {
             let format = AppDirectoryFormat::new(APP_DIRECTORY_FORMAT_VERSION);
             let content = serde_json::to_vec_pretty(&format)
@@ -142,7 +153,7 @@ impl AppManager {
             rugix_fs::fsutils::atomic_write(&self.directory_format_path(app_name), &content)
                 .whatever("unable to write app directory format")?;
         }
-        Ok(lock)
+        Ok(())
     }
 
     /// Read the format version of an app directory, if it records one.
