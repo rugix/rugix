@@ -29,6 +29,12 @@
 - Rugix Bundler creates bundles with the usual permissions of new files again,
   0666 restricted by the umask. Since 1.3.0, only their owner could read them.
 
+- Rugix Ctrl reads the default boot group of the GRUB boot flow like GRUB does:
+  from the primary environment if its digest matches, and otherwise from the
+  secondary one. When committing, it replaces a damaged copy first, so an
+  interrupted commit always leaves a valid copy. Previously, it read only the
+  primary copy and could disagree with GRUB after an interrupted commit.
+
 - Rugix Bundler writes bundles to bare output file names, such as
   `rugix-bundler signatures sign BUNDLE CERT KEY out.rugixb`. Previously, it
   wrote the bundle but then failed with "unable to open bundle output directory".

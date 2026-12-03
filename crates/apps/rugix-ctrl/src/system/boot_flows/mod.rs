@@ -28,9 +28,10 @@ use crate::system::boot_flows::mender::MenderUboot;
 use crate::system::boot_flows::rauc::RaucGrub;
 use crate::system::boot_flows::rauc::RaucUboot;
 use crate::system::slots::SlotKind;
+use rugix_boot::grub::DEFAULT_BOOTPART;
 use rugix_boot::grub::RUGIX_BOOTPART;
-use rugix_boot::grub::load_grub_env;
-use rugix_boot::grub::write_with_hash;
+use rugix_boot::grub::load_redundant_env;
+use rugix_boot::grub::save_redundant_env;
 use rugix_boot::grub_patch_env_with_init_overwrite;
 use rugix_boot::rpi_patch_boot_with_init_overwrite;
 use rugix_boot::tryboot::AUTOBOOT_A;
@@ -617,11 +618,11 @@ impl BootFlow for GrubEfi {
         let config_partition = system
             .require_config_partition()
             .whatever("unable to get config partition")?;
-        let bootpart_env = load_grub_env(config_partition.path().join("rugpi/primary.grubenv"))
+        let bootpart_env = load_redundant_env(config_partition.path())
             .whatever("unable to load Grub environment")?;
-        let Some(bootpart) = bootpart_env.get(RUGIX_BOOTPART) else {
-            bail!("Invalid bootpart environment.");
-        };
+        let bootpart = bootpart_env
+            .get(RUGIX_BOOTPART)
+            .map_or(DEFAULT_BOOTPART, String::as_str);
         rugix_group_from_boot_partition(&self.inner, bootpart)
     }
 
@@ -639,19 +640,8 @@ impl BootFlow for GrubEfi {
             .whatever("unable to get config partition")?;
         config_partition
             .ensure_writable(|| {
-                write_with_hash(
-                    &envblk,
-                    &config_partition.path().join("rugpi/secondary.grubenv"),
-                    "/rugpi/secondary.grubenv",
-                )
-                .whatever("unable to write secondary Grub environment")?;
-                write_with_hash(
-                    &envblk,
-                    &config_partition.path().join("rugpi/primary.grubenv"),
-                    "/rugpi/primary.grubenv",
-                )
-                .whatever("unable to write primary Grub environment")?;
-                Ok(())
+                save_redundant_env(config_partition.path(), &envblk)
+                    .whatever("unable to write Grub environment")
             })
             .whatever("unable to make config partition mountable")?
     }
