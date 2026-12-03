@@ -4,14 +4,14 @@
 //!
 //! When stdout is piped, compact JSON is emitted.
 
+use std::fmt::Write as _;
 use std::io::Write;
 use std::io::{self};
 
 use serde::Serialize;
 
-use crate::style::Color;
-use crate::style::Modifier;
-use crate::style::RESET_ALL;
+use crate::style::AnsiColor;
+use crate::style::Style;
 
 /// Write a serializable value as JSON to stdout.
 ///
@@ -40,17 +40,17 @@ fn format_colored(value: &serde_json::Value, indent: usize) -> String {
 fn write_value(out: &mut String, value: &serde_json::Value, indent: usize) {
     match value {
         serde_json::Value::Null => {
-            write_styled(out, "null", Color::DarkGray, true);
+            write_styled(out, "null", AnsiColor::BrightBlack, true);
         }
         serde_json::Value::Bool(b) => {
-            write_styled(out, &b.to_string(), Color::Magenta, false);
+            write_styled(out, &b.to_string(), AnsiColor::Magenta, false);
         }
         serde_json::Value::Number(n) => {
-            write_styled(out, &n.to_string(), Color::Yellow, false);
+            write_styled(out, &n.to_string(), AnsiColor::Yellow, false);
         }
         serde_json::Value::String(s) => {
             let escaped = serde_json::to_string(s).unwrap();
-            write_styled(out, &escaped, Color::Green, false);
+            write_styled(out, &escaped, AnsiColor::Green, false);
         }
         serde_json::Value::Array(arr) => {
             if arr.is_empty() {
@@ -78,7 +78,7 @@ fn write_value(out: &mut String, value: &serde_json::Value, indent: usize) {
             for (i, (key, val)) in map.iter().enumerate() {
                 write_indent(out, indent + 1);
                 let escaped_key = serde_json::to_string(key).unwrap();
-                write_styled(out, &escaped_key, Color::Cyan, true);
+                write_styled(out, &escaped_key, AnsiColor::Cyan, true);
                 out.push_str(": ");
                 write_value(out, val, indent + 1);
                 if i + 1 < map.len() {
@@ -98,11 +98,10 @@ fn write_indent(out: &mut String, level: usize) {
     }
 }
 
-fn write_styled(out: &mut String, text: &str, color: Color, bold: bool) {
-    out.push_str(color.foreground_ansi_sequence());
+fn write_styled(out: &mut String, text: &str, color: AnsiColor, bold: bool) {
+    let mut style = Style::new().fg_color(Some(color.into()));
     if bold {
-        out.push_str(Modifier::Bold.enable_ansi_sequence());
+        style = style.bold();
     }
-    out.push_str(text);
-    out.push_str(RESET_ALL);
+    let _ = write!(out, "{}{text}{}", style.render(), style.render_reset());
 }

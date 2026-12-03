@@ -1596,6 +1596,7 @@ dependencies = [
 name = "rugix-cli"
 version = "0.1.0"
 dependencies = [
+ "anstyle",
  "console 0.15.11",
  "serde",
  "serde_json",

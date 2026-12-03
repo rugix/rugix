@@ -22,12 +22,12 @@ pub trait Widget {
     /// Draw the widget into the provided [`DrawCtx`].
     fn draw(self, ctx: &mut DrawCtx);
 
-    /// Wraps the widget in [`Styled`].
-    fn styled(self) -> Styled<Self>
+    /// Draw the widget with the given style.
+    fn styled(self, style: Style) -> Styled<Self>
     where
         Self: Sized,
     {
-        Styled::new(self)
+        Styled::new(self, style)
     }
 }
 

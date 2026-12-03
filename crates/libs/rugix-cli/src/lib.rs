@@ -1,6 +1,7 @@
 //! Common functionality for Rugix's various CLIs.
 
 use std::fmt;
+use std::fmt::Write as _;
 use std::io;
 use std::ops::Deref;
 use std::sync::Arc;
@@ -870,16 +871,15 @@ impl DrawCtx<'_> {
     /// Apply the given style.
     pub fn apply_style(&mut self, style: Style) {
         if self.supports_colors {
-            let _ = style.write_to(&mut self.buffer);
+            let _ = write!(self.buffer, "{}", style.render());
         }
-        self.current_style = self.current_style.combine(style);
+        self.current_style = style::combine(self.current_style, style);
     }
 
     /// Set the given style.
     pub fn set_style(&mut self, style: Style) {
         if self.supports_colors {
-            self.buffer.push_str(style::RESET_ALL);
-            let _ = style.write_to(&mut self.buffer);
+            let _ = write!(self.buffer, "{}{}", anstyle::Reset.render(), style.render());
         }
         self.current_style = style;
     }
@@ -887,7 +887,7 @@ impl DrawCtx<'_> {
     /// Reset the current style.
     pub fn reset_style(&mut self) {
         if self.supports_colors {
-            self.buffer.push_str(style::RESET_ALL);
+            let _ = write!(self.buffer, "{}", anstyle::Reset.render());
         }
         self.current_style = Style::new();
     }

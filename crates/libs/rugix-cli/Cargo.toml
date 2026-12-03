@@ -9,6 +9,7 @@ homepage.workspace = true
 publish = false
 
 [dependencies]
+anstyle.workspace = true
 console.workspace = true
 serde.workspace = true
 serde_json.workspace = true
