@@ -12,6 +12,7 @@ use rugix_fs::mount::is_mount_point;
 use tracing::debug;
 use tracing::info;
 
+use crate::cli::apps::load_cli_app_manager;
 use crate::cli::args::Boolean;
 use crate::cli::args::BootCommand;
 use crate::cli::args::ComponentsCommand;
@@ -56,13 +57,15 @@ pub(crate) fn run(sys_cmd: &SystemCommand) -> CtrlResult<()> {
 pub(crate) fn run_components(cmd: &ComponentsCommand) -> CtrlResult<()> {
     match cmd {
         ComponentsCommand::List => {
-            let components = crate::components::InstalledComponents::load()?;
+            let components =
+                crate::components::InstalledComponents::load(&load_cli_app_manager()?)?;
             let output = components.output();
             rugix_cli::json::print_json(&output, false)
                 .whatever("unable to write component list to stdout")?;
         }
         ComponentsCommand::Info { component } => {
-            let components = crate::components::InstalledComponents::load()?;
+            let components =
+                crate::components::InstalledComponents::load(&load_cli_app_manager()?)?;
             let output = components.output_for_component(component)?;
             rugix_cli::json::print_json(&output, false)
                 .whatever("unable to write component info to stdout")?;

@@ -59,7 +59,7 @@ pub struct InstalledComponents {
 
 impl InstalledComponents {
     /// Load installed components from the standard Rugix component roots.
-    pub fn load() -> CtrlResult<Self> {
+    pub fn load(apps: &AppManager) -> CtrlResult<Self> {
         let mut components = Self {
             roots: Vec::new(),
             components: Vec::new(),
@@ -76,7 +76,7 @@ impl InstalledComponents {
             ComponentSourceKindOutput::Runtime,
             RUNTIME_COMPONENTS_DIR,
         ))?;
-        components.load_active_app_roots()?;
+        components.load_active_app_roots(apps)?;
         components.load_synthetic_components();
         Ok(components)
     }
@@ -235,11 +235,7 @@ impl InstalledComponents {
         self.roots.push(root);
     }
 
-    fn load_active_app_roots(&mut self) -> CtrlResult<()> {
-        let apps_config =
-            crate::apps::config::load_apps_config().whatever("unable to load apps config")?;
-        let apps_dir = crate::apps::config::apps_dir();
-        let manager = AppManager::new(apps_dir, crate::state::open_store(), apps_config);
+    fn load_active_app_roots(&mut self, manager: &AppManager) -> CtrlResult<()> {
         let apps = manager.list_apps().whatever("unable to list apps")?;
         for app in apps {
             let Some(generation) = manager

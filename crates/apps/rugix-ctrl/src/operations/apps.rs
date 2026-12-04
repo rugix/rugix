@@ -609,7 +609,7 @@ fn check_app_generation_compatibility(
     generation: u64,
     events: &mut dyn EventSink<AppLifecycleEvent>,
 ) -> CtrlResult<()> {
-    let installed = crate::components::InstalledComponents::load()
+    let installed = crate::components::InstalledComponents::load(manager)
         .whatever("unable to load installed components")?;
     let component_root = manager
         .generation_dir(app, generation)
@@ -633,7 +633,7 @@ fn check_app_removal_compatibility(
     {
         return Ok(());
     }
-    let installed = crate::components::InstalledComponents::load()
+    let installed = crate::components::InstalledComponents::load(manager)
         .whatever("unable to load installed components")?;
     require_compatible_components(installed.check_app_removal(app), events)
 }

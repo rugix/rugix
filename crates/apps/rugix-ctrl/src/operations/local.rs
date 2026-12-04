@@ -4,7 +4,6 @@ use reportify::ResultExt;
 
 use super::EventSink;
 use super::Operation;
-use crate::apps::config::load_apps_config;
 use crate::apps::manager::AppManager;
 use crate::error::CtrlResult;
 use crate::schema::config::Config;
@@ -29,7 +28,8 @@ impl ExecutionContext<'_> {
         match self.app_manager {
             Some(app_manager) => operation(app_manager),
             None => {
-                let app_manager = load_app_manager()?;
+                let app_manager =
+                    crate::apps::open_manager().whatever("unable to open app manager")?;
                 operation(&app_manager)
             }
         }
@@ -66,13 +66,4 @@ impl<'a> LocalExecutor<'a> {
     ) -> CtrlResult<O::Output> {
         operation.execute(&self.context, input, events)
     }
-}
-
-fn load_app_manager() -> CtrlResult<AppManager> {
-    let config = load_apps_config().whatever("unable to load apps config")?;
-    Ok(AppManager::new(
-        crate::apps::config::apps_dir(),
-        crate::state::open_store(),
-        config,
-    ))
 }

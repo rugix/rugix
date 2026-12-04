@@ -65,7 +65,7 @@ pub(crate) fn install_payloads(
         .whatever("unable to lock app")?;
 
     run_compatibility_check(options, BundleKind::App, events, |events| {
-        check_app_bundle_compatibility(config, &bundle_reader, &app_name, events)
+        check_app_bundle_compatibility(config, app_manager, &bundle_reader, &app_name, events)
     })?;
 
     let (generation, generation_dir) = app_manager
@@ -476,6 +476,7 @@ fn apply_xdelta<W: Write + Send>(
 
 fn check_app_bundle_compatibility(
     config: &Config,
+    app_manager: &AppManager,
     bundle_reader: &BundleReader,
     app_name: &str,
     events: &mut dyn EventSink<BundleInstallEvent>,
@@ -487,7 +488,7 @@ fn check_app_bundle_compatibility(
             "app bundle does not declare components, checking removal of touched app components"
         );
     }
-    let installed = crate::components::InstalledComponents::load()
+    let installed = crate::components::InstalledComponents::load(app_manager)
         .whatever("unable to load installed components")?;
     let touched_apps = [app_name.to_owned()];
     let output = installed

@@ -10,6 +10,7 @@ use super::EventSink;
 use super::NoEvent;
 use super::Operation;
 use super::local::ExecutionContext;
+use crate::apps::manager::AppManager;
 use crate::error::CtrlResult;
 use crate::hooks::HooksLoader;
 use crate::schema::output::ComponentsCheckOutput;
@@ -47,11 +48,11 @@ impl Operation for CheckComponents {
 
     fn execute(
         self,
-        _context: &ExecutionContext<'_>,
+        context: &ExecutionContext<'_>,
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
     ) -> CtrlResult<Self::Output> {
-        check_components()
+        context.with_app_manager(check_components)
     }
 }
 
@@ -99,8 +100,8 @@ fn query_system(system: &System) -> CtrlResult<SystemInfoOutput> {
     crate::system::info::state_from_system(system)
 }
 
-fn check_components() -> CtrlResult<ComponentsCheckOutput> {
-    let components = crate::components::InstalledComponents::load()?;
+fn check_components(apps: &AppManager) -> CtrlResult<ComponentsCheckOutput> {
+    let components = crate::components::InstalledComponents::load(apps)?;
     Ok(components.check_output())
 }
 

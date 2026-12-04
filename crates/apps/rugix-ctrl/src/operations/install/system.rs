@@ -503,7 +503,8 @@ fn check_system_update_compatibility(
         );
         return Ok(());
     };
-    let installed = crate::components::InstalledComponents::load()
+    let apps = crate::apps::open_manager().whatever("unable to open app manager")?;
+    let installed = crate::components::InstalledComponents::load(&apps)
         .whatever("unable to load installed components")?;
     let output = if bundle_reader.header().is_incremental {
         installed
