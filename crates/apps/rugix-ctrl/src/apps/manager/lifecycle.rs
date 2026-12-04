@@ -5,21 +5,20 @@ use tracing::error;
 use tracing::info;
 use tracing::warn;
 
-use crate::apps::AppsResult;
-use crate::apps::manifest;
-use crate::apps::orchestrators;
-use crate::apps::orchestrators::AppContext;
-use crate::config::apps::AppState;
-use crate::config::apps::AppStateActive;
-use crate::config::apps::AppStateError;
-use crate::config::apps::AppStateStarting;
-use crate::config::apps::AppStateStopping;
-use crate::config::apps::AppStateSwitching;
-
 use super::AppDeployment;
 use super::AppLock;
 use super::AppManager;
 use super::validate_app_name;
+use crate::apps::AppsResult;
+use crate::apps::manifest;
+use crate::apps::orchestrators;
+use crate::apps::orchestrators::AppContext;
+use crate::schema::apps::AppState;
+use crate::schema::apps::AppStateActive;
+use crate::schema::apps::AppStateError;
+use crate::schema::apps::AppStateStarting;
+use crate::schema::apps::AppStateStopping;
+use crate::schema::apps::AppStateSwitching;
 
 impl AppManager {
     /// Check for and recover any interrupted transition for a single app.

@@ -5,8 +5,6 @@ use std::fmt::Debug;
 use std::fs::File;
 use std::io::Write;
 
-use self::env::fwenv::load_vars;
-use self::env::fwenv::set_vars;
 use custom::CustomBootFlow;
 use reportify::Report;
 use reportify::ResultExt;
@@ -15,14 +13,16 @@ use rugix_disk::PartitionTable;
 use tempfile::tempdir;
 use xscript::Run;
 
+use self::env::fwenv::load_vars;
+use self::env::fwenv::set_vars;
 use super::ConfigPartition;
 use super::System;
 use super::boot_groups::BootGroupIdx;
 use super::boot_groups::BootGroups;
 use super::slots::SlotIdx;
 
-pub use crate::config::system::BootFlowCapabilities;
-use crate::config::system::BootFlowConfig;
+pub use crate::schema::system::BootFlowCapabilities;
+use crate::schema::system::BootFlowConfig;
 use crate::system::boot_flows::mender::MenderGrub;
 use crate::system::boot_flows::mender::MenderUboot;
 use crate::system::boot_flows::rauc::RaucGrub;
@@ -700,12 +700,12 @@ mod tests {
     use super::rugix_boot_partition;
     use super::rugix_group_from_boot_partition;
     use super::rugix_should_set_spare;
-    use crate::config::system::BootFlowConfig;
-    use crate::config::system::BootGroupConfig;
-    use crate::config::system::FileSlotConfig;
-    use crate::config::system::PartitionConfig;
-    use crate::config::system::RpiBootFlowConfig;
-    use crate::config::system::SlotConfig;
+    use crate::schema::system::BootFlowConfig;
+    use crate::schema::system::BootGroupConfig;
+    use crate::schema::system::FileSlotConfig;
+    use crate::schema::system::PartitionConfig;
+    use crate::schema::system::RpiBootFlowConfig;
+    use crate::schema::system::SlotConfig;
     use crate::system::ConfigPartition;
     use crate::system::boot_groups::BootGroups;
     use crate::system::slots::SystemSlots;

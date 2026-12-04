@@ -20,9 +20,7 @@ use crate::cli::args::AppsSystemdCommand;
 use crate::cli::exec::execute_operation;
 use crate::cli::source::read_explicit_root_certificate;
 use crate::cli::source::resolve_cli_bundle_source;
-use crate::config::output::AppFileOutput;
-use crate::config::output::AppLogRecord;
-use crate::error::SystemResult;
+use crate::error::CtrlResult;
 use crate::operations::apps::ActivateApp;
 use crate::operations::apps::DeactivateApp;
 use crate::operations::apps::GarbageCollectApps;
@@ -39,10 +37,12 @@ use crate::operations::apps::StopApp;
 use crate::operations::install::BundleInstallOptions;
 use crate::operations::install::InstallBundle;
 use crate::operations::install::InstallTarget;
+use crate::schema::output::AppFileOutput;
+use crate::schema::output::AppLogRecord;
 use crate::system::payload_db::{self};
 
 /// Run a `apps` subcommand.
-pub(crate) fn run(cmd: &AppsCommand) -> SystemResult<()> {
+pub(crate) fn run(cmd: &AppsCommand) -> CtrlResult<()> {
     match cmd {
         AppsCommand::Install {
             bundle,
@@ -338,7 +338,7 @@ pub(crate) fn run(cmd: &AppsCommand) -> SystemResult<()> {
 }
 
 /// Read and parse an application configuration document.
-fn read_app_configuration(path: &Path) -> SystemResult<crate::config::apps::AppConfiguration> {
+fn read_app_configuration(path: &Path) -> CtrlResult<crate::schema::apps::AppConfiguration> {
     let content = fs::read_to_string(path).whatever("unable to read app configuration file")?;
     crate::apps::configuration::parse(&content).whatever("unable to parse app configuration")
 }
@@ -364,7 +364,7 @@ fn resolve_cli_generation(
     manager: &crate::apps::manager::AppManager,
     app: &str,
     generation: Option<u64>,
-) -> SystemResult<u64> {
+) -> CtrlResult<u64> {
     match generation {
         Some(generation) => Ok(generation),
         None => manager
@@ -374,7 +374,7 @@ fn resolve_cli_generation(
     }
 }
 
-pub(crate) fn load_cli_app_manager() -> SystemResult<crate::apps::manager::AppManager> {
+pub(crate) fn load_cli_app_manager() -> CtrlResult<crate::apps::manager::AppManager> {
     let config = crate::apps::config::load_apps_config().whatever("unable to load apps config")?;
     Ok(crate::apps::manager::AppManager::new(
         crate::apps::config::apps_dir(),

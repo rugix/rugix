@@ -11,7 +11,7 @@ use reportify::ResultExt;
 use crate::bundle::source::BundleInput;
 use crate::bundle::source::InstallSource;
 use crate::cli::args::HttpOptions;
-use crate::error::SystemResult;
+use crate::error::CtrlResult;
 use crate::http_source::HttpFetchConfig;
 use crate::http_source::RetryConfig;
 
@@ -20,7 +20,7 @@ pub(crate) fn resolve_cli_bundle_source(
     bundle: &str,
     http: &HttpOptions,
     file_error_context: &'static str,
-) -> SystemResult<(InstallSource, BundleInput)> {
+) -> CtrlResult<(InstallSource, BundleInput)> {
     if bundle.starts_with("http") {
         Ok((
             InstallSource::Http {
@@ -53,7 +53,7 @@ pub(crate) fn resolve_cli_bundle_source(
     }
 }
 
-pub(crate) fn read_explicit_root_certificate(path: Option<&Path>) -> SystemResult<Option<Vec<u8>>> {
+pub(crate) fn read_explicit_root_certificate(path: Option<&Path>) -> CtrlResult<Option<Vec<u8>>> {
     path.map(|path| fs::read(path).whatever("unable to read root certificate"))
         .transpose()
 }

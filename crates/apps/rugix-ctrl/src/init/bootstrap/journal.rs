@@ -15,7 +15,7 @@ use rugix_disk::PartitionType;
 use serde::Deserialize;
 use serde::Serialize;
 
-use crate::error::SystemResult;
+use crate::error::CtrlResult;
 
 /// A bootstrap plan bound to a disk and configuration, with unfinished initialization
 /// work.
@@ -53,7 +53,7 @@ impl Journal {
     }
 
     /// Decode a saved journal, returning `None` only when the file is absent.
-    pub fn load(path: &Path) -> SystemResult<Option<Self>> {
+    pub fn load(path: &Path) -> CtrlResult<Option<Self>> {
         let bytes = match fs::read(path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -65,7 +65,7 @@ impl Journal {
     }
 
     /// Atomically persist the plan or checkpoint, including newly created parent entries.
-    pub fn save(&self, path: &Path) -> SystemResult<()> {
+    pub fn save(&self, path: &Path) -> CtrlResult<()> {
         let bytes =
             serde_json::to_vec_pretty(self).whatever("unable to encode bootstrap journal")?;
         rugix_fs::fsutils::atomic_write(path, &bytes)
@@ -74,11 +74,7 @@ impl Journal {
 
     /// Validate the journal version, disk identity, and configuration before pre-layout
     /// hooks.
-    pub fn validate_binding(
-        &self,
-        table: &PartitionTable,
-        configuration: &str,
-    ) -> SystemResult<()> {
+    pub fn validate_binding(&self, table: &PartitionTable, configuration: &str) -> CtrlResult<()> {
         ensure!(self.version == 1, "unsupported bootstrap journal version");
         ensure!(
             self.disk_id == table.disk_id.to_string(),
@@ -93,7 +89,7 @@ impl Journal {
 
     /// Validate disk identity, target geometry, and pending partition numbers after
     /// hooks.
-    pub fn validate_plan(&self, table: &PartitionTable) -> SystemResult<()> {
+    pub fn validate_plan(&self, table: &PartitionTable) -> CtrlResult<()> {
         ensure!(
             self.disk_id == table.disk_id.to_string(),
             "bootstrap journal belongs to another disk"

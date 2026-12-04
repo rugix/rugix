@@ -22,9 +22,9 @@ use slots::SystemSlots;
 use tracing::error;
 use tracing::warn;
 
-use crate::config::system::PartitionConfig;
-use crate::config::system::SystemConfig;
-use crate::error::SystemResult;
+use crate::error::CtrlResult;
+use crate::schema::system::PartitionConfig;
+use crate::schema::system::SystemConfig;
 
 pub mod boot_flows;
 pub mod boot_groups;
@@ -52,7 +52,7 @@ pub struct System {
 }
 
 impl System {
-    pub fn initialize() -> SystemResult<Self> {
+    pub fn initialize() -> CtrlResult<Self> {
         let system_config = load_system_config()?;
         let system_device = find_system_device();
         let system_root = system_device
@@ -131,12 +131,12 @@ impl System {
     }
 
     /// Return the active boot group or an error when it could not be detected.
-    pub fn require_active_boot_entry(&self) -> SystemResult<BootGroupIdx> {
+    pub fn require_active_boot_entry(&self) -> CtrlResult<BootGroupIdx> {
         require_active_boot_entry(self.active_boot_entry)
     }
 
     /// First entry that is not the default.
-    pub fn spare_entry(&self) -> SystemResult<Option<(BootGroupIdx, &BootGroup)>> {
+    pub fn spare_entry(&self) -> CtrlResult<Option<(BootGroupIdx, &BootGroup)>> {
         let default = self
             .boot_flow
             .get_default(self)
@@ -144,7 +144,7 @@ impl System {
         Ok(self.boot_entries().iter().find(|(idx, _)| *idx != default))
     }
 
-    pub fn needs_commit(&self) -> SystemResult<bool> {
+    pub fn needs_commit(&self) -> CtrlResult<bool> {
         Ok(self.active_boot_entry
             != Some(
                 self.boot_flow
@@ -165,19 +165,19 @@ impl System {
         self.config_partition.as_ref()
     }
 
-    pub fn require_config_partition(&self) -> SystemResult<&ConfigPartition> {
+    pub fn require_config_partition(&self) -> CtrlResult<&ConfigPartition> {
         self.config_partition()
             .ok_or_else(|| Report::whatever("config partition is required"))
     }
 
-    pub fn commit(&self) -> SystemResult<()> {
+    pub fn commit(&self) -> CtrlResult<()> {
         self.boot_flow
             .commit(self)
             .whatever("unable to commit to active boot group")
     }
 
     /// Reboot the system via the configured boot flow.
-    pub fn reboot(&self) -> SystemResult<()> {
+    pub fn reboot(&self) -> CtrlResult<()> {
         self.boot_flow
             .reboot(self)
             .whatever("unable to reboot system")
@@ -202,7 +202,7 @@ impl System {
     }
 }
 
-fn require_active_boot_entry(active: Option<BootGroupIdx>) -> SystemResult<BootGroupIdx> {
+fn require_active_boot_entry(active: Option<BootGroupIdx>) -> CtrlResult<BootGroupIdx> {
     active.ok_or_else(|| Report::whatever("unable to determine the active boot group"))
 }
 

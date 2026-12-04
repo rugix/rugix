@@ -12,11 +12,10 @@ use tracing::warn;
 use xscript::Run;
 use xscript::run;
 
-use crate::config::system::PartitionConfig;
-use crate::error::SystemResult;
-
 use super::paths;
 use super::root::SystemRoot;
+use crate::error::CtrlResult;
+use crate::schema::system::PartitionConfig;
 
 /// Resolve the data partition block device.
 pub fn resolve_data_partition(
@@ -40,8 +39,8 @@ pub fn resolve_data_partition(
 fn resolve_partition(
     root: Option<&SystemRoot>,
     config: &PartitionConfig,
-    default: impl FnOnce() -> SystemResult<u32>,
-) -> SystemResult<Option<BlockDevice>> {
+    default: impl FnOnce() -> CtrlResult<u32>,
+) -> CtrlResult<Option<BlockDevice>> {
     if config.disabled.unwrap_or(false) {
         return Ok(None);
     }
@@ -115,7 +114,7 @@ impl ConfigPartition {
     }
 
     /// Ensure that the partition is writable while the closure runs.
-    pub fn ensure_writable<U, F: FnOnce() -> U>(&self, closure: F) -> SystemResult<U> {
+    pub fn ensure_writable<U, F: FnOnce() -> U>(&self, closure: F) -> CtrlResult<U> {
         let _guard = self.acquire_write_guard()?;
         Ok(closure())
     }
@@ -123,7 +122,7 @@ impl ConfigPartition {
     /// Make the partition writable and return a guard.
     ///
     /// When the guard is dropped, the partition may become read-only again.
-    pub fn acquire_write_guard(&self) -> SystemResult<ConfigPartitionWriteGuard<'_>> {
+    pub fn acquire_write_guard(&self) -> CtrlResult<ConfigPartitionWriteGuard<'_>> {
         let mut writer_count = self.writer_count.lock().unwrap();
         if self.protected && *writer_count == 0 {
             run!(["mount", "-o", "remount,rw", &self.path])

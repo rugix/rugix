@@ -343,7 +343,7 @@ pub enum AppsCommand {
         /// info` and `apps generations`, so that the tool that installed a
         /// generation can recognize it later.
         #[clap(long, value_parser = parse_app_origin)]
-        origin: Option<crate::config::apps::AppOrigin>,
+        origin: Option<crate::schema::apps::AppOrigin>,
         /// Install the new generation without activating it.
         ///
         /// Activate the generation later with `apps activate`, which also accepts
@@ -556,6 +556,6 @@ pub enum AppsSystemdCommand {
 }
 
 /// Parse the JSON document of `apps install --origin`.
-fn parse_app_origin(value: &str) -> Result<crate::config::apps::AppOrigin, serde_json::Error> {
+fn parse_app_origin(value: &str) -> Result<crate::schema::apps::AppOrigin, serde_json::Error> {
     serde_json::from_str(value)
 }

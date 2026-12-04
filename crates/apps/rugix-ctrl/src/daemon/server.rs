@@ -32,14 +32,14 @@ use super::protocol::write_event;
 use super::protocol::write_output;
 use crate::bundle::source::BundleInput;
 use crate::bundle::source::InstallSource;
-use crate::config::config::Config;
-use crate::config::daemon::DaemonInfo;
 use crate::config::load_ctrl_config;
-use crate::error::SystemError;
-use crate::error::SystemResult;
+use crate::error::CtrlError;
+use crate::error::CtrlResult;
 use crate::operations::EventSink;
 use crate::operations::Operation;
 use crate::operations::local::LocalExecutor;
+use crate::schema::config::Config;
+use crate::schema::daemon::DaemonInfo;
 
 /// Connections handled at the same time. Further clients are turned away.
 const MAX_CONNECTIONS: usize = 16;
@@ -57,7 +57,7 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 /// Time the daemon waits for a rejected client to accept the rejection.
 const REJECTION_TIMEOUT: Duration = Duration::from_secs(1);
 
-pub(crate) fn serve(settings: DaemonSettings) -> SystemResult<()> {
+pub(crate) fn serve(settings: DaemonSettings) -> CtrlResult<()> {
     prepare_socket(&settings.socket_path)?;
     let listener = UnixListener::bind(&settings.socket_path)
         .whatever("unable to bind daemon socket")
@@ -118,7 +118,7 @@ fn handle_connection(
     policy: &AdmissionPolicy,
     daemon_info: &DaemonInfo,
     max_control_frame_size: usize,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     socket
         .set_write_timeout(Some(IDLE_TIMEOUT))
         .whatever("unable to set daemon write timeout")?;
@@ -151,7 +151,7 @@ fn dispatch(
     mut socket: UnixStream,
     config: &Config,
     daemon_info: &DaemonInfo,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     let executor = LocalExecutor::new(config);
     match request {
         Request::QueryInfo => write_output(&mut socket, daemon_info),
@@ -212,7 +212,7 @@ fn execute_operation<O: Operation>(
     operation: O,
     input: O::Input,
     socket: &mut UnixStream,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     let mut events = SocketEventSink::new(socket);
     let result = executor.execute(operation, input, &mut events);
     events.finish()?;
@@ -229,7 +229,7 @@ fn execute_operation<O: Operation>(
 ///
 /// Clients may be less privileged than the daemon, so the rendering leaves out source
 /// locations and backtraces.
-fn client_message(error: &Report<SystemError>) -> String {
+fn client_message(error: &Report<CtrlError>) -> String {
     error.render(
         RenderOptions::new()
             .ascii()
@@ -284,7 +284,7 @@ impl Read for DeadlineReader<'_> {
     }
 }
 
-fn prepare_socket(socket_path: &Path) -> SystemResult<()> {
+fn prepare_socket(socket_path: &Path) -> CtrlResult<()> {
     let parent = socket_path
         .parent()
         .ok_or_else(|| reportify::whatever!("daemon socket path has no parent directory"))?;
@@ -321,7 +321,7 @@ fn prepare_socket(socket_path: &Path) -> SystemResult<()> {
 
 struct SocketEventSink<'a> {
     socket: &'a mut UnixStream,
-    error: Option<Report<SystemError>>,
+    error: Option<Report<CtrlError>>,
 }
 
 impl<'a> SocketEventSink<'a> {
@@ -332,7 +332,7 @@ impl<'a> SocketEventSink<'a> {
         }
     }
 
-    fn finish(self) -> SystemResult<()> {
+    fn finish(self) -> CtrlResult<()> {
         match self.error {
             Some(error) => Err(error),
             None => Ok(()),
@@ -392,8 +392,6 @@ mod tests {
     use super::DeadlineReader;
     use super::client_message;
     use super::handle_connection;
-    use crate::config::config::Config;
-    use crate::config::output::AppListEntryOutput;
     use crate::daemon::config::DaemonFeatureSettings;
     use crate::daemon::config::DaemonSettings;
     use crate::daemon::policy::AdmissionPolicy;
@@ -403,6 +401,8 @@ mod tests {
     use crate::daemon::protocol::read_response;
     use crate::daemon::protocol::write_request;
     use crate::operations::apps::ListApps;
+    use crate::schema::config::Config;
+    use crate::schema::output::AppListEntryOutput;
 
     #[test]
     fn typed_query_round_trips_through_daemon_dispatch_and_local_execution() {
@@ -461,7 +461,7 @@ mod tests {
 
     #[test]
     fn client_messages_leave_out_source_locations() {
-        let error = reportify::Report::<crate::error::SystemError>::whatever("operation failed");
+        let error = reportify::Report::<crate::error::CtrlError>::whatever("operation failed");
         let message = client_message(&error);
         assert!(message.contains("operation failed"));
         assert!(!message.contains(file!()), "{message}");

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use reportify::ResultExt;
 
-pub use crate::config::apps::AppsConfig;
+pub use crate::schema::apps::AppsConfig;
 
 use super::AppsResult;
 

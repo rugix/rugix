@@ -7,11 +7,10 @@ use std::sync::atomic::{self};
 use indexmap::IndexMap;
 use reportify::bail;
 
-use crate::config::system::BootGroupConfig;
-use crate::error::SystemResult;
-
 use super::slots::SlotIdx;
 use super::slots::SystemSlots;
+use crate::error::CtrlResult;
+use crate::schema::system::BootGroupConfig;
 
 /// Unique index of a boot group of a system.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -29,7 +28,7 @@ impl BootGroups {
     pub fn from_config(
         slots: &SystemSlots,
         config: Option<&sidex::types::Map<sidex::types::Str, BootGroupConfig>>,
-    ) -> SystemResult<Self> {
+    ) -> CtrlResult<Self> {
         let mut groups = Vec::new();
         match config {
             Some(config) => {

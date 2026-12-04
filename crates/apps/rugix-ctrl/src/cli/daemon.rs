@@ -4,10 +4,10 @@ use reportify::ResultExt;
 
 use crate::cli::args::DaemonCommand;
 use crate::daemon::client::DaemonClient;
-use crate::error::SystemResult;
+use crate::error::CtrlResult;
 
 /// Run a `daemon` subcommand.
-pub(crate) fn run(command: Option<&DaemonCommand>) -> SystemResult<()> {
+pub(crate) fn run(command: Option<&DaemonCommand>) -> CtrlResult<()> {
     match command {
         Some(DaemonCommand::Info { json }) => {
             let info = DaemonClient::new(crate::daemon::load_daemon_settings()?).query_info()?;

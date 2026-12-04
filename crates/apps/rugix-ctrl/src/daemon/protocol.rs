@@ -13,7 +13,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::bundle::source::BundleInput;
-use crate::error::SystemResult;
+use crate::error::CtrlResult;
 use crate::operations::Operation;
 use crate::operations::apps::ActivateApp;
 use crate::operations::apps::DeactivateApp;
@@ -90,7 +90,7 @@ pub(crate) enum ErrorKind {
     Protocol,
 }
 
-pub(crate) fn write_request(socket: &mut UnixStream, request: Request) -> SystemResult<()> {
+pub(crate) fn write_request(socket: &mut UnixStream, request: Request) -> CtrlResult<()> {
     let payload = serde_json::to_vec(&request).whatever("unable to encode daemon request")?;
     let payload_len =
         u32::try_from(payload.len()).whatever("daemon request exceeds the protocol size limit")?;
@@ -111,7 +111,7 @@ pub(crate) fn write_request(socket: &mut UnixStream, request: Request) -> System
 pub(crate) fn read_request(
     socket: &mut impl Read,
     max_control_frame_size: usize,
-) -> SystemResult<Request> {
+) -> CtrlResult<Request> {
     let mut magic = [0; 4];
     socket
         .read_exact(&mut magic)
@@ -131,11 +131,11 @@ pub(crate) fn read_request(
     serde_json::from_slice(&payload).whatever("unable to decode daemon request")
 }
 
-pub(crate) fn write_event<E: Serialize>(socket: &mut UnixStream, event: &E) -> SystemResult<()> {
+pub(crate) fn write_event<E: Serialize>(socket: &mut UnixStream, event: &E) -> CtrlResult<()> {
     write_json_frame(socket, FrameKind::Event, event)
 }
 
-pub(crate) fn write_output<O: Serialize>(socket: &mut UnixStream, output: &O) -> SystemResult<()> {
+pub(crate) fn write_output<O: Serialize>(socket: &mut UnixStream, output: &O) -> CtrlResult<()> {
     write_json_frame(socket, FrameKind::Output, output)
 }
 
@@ -143,7 +143,7 @@ pub(crate) fn write_error(
     socket: &mut UnixStream,
     kind: ErrorKind,
     message: String,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     let kind = match kind {
         ErrorKind::Operation => FrameKind::OperationError,
         ErrorKind::Protocol => FrameKind::ProtocolError,
@@ -154,7 +154,7 @@ pub(crate) fn write_error(
 pub(crate) fn read_response(
     socket: &mut UnixStream,
     max_control_frame_size: usize,
-) -> SystemResult<Response> {
+) -> CtrlResult<Response> {
     let mut kind = [0];
     socket
         .read_exact(&mut kind)
@@ -179,7 +179,7 @@ pub(crate) fn read_response(
 pub(crate) fn decode_response<T: DeserializeOwned>(
     payload: &[u8],
     description: &str,
-) -> SystemResult<T> {
+) -> CtrlResult<T> {
     serde_json::from_slice(payload).whatever(description.to_owned())
 }
 
@@ -187,7 +187,7 @@ fn write_json_frame<T: Serialize>(
     socket: &mut UnixStream,
     kind: FrameKind,
     value: &T,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     let payload = serde_json::to_vec(value).whatever("unable to encode daemon response")?;
     let payload_len =
         u32::try_from(payload.len()).whatever("daemon response exceeds the protocol size limit")?;
@@ -206,7 +206,7 @@ fn read_sized_payload(
     socket: &mut impl Read,
     max_control_frame_size: usize,
     frame_description: &str,
-) -> SystemResult<Vec<u8>> {
+) -> CtrlResult<Vec<u8>> {
     let mut payload_len = [0; 4];
     socket
         .read_exact(&mut payload_len)
@@ -239,7 +239,7 @@ enum FrameKind {
 }
 
 impl TryFrom<u8> for FrameKind {
-    type Error = reportify::Report<crate::error::SystemError>;
+    type Error = reportify::Report<crate::error::CtrlError>;
 
     fn try_from(value: u8) -> Result<Self, Self::Error> {
         match value {

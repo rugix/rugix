@@ -37,15 +37,14 @@ use rugix_boot::grub::save_grub_env;
 use tracing::error;
 use tracing::warn;
 
-use crate::config::system::MenderBootFlowConfig;
+use super::env::fwenv::load_vars;
+use super::env::fwenv::set_vars;
+use crate::schema::system::MenderBootFlowConfig;
 use crate::system::System;
 use crate::system::boot_flows::BootFlow;
 use crate::system::boot_flows::BootFlowResult;
 use crate::system::boot_groups::BootGroupIdx;
 use crate::system::boot_groups::BootGroups;
-
-use super::env::fwenv::load_vars;
-use super::env::fwenv::set_vars;
 
 #[derive(Debug)]
 struct MenderBootFlow {

@@ -7,7 +7,7 @@ use crate::cli::args::Args;
 use crate::cli::args::BundleCommand;
 use crate::cli::args::Command;
 use crate::cli::source::resolve_cli_bundle_source;
-use crate::error::SystemResult;
+use crate::error::CtrlResult;
 
 mod apps;
 mod args;
@@ -19,7 +19,7 @@ mod store;
 mod system;
 mod update;
 
-pub fn main() -> SystemResult<()> {
+pub fn main() -> CtrlResult<()> {
     let _logging = si_observability::Initializer::new("RUGIX")
         .stderr_writer(rugix_cli::StderrWriter::new)
         .init();

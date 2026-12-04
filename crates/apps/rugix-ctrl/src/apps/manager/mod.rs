@@ -8,12 +8,6 @@ use reportify::ResultExt;
 use rugix_store::Store;
 use tracing::warn;
 
-use crate::config::apps::AppDirectoryFormat;
-use crate::config::apps::AppGeneration;
-use crate::config::apps::AppState;
-use crate::config::apps::AppsConfig;
-use crate::config::output::AppLogRecord;
-
 use super::AppsResult;
 use super::config;
 use super::files::GenerationFiles;
@@ -23,6 +17,11 @@ use super::manifest;
 use super::orchestrators;
 use super::orchestrators::AppContext;
 use super::orchestrators::AppStatus;
+use crate::schema::apps::AppDirectoryFormat;
+use crate::schema::apps::AppGeneration;
+use crate::schema::apps::AppState;
+use crate::schema::apps::AppsConfig;
+use crate::schema::output::AppLogRecord;
 
 mod gc;
 mod generations;

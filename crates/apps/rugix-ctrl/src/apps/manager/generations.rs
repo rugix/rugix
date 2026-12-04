@@ -8,18 +8,17 @@ use std::path::PathBuf;
 use reportify::ResultExt;
 use tracing::error;
 
-use crate::apps::AppsResult;
-use crate::apps::files::GenerationFiles;
-use crate::apps::manifest;
-use crate::config::apps::AppGeneration;
-use crate::system::payload_db::PayloadState;
-
 use super::AppLock;
 use super::AppManager;
 use super::ResolvedGeneration;
 use super::contribution_generation;
 use super::finalize_generation_with;
 use super::validate_app_name;
+use crate::apps::AppsResult;
+use crate::apps::files::GenerationFiles;
+use crate::apps::manifest;
+use crate::schema::apps::AppGeneration;
+use crate::system::payload_db::PayloadState;
 
 impl AppManager {
     /// Allocate the next generation number and create its directory.

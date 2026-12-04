@@ -3,17 +3,9 @@
 //! They exercise the manager across its topic modules, so they live in their own module
 //! instead of at the end of one of them.
 
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 
-use crate::config::apps::AppGeneration;
-use crate::config::apps::AppState;
-use crate::config::apps::AppStateActive;
-use crate::config::apps::AppStateError;
-use crate::config::apps::AppStateSwitching;
-use std::io::Write;
-
-use crate::apps::files::GenerationFiles;
-use crate::config::apps::AppsConfig;
 use rugix_fs::path::ValidatedRelativePath;
 use rugix_store::DEFAULT_CHUNKER;
 use rugix_store::DEFAULT_HASH_ALGORITHM;
@@ -23,6 +15,13 @@ use super::AppDeployment;
 use super::AppLock;
 use super::AppManager;
 use super::finalize_generation_with;
+use crate::apps::files::GenerationFiles;
+use crate::schema::apps::AppGeneration;
+use crate::schema::apps::AppState;
+use crate::schema::apps::AppStateActive;
+use crate::schema::apps::AppStateError;
+use crate::schema::apps::AppStateSwitching;
+use crate::schema::apps::AppsConfig;
 
 fn setup_generation(manager: &AppManager, app: &str, generation: u64, script: &str) {
     let dir = manager.generation_dir(app, generation).unwrap();
@@ -94,7 +93,7 @@ esac
             manager
                 .write_state(
                     "example",
-                    &AppState::Error(crate::config::apps::AppStateError::new(2, "failed")),
+                    &AppState::Error(crate::schema::apps::AppStateError::new(2, "failed")),
                 )
                 .unwrap();
         } else {

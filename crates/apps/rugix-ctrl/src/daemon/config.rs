@@ -8,10 +8,10 @@ use std::path::PathBuf;
 use reportify::ResultExt;
 use reportify::bail;
 
-use crate::config::daemon::DaemonConfig;
-use crate::config::daemon::DaemonFeatureInfo;
-use crate::config::daemon::DaemonInfo;
-use crate::error::SystemResult;
+use crate::error::CtrlResult;
+use crate::schema::daemon::DaemonConfig;
+use crate::schema::daemon::DaemonFeatureInfo;
+use crate::schema::daemon::DaemonInfo;
 
 const DAEMON_CONFIG_PATH: &str = "/etc/rugix/daemon.toml";
 const DEFAULT_SOCKET_PATH: &str = "/run/rugix/ctrl.sock";
@@ -49,11 +49,11 @@ impl DaemonSettings {
     }
 }
 
-pub(crate) fn load_daemon_settings() -> SystemResult<DaemonSettings> {
+pub(crate) fn load_daemon_settings() -> CtrlResult<DaemonSettings> {
     load_daemon_settings_from(Path::new(DAEMON_CONFIG_PATH))
 }
 
-fn load_daemon_settings_from(path: &Path) -> SystemResult<DaemonSettings> {
+fn load_daemon_settings_from(path: &Path) -> CtrlResult<DaemonSettings> {
     let config = match fs::read_to_string(path) {
         Ok(contents) => toml::from_str(&contents)
             .whatever("unable to parse daemon configuration")
@@ -68,7 +68,7 @@ fn load_daemon_settings_from(path: &Path) -> SystemResult<DaemonSettings> {
     resolve_daemon_settings(config)
 }
 
-fn resolve_daemon_settings(config: DaemonConfig) -> SystemResult<DaemonSettings> {
+fn resolve_daemon_settings(config: DaemonConfig) -> CtrlResult<DaemonSettings> {
     let max_control_frame_size = config
         .max_control_frame_size
         .unwrap_or(DEFAULT_MAX_CONTROL_FRAME_SIZE);
@@ -97,7 +97,7 @@ fn resolve_daemon_settings(config: DaemonConfig) -> SystemResult<DaemonSettings>
 #[cfg(test)]
 mod tests {
     use super::resolve_daemon_settings;
-    use crate::config::daemon::DaemonConfig;
+    use crate::schema::daemon::DaemonConfig;
 
     #[test]
     fn privileged_features_and_insecure_options_are_disabled_by_default() {

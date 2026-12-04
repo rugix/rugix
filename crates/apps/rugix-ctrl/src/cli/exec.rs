@@ -10,14 +10,10 @@ use rugix_cli::widgets::ProgressSpinner;
 use rugix_cli::widgets::Widget;
 use tracing::warn;
 
-use crate::config::events::AppActivationResultEvent;
-use crate::config::events::CompatibilityCheckSkippedEvent;
-use crate::config::events::Event;
-use crate::config::events::UpdateProgressEvent;
 use crate::config::load_ctrl_config;
 use crate::daemon::DaemonOperation;
 use crate::daemon::client::DaemonClient;
-use crate::error::SystemResult;
+use crate::error::CtrlResult;
 use crate::operations::EventSink;
 use crate::operations::NoEvent;
 use crate::operations::Operation;
@@ -25,8 +21,12 @@ use crate::operations::apps::AppLifecycleEvent;
 use crate::operations::install::BundleInstallEvent;
 use crate::operations::install::ProgressCursors;
 use crate::operations::local::LocalExecutor;
+use crate::schema::events::AppActivationResultEvent;
+use crate::schema::events::CompatibilityCheckSkippedEvent;
+use crate::schema::events::Event;
+use crate::schema::events::UpdateProgressEvent;
 
-pub(crate) fn execute_operation<O>(operation: O, input: O::Input) -> SystemResult<O::Output>
+pub(crate) fn execute_operation<O>(operation: O, input: O::Input) -> CtrlResult<O::Output>
 where
     O: Operation + DaemonOperation,
     O::Input: Send,

@@ -9,23 +9,22 @@ use tracing::error;
 use tracing::info;
 use tracing::warn;
 
-use crate::apps::logs::LogQuery;
-use crate::apps::manager::AppManager;
-use crate::config::apps::AppConfiguration;
-use crate::config::apps::AppState;
-use crate::config::output::AppConfigurationSetOutput;
-use crate::config::output::AppGcAppOutput;
-use crate::config::output::AppInfoOutput;
-use crate::config::output::AppListEntryOutput;
-use crate::config::output::AppLogRecord;
-use crate::config::output::ComponentsCheckOutput;
-use crate::config::output::GenerationInfoOutput;
-use crate::error::SystemResult;
-
 use super::EventSink;
 use super::NoEvent;
 use super::Operation;
 use super::local::ExecutionContext;
+use crate::apps::logs::LogQuery;
+use crate::apps::manager::AppManager;
+use crate::error::CtrlResult;
+use crate::schema::apps::AppConfiguration;
+use crate::schema::apps::AppState;
+use crate::schema::output::AppConfigurationSetOutput;
+use crate::schema::output::AppGcAppOutput;
+use crate::schema::output::AppInfoOutput;
+use crate::schema::output::AppListEntryOutput;
+use crate::schema::output::AppLogRecord;
+use crate::schema::output::ComponentsCheckOutput;
+use crate::schema::output::GenerationInfoOutput;
 
 /// List installed applications.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -41,7 +40,7 @@ impl Operation for ListApps {
         context: &ExecutionContext<'_>,
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
-    ) -> SystemResult<Self::Output> {
+    ) -> CtrlResult<Self::Output> {
         context.with_app_manager(list_apps)
     }
 }
@@ -68,7 +67,7 @@ impl Operation for QueryAppConfiguration {
         context: &ExecutionContext<'_>,
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
-    ) -> SystemResult<Self::Output> {
+    ) -> CtrlResult<Self::Output> {
         context.with_app_manager(|manager| {
             let _lock = manager
                 .lock_app(&self.name)
@@ -97,7 +96,7 @@ impl Operation for QueryAppConfigurationSchema {
         context: &ExecutionContext<'_>,
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
-    ) -> SystemResult<Self::Output> {
+    ) -> CtrlResult<Self::Output> {
         context.with_app_manager(|manager| {
             let _lock = manager
                 .lock_app(&self.name)
@@ -126,7 +125,7 @@ impl Operation for SetAppConfiguration {
         context: &ExecutionContext<'_>,
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
-    ) -> SystemResult<Self::Output> {
+    ) -> CtrlResult<Self::Output> {
         context.with_app_manager(|manager| {
             let lock = manager
                 .lock_app(&self.name)
@@ -149,7 +148,7 @@ impl Operation for QueryApp {
         context: &ExecutionContext<'_>,
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
-    ) -> SystemResult<Self::Output> {
+    ) -> CtrlResult<Self::Output> {
         context.with_app_manager(|manager| query_app(manager, self.name))
     }
 }
@@ -171,7 +170,7 @@ impl Operation for QueryAppLogs {
         context: &ExecutionContext<'_>,
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
-    ) -> SystemResult<Self::Output> {
+    ) -> CtrlResult<Self::Output> {
         context.with_app_manager(|manager| {
             manager
                 .read_logs(&self.name, &self.query)
@@ -199,7 +198,7 @@ impl Operation for ActivateApp {
         context: &ExecutionContext<'_>,
         _input: Self::Input,
         events: &mut dyn EventSink<Self::Event>,
-    ) -> SystemResult<Self::Output> {
+    ) -> CtrlResult<Self::Output> {
         context.with_app_manager(|manager| {
             activate_app(
                 manager,
@@ -230,7 +229,7 @@ impl Operation for DeactivateApp {
         context: &ExecutionContext<'_>,
         _input: Self::Input,
         events: &mut dyn EventSink<Self::Event>,
-    ) -> SystemResult<Self::Output> {
+    ) -> CtrlResult<Self::Output> {
         context.with_app_manager(|manager| {
             deactivate_app(manager, &self.name, self.skip_compatibility_check, events)
         })
@@ -253,7 +252,7 @@ impl Operation for StartApp {
         context: &ExecutionContext<'_>,
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
-    ) -> SystemResult<Self::Output> {
+    ) -> CtrlResult<Self::Output> {
         context.with_app_manager(|manager| start_app(manager, &self.name))
     }
 }
@@ -274,7 +273,7 @@ impl Operation for StopApp {
         context: &ExecutionContext<'_>,
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
-    ) -> SystemResult<Self::Output> {
+    ) -> CtrlResult<Self::Output> {
         context.with_app_manager(|manager| stop_app(manager, &self.name))
     }
 }
@@ -296,7 +295,7 @@ impl Operation for RollbackApp {
         context: &ExecutionContext<'_>,
         _input: Self::Input,
         events: &mut dyn EventSink<Self::Event>,
-    ) -> SystemResult<Self::Output> {
+    ) -> CtrlResult<Self::Output> {
         context.with_app_manager(|manager| {
             rollback_app(manager, &self.name, self.skip_compatibility_check, events)
         })
@@ -320,7 +319,7 @@ impl Operation for RemoveApp {
         context: &ExecutionContext<'_>,
         _input: Self::Input,
         events: &mut dyn EventSink<Self::Event>,
-    ) -> SystemResult<Self::Output> {
+    ) -> CtrlResult<Self::Output> {
         context.with_app_manager(|manager| {
             remove_app(manager, &self.name, self.skip_compatibility_check, events)
         })
@@ -344,7 +343,7 @@ impl Operation for GarbageCollectApps {
         context: &ExecutionContext<'_>,
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
-    ) -> SystemResult<Self::Output> {
+    ) -> CtrlResult<Self::Output> {
         context.with_app_manager(|manager| garbage_collect_apps(manager, self.name, self.keep))
     }
 }
@@ -365,7 +364,7 @@ pub enum AppLifecycleEvent {
     },
 }
 
-fn list_apps(manager: &AppManager) -> SystemResult<IndexMap<String, AppListEntryOutput>> {
+fn list_apps(manager: &AppManager) -> CtrlResult<IndexMap<String, AppListEntryOutput>> {
     let apps = manager.list_apps().whatever("unable to list apps")?;
     let entries = apps
         .iter()
@@ -396,7 +395,7 @@ fn list_apps(manager: &AppManager) -> SystemResult<IndexMap<String, AppListEntry
     Ok(entries)
 }
 
-fn query_app(manager: &AppManager, app: String) -> SystemResult<AppInfoOutput> {
+fn query_app(manager: &AppManager, app: String) -> CtrlResult<AppInfoOutput> {
     let status = resolve_app_status(manager.app_status(&app).ok());
     let generations = manager
         .list_generations(&app)
@@ -454,7 +453,7 @@ fn read_orchestrator(manager: &AppManager, app: &str, generation: Option<u64>) -
 ///
 /// `AppManager::list_generations` synthesizes metadata with an empty timestamp for a
 /// generation whose `generation.json` is missing or unreadable.
-fn created_at(generation: &crate::config::apps::AppGeneration) -> Option<String> {
+fn created_at(generation: &crate::schema::apps::AppGeneration) -> Option<String> {
     Some(generation.created_at.clone())
         .filter(|created_at| !created_at.is_empty())
         .map(Into::into)
@@ -467,7 +466,7 @@ fn activate_app(
     configuration: Option<&AppConfiguration>,
     skip_compatibility_check: bool,
     events: &mut dyn EventSink<AppLifecycleEvent>,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     let lock = manager.lock_app(&app).whatever("unable to lock app")?;
     let generation = match generation {
         Some(generation) => generation,
@@ -509,7 +508,7 @@ fn deactivate_app(
     app: &str,
     skip_compatibility_check: bool,
     events: &mut dyn EventSink<AppLifecycleEvent>,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     let lock = manager.lock_app(app).whatever("unable to lock app")?;
     if skip_compatibility_check {
         warn!("skipping app compatibility check");
@@ -521,14 +520,14 @@ fn deactivate_app(
         .whatever("unable to deactivate app")
 }
 
-fn start_app(manager: &AppManager, app: &str) -> SystemResult<()> {
+fn start_app(manager: &AppManager, app: &str) -> CtrlResult<()> {
     let lock = manager.lock_app(app).whatever("unable to lock app")?;
     manager
         .start_app(&lock)
         .whatever("unable to start app workload")
 }
 
-fn stop_app(manager: &AppManager, app: &str) -> SystemResult<()> {
+fn stop_app(manager: &AppManager, app: &str) -> CtrlResult<()> {
     let lock = manager.lock_app(app).whatever("unable to lock app")?;
     manager
         .stop_app(&lock)
@@ -540,7 +539,7 @@ fn rollback_app(
     app: &str,
     skip_compatibility_check: bool,
     events: &mut dyn EventSink<AppLifecycleEvent>,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     let lock = manager.lock_app(app).whatever("unable to lock app")?;
     if skip_compatibility_check {
         warn!("skipping app compatibility check");
@@ -558,7 +557,7 @@ fn remove_app(
     app: &str,
     skip_compatibility_check: bool,
     events: &mut dyn EventSink<AppLifecycleEvent>,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     let lock = manager.lock_app(app).whatever("unable to lock app")?;
     if skip_compatibility_check {
         warn!("skipping app compatibility check");
@@ -577,7 +576,7 @@ fn garbage_collect_apps(
     manager: &AppManager,
     app: Option<String>,
     keep: usize,
-) -> SystemResult<IndexMap<String, AppGcAppOutput>> {
+) -> CtrlResult<IndexMap<String, AppGcAppOutput>> {
     let app_names = match app {
         Some(name) => vec![name],
         None => manager.list_apps().whatever("unable to list apps")?,
@@ -609,7 +608,7 @@ fn check_app_generation_compatibility(
     app: &str,
     generation: u64,
     events: &mut dyn EventSink<AppLifecycleEvent>,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     let installed = crate::components::InstalledComponents::load()
         .whatever("unable to load installed components")?;
     let component_root = manager
@@ -626,7 +625,7 @@ fn check_app_removal_compatibility(
     manager: &AppManager,
     app: &str,
     events: &mut dyn EventSink<AppLifecycleEvent>,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     if manager
         .current_generation(app)
         .whatever("unable to read app state")?
@@ -642,7 +641,7 @@ fn check_app_removal_compatibility(
 fn require_compatible_components(
     report: ComponentsCheckOutput,
     events: &mut dyn EventSink<AppLifecycleEvent>,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     if report.consistent {
         return Ok(());
     }
@@ -670,9 +669,9 @@ fn resolve_app_status(
 #[cfg(test)]
 mod tests {
     use super::app_activation_outcome;
-    use crate::config::apps::AppState;
-    use crate::config::apps::AppStateActive;
-    use crate::config::apps::AppStateError;
+    use crate::schema::apps::AppState;
+    use crate::schema::apps::AppStateActive;
+    use crate::schema::apps::AppStateError;
 
     #[test]
     fn activation_outcomes_distinguish_rollback_states() {

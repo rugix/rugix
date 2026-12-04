@@ -40,9 +40,9 @@ use super::require_compatible_components;
 use super::run_compatibility_check;
 use crate::apps::files::GenerationFiles;
 use crate::apps::manager::AppManager;
-use crate::config::config::Config;
-use crate::error::SystemResult;
+use crate::error::CtrlResult;
 use crate::operations::EventSink;
+use crate::schema::config::Config;
 use crate::system::payload_db;
 use crate::system::payload_db::BlockProvider;
 
@@ -52,7 +52,7 @@ pub(crate) fn install_payloads(
     mut bundle_reader: BundleReader,
     options: &BundleInstallOptions,
     events: &mut dyn EventSink<BundleInstallEvent>,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     let app_name = validate_app_bundle_header(bundle_reader.header())?;
 
     let bundle_components = bundle_reader.header().components.clone();
@@ -162,7 +162,7 @@ pub(crate) fn install_payloads(
     app_manager
         .write_generation_metadata(
             &generation_dir,
-            &crate::config::apps::AppGeneration::new(
+            &crate::schema::apps::AppGeneration::new(
                 generation,
                 jiff::Timestamp::now().to_string(),
             )
@@ -210,7 +210,7 @@ fn install_app_file(
     mode: Option<u32>,
     store: bool,
     payload: PayloadReader<'_>,
-) -> SystemResult<payload_db::PayloadState> {
+) -> CtrlResult<payload_db::PayloadState> {
     ensure_no_symlink_components(generation.dir, payload_path)
         .whatever("app-file path contains a symbolic link")?;
     let file_path = generation.dir.join(payload_path);
@@ -342,7 +342,7 @@ fn app_file_block_provider(
     generation: &NewGeneration<'_>,
     payload_path: &ValidatedRelativePath,
     payload: &PayloadReader<'_>,
-) -> SystemResult<Option<BlockProvider>> {
+) -> CtrlResult<Option<BlockProvider>> {
     let Some(block_encoding) = payload.header().block_encoding.as_ref() else {
         return Ok(None);
     };
@@ -403,7 +403,7 @@ fn find_delta_source(
     generation: &NewGeneration<'_>,
     payload_path: &ValidatedRelativePath,
     input_hashes: &[HashDigest],
-) -> SystemResult<DeltaSource> {
+) -> CtrlResult<DeltaSource> {
     let store = generation.manager.store();
     for old_generation in generation
         .manager
@@ -455,7 +455,7 @@ fn apply_xdelta<W: Write + Send>(
     source: &Path,
     output: &mut W,
     block_provider: Option<&dyn StoredBlockProvider>,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     let (mut patch_reader, patch_writer) =
         std::io::pipe().whatever("unable to create pipe for delta payload")?;
     let mut progress = |_source: &_| {};
@@ -479,7 +479,7 @@ fn check_app_bundle_compatibility(
     bundle_reader: &BundleReader,
     app_name: &str,
     events: &mut dyn EventSink<BundleInstallEvent>,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     let bundle_components = bundle_reader.header().components.as_ref();
     enforce_bundle_component_policy(config, bundle_components.is_some(), "app")?;
     if bundle_components.is_none() {
@@ -505,7 +505,7 @@ struct AppPayloadDelivery<'a> {
 }
 
 /// Validate an app bundle header and return the app it installs.
-fn validate_app_bundle_header(header: &format::BundleHeader) -> SystemResult<String> {
+fn validate_app_bundle_header(header: &format::BundleHeader) -> CtrlResult<String> {
     for (payload_idx, entry) in header.payload_index.iter().enumerate() {
         if entry
             .type_app_file
@@ -535,7 +535,7 @@ fn validate_app_bundle_header(header: &format::BundleHeader) -> SystemResult<Str
 }
 
 /// Validate every app payload delivery and return the app the bundle installs.
-fn validate_app_deliveries<'a>(deliveries: &[AppPayloadDelivery<'a>]) -> SystemResult<&'a str> {
+fn validate_app_deliveries<'a>(deliveries: &[AppPayloadDelivery<'a>]) -> CtrlResult<&'a str> {
     if deliveries.is_empty() {
         bail!("app bundle does not contain any payloads");
     }
@@ -579,7 +579,7 @@ fn validate_app_deliveries<'a>(deliveries: &[AppPayloadDelivery<'a>]) -> SystemR
     Ok(installed_app.expect("a bundle with payloads always names an app"))
 }
 
-fn validate_app_archive(file: File) -> SystemResult<()> {
+fn validate_app_archive(file: File) -> CtrlResult<()> {
     let mut archive = tar::Archive::new(file);
     let mut paths = Vec::new();
     let mut link_paths = HashSet::new();
@@ -650,7 +650,7 @@ mod tests {
     use super::validate_app_deliveries;
     use crate::apps::files::GenerationFiles;
     use crate::apps::manager::AppManager;
-    use crate::config::apps::AppsConfig;
+    use crate::schema::apps::AppsConfig;
     use crate::system::payload_db::PayloadState;
 
     /// Verifies that a stored file of an earlier generation is copied out of the store

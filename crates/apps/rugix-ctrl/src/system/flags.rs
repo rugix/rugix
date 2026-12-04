@@ -7,7 +7,7 @@ use reportify::ResultExt;
 use serde::Deserialize;
 use serde::Serialize;
 
-use crate::error::SystemResult;
+use crate::error::CtrlResult;
 
 pub static DEFERRED_SPARE_REBOOT_FLAG: &str = "/run/rugix/mounts/data/.rugix/deferred-reboot-spare";
 
@@ -18,20 +18,20 @@ struct DeferredRebootTarget {
     boot_group: String,
 }
 
-pub fn set_flag(path: impl AsRef<Path>) -> SystemResult<()> {
+pub fn set_flag(path: impl AsRef<Path>) -> CtrlResult<()> {
     set_flag_data(path, &[])
 }
 
-pub(crate) fn set_flag_data(path: impl AsRef<Path>, data: &[u8]) -> SystemResult<()> {
+pub(crate) fn set_flag_data(path: impl AsRef<Path>, data: &[u8]) -> CtrlResult<()> {
     let path = path.as_ref();
     rugix_fs::fsutils::atomic_write(path, data).whatever("unable to set flag")
 }
 
-pub fn set_deferred_reboot_target(boot_group: &str) -> SystemResult<()> {
+pub fn set_deferred_reboot_target(boot_group: &str) -> CtrlResult<()> {
     set_deferred_reboot_target_at(Path::new(DEFERRED_SPARE_REBOOT_FLAG), boot_group)
 }
 
-fn set_deferred_reboot_target_at(path: &Path, boot_group: &str) -> SystemResult<()> {
+fn set_deferred_reboot_target_at(path: &Path, boot_group: &str) -> CtrlResult<()> {
     let data = serde_json::to_vec(&DeferredRebootTarget {
         version: 1,
         boot_group: boot_group.to_owned(),
@@ -41,11 +41,11 @@ fn set_deferred_reboot_target_at(path: &Path, boot_group: &str) -> SystemResult<
 }
 
 /// Read the recorded target. `None` denotes a legacy empty marker.
-pub fn read_deferred_reboot_target() -> SystemResult<Option<String>> {
+pub fn read_deferred_reboot_target() -> CtrlResult<Option<String>> {
     read_deferred_reboot_target_at(Path::new(DEFERRED_SPARE_REBOOT_FLAG))
 }
 
-fn read_deferred_reboot_target_at(path: &Path) -> SystemResult<Option<String>> {
+fn read_deferred_reboot_target_at(path: &Path) -> CtrlResult<Option<String>> {
     let data = fs::read(path).whatever("unable to read deferred reboot target")?;
     if data.is_empty() {
         return Ok(None);
@@ -61,7 +61,7 @@ fn read_deferred_reboot_target_at(path: &Path) -> SystemResult<Option<String>> {
     Ok(Some(target.boot_group))
 }
 
-pub fn clear_flag(path: impl AsRef<Path>) -> SystemResult<()> {
+pub fn clear_flag(path: impl AsRef<Path>) -> CtrlResult<()> {
     let path = path.as_ref();
     match fs::remove_file(path) {
         Ok(()) => {

@@ -4,12 +4,12 @@
 //! abstract interface. A wire layer can serialize those values while remaining
 //! responsible for operation selection, framing, and streamed input.
 
-use self::local::ExecutionContext;
 use serde::Deserialize;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::error::SystemResult;
+use self::local::ExecutionContext;
+use crate::error::CtrlResult;
 
 pub mod apps;
 pub mod install;
@@ -32,7 +32,7 @@ pub trait Operation: Serialize + DeserializeOwned {
         context: &ExecutionContext<'_>,
         input: Self::Input,
         events: &mut dyn EventSink<Self::Event>,
-    ) -> SystemResult<Self::Output>;
+    ) -> CtrlResult<Self::Output>;
 }
 
 /// Receives events of a specific type.

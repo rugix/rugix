@@ -5,14 +5,14 @@ use crate::cli::args::UpdateRebootType;
 use crate::cli::exec::execute_operation;
 use crate::cli::source::read_explicit_root_certificate;
 use crate::cli::source::resolve_cli_bundle_source;
-use crate::error::SystemResult;
+use crate::error::CtrlResult;
 use crate::operations::install::BundleInstallOptions;
 use crate::operations::install::InstallBundle;
 use crate::operations::install::InstallTarget;
 use crate::operations::install::SystemRebootMode;
 
 /// Run a `update` subcommand.
-pub(crate) fn run(update_cmd: &UpdateCommand) -> SystemResult<()> {
+pub(crate) fn run(update_cmd: &UpdateCommand) -> CtrlResult<()> {
     match update_cmd {
         UpdateCommand::Install {
             bundle,

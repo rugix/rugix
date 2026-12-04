@@ -2,7 +2,7 @@
 
 use reportify::bail;
 
-use crate::error::SystemResult;
+use crate::error::CtrlResult;
 
 pub(crate) mod client;
 mod config;
@@ -14,7 +14,7 @@ pub(crate) use config::load_daemon_settings;
 pub(crate) use protocol::DaemonOperation;
 
 /// Run the privileged operation daemon in the foreground.
-pub(crate) fn run() -> SystemResult<()> {
+pub(crate) fn run() -> CtrlResult<()> {
     if !is_privileged() {
         bail!("the Rugix Ctrl daemon must run as root");
     }

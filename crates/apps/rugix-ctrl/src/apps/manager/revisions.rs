@@ -9,17 +9,16 @@ use reportify::ResultExt;
 use tracing::info;
 use tracing::warn;
 
-use crate::apps::AppsResult;
-use crate::apps::configuration;
-use crate::apps::manifest;
-use crate::config::apps::AppConfiguration;
-use crate::config::apps::AppConfigurationState;
-use crate::config::apps::AppState;
-
 use super::AppDeployment;
 use super::AppLock;
 use super::AppManager;
 use super::validate_app_name;
+use crate::apps::AppsResult;
+use crate::apps::configuration;
+use crate::apps::manifest;
+use crate::schema::apps::AppConfiguration;
+use crate::schema::apps::AppConfigurationState;
+use crate::schema::apps::AppState;
 
 impl AppManager {
     /// Read configuration state, defaulting to an empty state if absent.

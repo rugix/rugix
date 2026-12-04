@@ -4,14 +4,13 @@ use std::path::Path;
 
 use rugix_bundle::manifest::AppManifest;
 
-use crate::config::apps::AppConfiguration;
-
 use super::AppsResult;
 use super::files::GenerationFiles;
 use super::logs::LogQuery;
 use super::logs::LogSource;
-pub use crate::config::apps::AppStatus;
-pub use crate::config::apps::AppStatusMessage;
+use crate::schema::apps::AppConfiguration;
+pub use crate::schema::apps::AppStatus;
+pub use crate::schema::apps::AppStatusMessage;
 
 mod binary;
 mod docker_compose;

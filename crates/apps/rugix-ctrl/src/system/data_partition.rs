@@ -4,7 +4,7 @@
 //! per-boot `mount`, and `wipe` for cryptographic factory reset. The trait
 //! is parallel to [`BootFlow`](crate::system::boot_flows::BootFlow) — multiple
 //! in-tree implementations live alongside each other and the active one is
-//! resolved from [`SystemConfig`](crate::config::system::SystemConfig).
+//! resolved from [`SystemConfig`](crate::schema::system::SystemConfig).
 
 use std::path::Path;
 use std::path::PathBuf;
@@ -18,13 +18,13 @@ use xscript::Run;
 use xscript::cmd_os;
 use xscript::run;
 
-use crate::config::system::CustomDataPartitionDriverConfig;
-use crate::config::system::DataPartitionDriverConfig;
-use crate::config::system::Luks2PassphraseDriverConfig;
-use crate::config::system::Luks2Tpm2DriverConfig;
-use crate::config::system::PartitionConfig;
-use crate::config::system::PlaintextExt4DriverConfig;
-use crate::error::SystemResult;
+use crate::error::CtrlResult;
+use crate::schema::system::CustomDataPartitionDriverConfig;
+use crate::schema::system::DataPartitionDriverConfig;
+use crate::schema::system::Luks2PassphraseDriverConfig;
+use crate::schema::system::Luks2Tpm2DriverConfig;
+use crate::schema::system::PartitionConfig;
+use crate::schema::system::PlaintextExt4DriverConfig;
 
 const DEFAULT_LABEL: &str = "data";
 const DEFAULT_MAPPER_NAME: &str = "rugix-data";
@@ -32,16 +32,16 @@ const DEFAULT_MAPPER_NAME: &str = "rugix-data";
 /// Lifecycle hooks for a data partition.
 pub trait DataPartitionDriver {
     /// Initialise a fresh partition (encryption layer + filesystem).
-    fn format(&self, ctx: &DriverContext) -> SystemResult<()>;
+    fn format(&self, ctx: &DriverContext) -> CtrlResult<()>;
 
     /// Make the partition available at the configured mount point.
-    fn mount(&self, ctx: &DriverContext) -> SystemResult<()>;
+    fn mount(&self, ctx: &DriverContext) -> CtrlResult<()>;
 
     /// Render existing partition contents unrecoverable and leave the
     /// partition in a fresh, mountable state. For encrypting drivers this
     /// rotates the master key (so the previous ciphertext is permanently
     /// undecryptable); for plaintext drivers it discards and reformats.
-    fn wipe(&self, ctx: &DriverContext) -> SystemResult<()>;
+    fn wipe(&self, ctx: &DriverContext) -> CtrlResult<()>;
 }
 
 /// Inputs threaded through to driver lifecycle calls.
@@ -114,17 +114,17 @@ impl Default for PlaintextExt4Driver {
 }
 
 impl DataPartitionDriver for PlaintextExt4Driver {
-    fn format(&self, ctx: &DriverContext) -> SystemResult<()> {
+    fn format(&self, ctx: &DriverContext) -> CtrlResult<()> {
         mkfs_ext4(&ctx.device, &self.label, &self.additional_options)
             .whatever("unable to create Ext4 filesystem on data partition")
     }
 
-    fn mount(&self, ctx: &DriverContext) -> SystemResult<()> {
+    fn mount(&self, ctx: &DriverContext) -> CtrlResult<()> {
         fsck_best_effort(&ctx.device);
         mount_noatime(&ctx.device, &ctx.mount_point)
     }
 
-    fn wipe(&self, ctx: &DriverContext) -> SystemResult<()> {
+    fn wipe(&self, ctx: &DriverContext) -> CtrlResult<()> {
         // Best-effort discard so the FTL can drop blocks on hardware that
         // supports TRIM; non-fatal otherwise. The reformat below is what
         // actually makes the partition usable again.
@@ -166,7 +166,7 @@ impl Luks2PassphraseDriver {
 }
 
 impl DataPartitionDriver for Luks2PassphraseDriver {
-    fn format(&self, ctx: &DriverContext) -> SystemResult<()> {
+    fn format(&self, ctx: &DriverContext) -> CtrlResult<()> {
         require_passphrase(self.passphrase_path())?;
         ensure_dm_module();
         info!("luks2-passphrase: formatting {:?}", ctx.device);
@@ -188,7 +188,7 @@ impl DataPartitionDriver for Luks2PassphraseDriver {
         Ok(())
     }
 
-    fn mount(&self, ctx: &DriverContext) -> SystemResult<()> {
+    fn mount(&self, ctx: &DriverContext) -> CtrlResult<()> {
         require_passphrase(self.passphrase_path())?;
         ensure_dm_module();
         let mapper = mapper_device(self.mapper_name());
@@ -199,7 +199,7 @@ impl DataPartitionDriver for Luks2PassphraseDriver {
         mount_noatime(&mapper, &ctx.mount_point)
     }
 
-    fn wipe(&self, ctx: &DriverContext) -> SystemResult<()> {
+    fn wipe(&self, ctx: &DriverContext) -> CtrlResult<()> {
         ensure_dm_module();
         cryptsetup_erase(&ctx.device)?;
         self.format(ctx)
@@ -253,7 +253,7 @@ impl Luks2Tpm2Driver {
 }
 
 impl DataPartitionDriver for Luks2Tpm2Driver {
-    fn format(&self, ctx: &DriverContext) -> SystemResult<()> {
+    fn format(&self, ctx: &DriverContext) -> CtrlResult<()> {
         ensure_dm_module();
         info!("luks2-tpm2: formatting {:?}", ctx.device);
 
@@ -313,7 +313,7 @@ impl DataPartitionDriver for Luks2Tpm2Driver {
         Ok(())
     }
 
-    fn mount(&self, ctx: &DriverContext) -> SystemResult<()> {
+    fn mount(&self, ctx: &DriverContext) -> CtrlResult<()> {
         ensure_dm_module();
         let mapper = mapper_device(self.mapper_name());
         if !mapper.exists() {
@@ -323,7 +323,7 @@ impl DataPartitionDriver for Luks2Tpm2Driver {
         mount_noatime(&mapper, &ctx.mount_point)
     }
 
-    fn wipe(&self, ctx: &DriverContext) -> SystemResult<()> {
+    fn wipe(&self, ctx: &DriverContext) -> CtrlResult<()> {
         ensure_dm_module();
         cryptsetup_erase(&ctx.device)?;
         self.format(ctx)
@@ -347,11 +347,11 @@ impl LegacyMountScriptDriver {
 }
 
 impl DataPartitionDriver for LegacyMountScriptDriver {
-    fn format(&self, ctx: &DriverContext) -> SystemResult<()> {
+    fn format(&self, ctx: &DriverContext) -> CtrlResult<()> {
         self.plaintext.format(ctx)
     }
 
-    fn mount(&self, ctx: &DriverContext) -> SystemResult<()> {
+    fn mount(&self, ctx: &DriverContext) -> CtrlResult<()> {
         let mut cmd = cmd_os!(&self.script, &ctx.mount_point);
         cmd.add_arg(&ctx.device);
         ParentEnv
@@ -360,7 +360,7 @@ impl DataPartitionDriver for LegacyMountScriptDriver {
         Ok(())
     }
 
-    fn wipe(&self, ctx: &DriverContext) -> SystemResult<()> {
+    fn wipe(&self, ctx: &DriverContext) -> CtrlResult<()> {
         self.plaintext.wipe(ctx)
     }
 }
@@ -375,12 +375,7 @@ impl CustomDriver {
         Self { config }
     }
 
-    fn run_script(
-        &self,
-        script: &str,
-        ctx: &DriverContext,
-        kind: &'static str,
-    ) -> SystemResult<()> {
+    fn run_script(&self, script: &str, ctx: &DriverContext, kind: &'static str) -> CtrlResult<()> {
         let cmd = cmd_os!(script, &ctx.device, &ctx.mount_point)
             .with_var("RUGIX_DATA_DEVICE", ctx.device.as_os_str())
             .with_var("RUGIX_DATA_MOUNT_POINT", ctx.mount_point.as_os_str());
@@ -393,18 +388,18 @@ impl CustomDriver {
 }
 
 impl DataPartitionDriver for CustomDriver {
-    fn format(&self, ctx: &DriverContext) -> SystemResult<()> {
+    fn format(&self, ctx: &DriverContext) -> CtrlResult<()> {
         match &self.config.format_script {
             Some(script) => self.run_script(script, ctx, "format"),
             None => Ok(()),
         }
     }
 
-    fn mount(&self, ctx: &DriverContext) -> SystemResult<()> {
+    fn mount(&self, ctx: &DriverContext) -> CtrlResult<()> {
         self.run_script(&self.config.mount_script, ctx, "mount")
     }
 
-    fn wipe(&self, ctx: &DriverContext) -> SystemResult<()> {
+    fn wipe(&self, ctx: &DriverContext) -> CtrlResult<()> {
         match &self.config.wipe_script {
             Some(script) => self.run_script(script, ctx, "wipe"),
             None => Err(reportify::whatever!(
@@ -418,7 +413,7 @@ fn mapper_device(name: &str) -> PathBuf {
     Path::new("/dev/mapper").join(name)
 }
 
-fn require_passphrase(path: &Path) -> SystemResult<()> {
+fn require_passphrase(path: &Path) -> CtrlResult<()> {
     if path.exists() {
         Ok(())
     } else {
@@ -443,7 +438,7 @@ fn ensure_dm_module() {
     }
 }
 
-fn luks2_format_with_keyfile(device: &Path, key: &Path) -> SystemResult<()> {
+fn luks2_format_with_keyfile(device: &Path, key: &Path) -> CtrlResult<()> {
     let cmd = cmd_os!(
         "/usr/bin/env",
         "cryptsetup",
@@ -465,7 +460,7 @@ fn luks2_format_with_keyfile(device: &Path, key: &Path) -> SystemResult<()> {
 /// `cryptsetup` waits for udev to populate `/dev/mapper/<name>` by default;
 /// pre-init runs before udevd so we set `DM_DISABLE_UDEV=1` and create
 /// the node ourselves with `dmsetup mknodes`.
-fn cryptsetup_open_with_keyfile(device: &Path, key: &Path, mapper: &str) -> SystemResult<()> {
+fn cryptsetup_open_with_keyfile(device: &Path, key: &Path, mapper: &str) -> CtrlResult<()> {
     let cmd = cmd_os!(
         "/usr/bin/env",
         "cryptsetup",
@@ -483,7 +478,7 @@ fn cryptsetup_open_with_keyfile(device: &Path, key: &Path, mapper: &str) -> Syst
     dmsetup_mknodes()
 }
 
-fn cryptsetup_open_token_only(device: &Path, mapper: &str) -> SystemResult<()> {
+fn cryptsetup_open_token_only(device: &Path, mapper: &str) -> CtrlResult<()> {
     let cmd = cmd_os!(
         "/usr/bin/env",
         "cryptsetup",
@@ -500,14 +495,14 @@ fn cryptsetup_open_token_only(device: &Path, mapper: &str) -> SystemResult<()> {
     dmsetup_mknodes()
 }
 
-fn cryptsetup_close(mapper: &str) -> SystemResult<()> {
+fn cryptsetup_close(mapper: &str) -> CtrlResult<()> {
     let cmd =
         cmd_os!("/usr/bin/env", "cryptsetup", "close", mapper).with_var("DM_DISABLE_UDEV", "1");
     ParentEnv.run(cmd).whatever("cryptsetup close failed")?;
     Ok(())
 }
 
-fn cryptsetup_erase(device: &Path) -> SystemResult<()> {
+fn cryptsetup_erase(device: &Path) -> CtrlResult<()> {
     let cmd = cmd_os!(
         "/usr/bin/env",
         "cryptsetup",
@@ -520,7 +515,7 @@ fn cryptsetup_erase(device: &Path) -> SystemResult<()> {
     Ok(())
 }
 
-fn dmsetup_mknodes() -> SystemResult<()> {
+fn dmsetup_mknodes() -> CtrlResult<()> {
     run!(["/usr/bin/env", "dmsetup", "mknodes"])
         .whatever("dmsetup mknodes failed after cryptsetup open")?;
     Ok(())
@@ -532,7 +527,7 @@ fn fsck_best_effort(device: &Path) {
     }
 }
 
-fn mount_noatime(device: &Path, mount_point: &Path) -> SystemResult<()> {
+fn mount_noatime(device: &Path, mount_point: &Path) -> CtrlResult<()> {
     run!([
         "/usr/bin/env",
         "mount",
@@ -552,7 +547,7 @@ fn mount_noatime(device: &Path, mount_point: &Path) -> SystemResult<()> {
 /// reading directly from `/dev/hwrng` (with `/dev/urandom` as fallback).
 /// The bytes returned here only ever live as a transient passphrase that
 /// is wiped before this process exits, so degraded entropy is acceptable.
-fn read_throwaway_entropy(len: usize) -> SystemResult<Vec<u8>> {
+fn read_throwaway_entropy(len: usize) -> CtrlResult<Vec<u8>> {
     use std::io::Read;
     let mut buf = vec![0u8; len];
     for source in ["/dev/hwrng", "/dev/urandom"] {

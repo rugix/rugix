@@ -31,12 +31,12 @@ use crate::bundle::source::BundleInput;
 use crate::bundle::source::BundleSourceResult;
 use crate::bundle::source::InstallSource;
 use crate::bundle::source::with_bundle_source;
-use crate::config::apps::AppConfiguration;
-use crate::config::apps::AppOrigin;
-use crate::config::config::Config;
-use crate::config::config::SignatureKeyAlgorithm;
-use crate::config::output::ComponentsCheckOutput;
-use crate::error::SystemResult;
+use crate::error::CtrlResult;
+use crate::schema::apps::AppConfiguration;
+use crate::schema::apps::AppOrigin;
+use crate::schema::config::Config;
+use crate::schema::config::SignatureKeyAlgorithm;
+use crate::schema::output::ComponentsCheckOutput;
 use crate::system::System;
 use crate::system::boot_groups::BootGroup;
 use crate::system::boot_groups::BootGroupIdx;
@@ -61,7 +61,7 @@ impl Operation for InstallBundle {
         context: &ExecutionContext<'_>,
         input: Self::Input,
         events: &mut dyn EventSink<Self::Event>,
-    ) -> SystemResult<Self::Output> {
+    ) -> CtrlResult<Self::Output> {
         let Self {
             source,
             target,
@@ -238,7 +238,7 @@ fn install_bundle(
     options: BundleInstallOptions,
     target: ResolvedInstallTarget<'_>,
     events: &mut dyn EventSink<BundleInstallEvent>,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     let kind = match &target {
         ResolvedInstallTarget::Apps(_) => BundleKind::App,
         ResolvedInstallTarget::System { .. } => BundleKind::System,
@@ -332,7 +332,7 @@ fn install_bundle(
     }
 }
 
-fn require_update_target<T: Copy>(target: Option<T>, operation: &str) -> SystemResult<T> {
+fn require_update_target<T: Copy>(target: Option<T>, operation: &str) -> CtrlResult<T> {
     target.ok_or_else(|| whatever!("{operation} requires a target boot group"))
 }
 
@@ -431,8 +431,8 @@ fn with_verified_bundle<T>(
     input: BundleInput,
     options: &BundleInstallOptions,
     kind: BundleKind,
-    install: impl FnOnce(BundleReader) -> SystemResult<T>,
-) -> SystemResult<BundleSourceResult<T>> {
+    install: impl FnOnce(BundleReader) -> CtrlResult<T>,
+) -> CtrlResult<BundleSourceResult<T>> {
     with_bundle_source(source, input, |source, size_hint, reader_options| {
         let bundle_reader = start_verified_bundle(config, source, options, kind, reader_options)?
             .with_size_hint(size_hint);
@@ -444,8 +444,8 @@ fn run_compatibility_check(
     options: &BundleInstallOptions,
     kind: BundleKind,
     events: &mut dyn EventSink<BundleInstallEvent>,
-    check: impl FnOnce(&mut dyn EventSink<BundleInstallEvent>) -> SystemResult<()>,
-) -> SystemResult<()> {
+    check: impl FnOnce(&mut dyn EventSink<BundleInstallEvent>) -> CtrlResult<()>,
+) -> CtrlResult<()> {
     if options.skip_compatibility_check {
         report_compatibility_skip(
             kind.scope(),
@@ -461,7 +461,7 @@ fn enforce_bundle_component_policy(
     config: &Config,
     components_present: bool,
     bundle_kind: &str,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     if !components_present && requires_bundle_components(config) {
         bail!(
             "{bundle_kind} bundle does not declare required component metadata; use --skip-compatibility-check to bypass the configured policy"
@@ -485,7 +485,7 @@ fn report_compatibility_skip(
 fn require_compatible_components(
     report: ComponentsCheckOutput,
     events: &mut dyn EventSink<BundleInstallEvent>,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     if report.consistent {
         return Ok(());
     }
@@ -499,7 +499,7 @@ fn start_verified_bundle(
     options: &BundleInstallOptions,
     kind: BundleKind,
     reader_options: ReaderOptions,
-) -> SystemResult<BundleReader> {
+) -> CtrlResult<BundleReader> {
     let bundle_reader = match kind {
         BundleKind::App => {
             BundleReader::start_with_options(source, options.bundle_hash, reader_options)
@@ -575,7 +575,7 @@ fn verify_bundle_signature(
     root_certs: &[SignatureRoot<'_>],
     allowed_key_algorithms: Option<&[rugix_pki::KeyAlgorithm]>,
     bundle_reader: &BundleReader,
-) -> SystemResult<bool> {
+) -> CtrlResult<bool> {
     if root_certs.is_empty() {
         return Ok(false);
     }
@@ -589,7 +589,7 @@ fn verify_bundle_signature(
     let mut verifiers = Vec::new();
     let mut root_errors = 0usize;
     for (root_index, root_cert) in root_certs.iter().enumerate() {
-        let verifier: SystemResult<rugix_pki::CmsVerifier> = match root_cert {
+        let verifier: CtrlResult<rugix_pki::CmsVerifier> = match root_cert {
             SignatureRoot::ConfiguredPath(path) => fs::read(path)
                 .whatever("unable to read root certificate")
                 .and_then(|cert_pem| {
@@ -664,7 +664,7 @@ mod tests {
     use super::require_update_target;
     use super::requires_bundle_components;
     use super::verify_bundle_signature;
-    use crate::config::config::Config;
+    use crate::schema::config::Config;
 
     #[test]
     fn reboot_modes_without_a_target_return_command_errors() {

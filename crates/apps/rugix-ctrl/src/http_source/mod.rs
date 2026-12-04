@@ -50,7 +50,7 @@ use ureq::Body;
 use ureq::http::Response;
 use ureq::unversioned::resolver::DefaultResolver;
 
-use crate::error::SystemResult;
+use crate::error::CtrlResult;
 
 mod options;
 mod stats;
@@ -115,7 +115,7 @@ impl HttpSource {
         strategy: RangeQueryStrategy,
         retry: RetryConfig,
         options: &HttpFetchConfig,
-    ) -> SystemResult<Self> {
+    ) -> CtrlResult<Self> {
         Self::new_with_timeouts(url, strategy, retry, Duration::from_secs(60), options)
     }
 
@@ -125,7 +125,7 @@ impl HttpSource {
         retry: RetryConfig,
         timeout: Duration,
         options: &HttpFetchConfig,
-    ) -> SystemResult<Self> {
+    ) -> CtrlResult<Self> {
         if options.stall_timeout.is_zero() {
             bail!("HTTP stall timeout must be positive");
         }

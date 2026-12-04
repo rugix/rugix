@@ -8,8 +8,8 @@ use reportify::ResultExt;
 use rugix_store::Store;
 use tracing::warn;
 
-use crate::config::state::StateConfig;
-use crate::error::SystemResult;
+use crate::error::CtrlResult;
+use crate::schema::state::StateConfig;
 use crate::system::boot_groups::BootGroup;
 use crate::system::flags::clear_flag;
 use crate::system::flags::set_flag_data;
@@ -56,7 +56,7 @@ pub fn open_store() -> Store {
 }
 
 /// Loads the state configuration from the provided directory.
-pub fn load_state_config() -> SystemResult<StateConfig> {
+pub fn load_state_config() -> CtrlResult<StateConfig> {
     let mut combined = StateConfig::new();
 
     if let Ok(state) = fs::read_to_string(STATE_CONFIG_PATH) {
@@ -80,11 +80,11 @@ pub fn load_state_config() -> SystemResult<StateConfig> {
     Ok(combined)
 }
 
-pub(crate) fn create_state_runtime_directory() -> SystemResult<()> {
+pub(crate) fn create_state_runtime_directory() -> CtrlResult<()> {
     fs::create_dir_all(STATE_RUNTIME_DIR).whatever("unable to create Rugix state runtime directory")
 }
 
-pub(crate) fn set_state_flag(name: &str, value: Option<&str>) -> SystemResult<()> {
+pub(crate) fn set_state_flag(name: &str, value: Option<&str>) -> CtrlResult<()> {
     set_flag_data(
         Path::new(STATE_RUNTIME_DIR).join(name),
         value.unwrap_or_default().as_bytes(),
@@ -93,7 +93,7 @@ pub(crate) fn set_state_flag(name: &str, value: Option<&str>) -> SystemResult<()
     .field("name", name.to_owned())
 }
 
-pub(crate) fn clear_state_flag(name: &str) -> SystemResult<()> {
+pub(crate) fn clear_state_flag(name: &str) -> CtrlResult<()> {
     clear_flag(Path::new(STATE_RUNTIME_DIR).join(name))
         .whatever("unable to clear state flag")
         .field("name", name.to_owned())

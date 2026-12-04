@@ -20,7 +20,7 @@ use rugix_store::StoreBlockProvider;
 use si_crypto_hashes::HashAlgorithm;
 use tracing::warn;
 
-use crate::error::SystemResult;
+use crate::error::CtrlResult;
 use crate::system::slot_state::SlotState;
 
 /// State of an installed payload (hashes, size, timestamp).
@@ -77,7 +77,7 @@ impl BlockProvider {
         }
     }
 
-    pub fn add_slot(&mut self, slot_name: &str, slot_file: PathBuf) -> SystemResult<()> {
+    pub fn add_slot(&mut self, slot_name: &str, slot_file: PathBuf) -> CtrlResult<()> {
         self.add_indices(&get_stored_indices(slot_name)?, slot_file)
     }
 
@@ -85,7 +85,7 @@ impl BlockProvider {
         &mut self,
         indices: &[StoredBlockIndex],
         data_file: PathBuf,
-    ) -> SystemResult<()> {
+    ) -> CtrlResult<()> {
         for index in indices {
             if index.hash_algorithm != self.hash_algorithm {
                 continue;
@@ -152,7 +152,7 @@ impl StoredBlockProvider for BlockProvider {
     }
 }
 
-pub fn erase(slot_name: &str) -> SystemResult<()> {
+pub fn erase(slot_name: &str) -> CtrlResult<()> {
     std::fs::remove_dir_all(db_dir().join(slot_name)).or_else(|error| match error.kind() {
         std::io::ErrorKind::NotFound => Ok(()),
         _ => Err(whatever!("unable to erase slot metadata")),
@@ -160,7 +160,7 @@ pub fn erase(slot_name: &str) -> SystemResult<()> {
 }
 
 /// Store a block index included with an installed payload.
-pub fn store_index(slot_name: &str, block_index: &BlockIndex) -> SystemResult<()> {
+pub fn store_index(slot_name: &str, block_index: &BlockIndex) -> CtrlResult<()> {
     store_index_in(db_dir(), slot_name, block_index)
 }
 
@@ -170,7 +170,7 @@ pub fn add_index(
     slot_file: &Path,
     chunker_algorithm: &ChunkerAlgorithm,
     hash_algorithm: &HashAlgorithm,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     add_index_in(
         db_dir(),
         slot_name,
@@ -186,7 +186,7 @@ pub fn ensure_index(
     slot_file: &Path,
     chunker_algorithm: &ChunkerAlgorithm,
     hash_algorithm: &HashAlgorithm,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     ensure_index_in(
         db_dir(),
         slot_name,
@@ -197,7 +197,7 @@ pub fn ensure_index(
 }
 
 /// Get the stored block indices.
-pub fn get_stored_indices(slot: &str) -> SystemResult<Vec<StoredBlockIndex>> {
+pub fn get_stored_indices(slot: &str) -> CtrlResult<Vec<StoredBlockIndex>> {
     let slot_dir = db_dir().join(slot);
     let mut indices = Vec::new();
     if slot_dir.exists() {
@@ -240,7 +240,7 @@ pub fn add_app_file_index(
     data_file: &Path,
     chunker_algorithm: &ChunkerAlgorithm,
     hash_algorithm: &HashAlgorithm,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     let path = gen_dir
         .join(".rugix/block-indices")
         .join(payload_path)
@@ -262,7 +262,7 @@ pub fn add_app_file_index(
 pub fn get_app_file_indices(
     gen_dir: &Path,
     payload_path: &str,
-) -> SystemResult<Vec<StoredBlockIndex>> {
+) -> CtrlResult<Vec<StoredBlockIndex>> {
     let index_dir = gen_dir.join(".rugix/block-indices").join(payload_path);
     let mut indices = Vec::new();
     if !index_dir.exists() {
@@ -299,7 +299,7 @@ pub fn get_app_file_indices(
 }
 
 /// Get the stored block state.
-pub fn get_stored_state(slot: &str) -> SystemResult<Option<SlotState>> {
+pub fn get_stored_state(slot: &str) -> CtrlResult<Option<SlotState>> {
     let slot_dir = db_dir().join(slot);
     let state_file = slot_dir.join("state.json");
     if !state_file.exists() {
@@ -313,7 +313,7 @@ pub fn get_stored_state(slot: &str) -> SystemResult<Option<SlotState>> {
 }
 
 /// Save the slot state.
-pub fn save_slot_state(slot: &str, state: &SlotState) -> SystemResult<()> {
+pub fn save_slot_state(slot: &str, state: &SlotState) -> CtrlResult<()> {
     let state_json = serde_json::to_string(state).whatever("unable to encode slot state")?;
     rugix_fs::fsutils::atomic_write(
         &db_dir().join(slot).join("state.json"),
@@ -334,7 +334,7 @@ pub fn db_dir() -> &'static Path {
     }
 }
 
-fn store_index_in(db_root: &Path, slot_name: &str, block_index: &BlockIndex) -> SystemResult<()> {
+fn store_index_in(db_root: &Path, slot_name: &str, block_index: &BlockIndex) -> CtrlResult<()> {
     let config = block_index.config();
     write_index(
         db_root,
@@ -351,7 +351,7 @@ fn add_index_in(
     slot_file: &Path,
     chunker_algorithm: &ChunkerAlgorithm,
     hash_algorithm: &HashAlgorithm,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     let index_config = BlockIndexConfig {
         hash_algorithm: *hash_algorithm,
         chunker: chunker_algorithm.clone(),
@@ -373,7 +373,7 @@ fn ensure_index_in(
     slot_file: &Path,
     chunker_algorithm: &ChunkerAlgorithm,
     hash_algorithm: &HashAlgorithm,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     if index_path(db_root, slot_name, chunker_algorithm, hash_algorithm).exists() {
         return Ok(());
     }
@@ -392,7 +392,7 @@ fn write_index(
     chunker_algorithm: &ChunkerAlgorithm,
     hash_algorithm: &HashAlgorithm,
     bytes: &[u8],
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     let slot_dir = db_root.join(slot_name);
     std::fs::create_dir_all(&slot_dir).whatever("unable to create block index directory")?;
     rugix_fs::fsutils::atomic_write(

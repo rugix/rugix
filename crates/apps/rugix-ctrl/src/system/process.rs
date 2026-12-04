@@ -6,7 +6,7 @@ use reportify::ResultExt;
 use xscript::Run;
 use xscript::run;
 
-use crate::error::SystemResult;
+use crate::error::CtrlResult;
 
 /// Indicates whether the process is the init process.
 pub fn is_init_process() -> bool {
@@ -14,7 +14,7 @@ pub fn is_init_process() -> bool {
 }
 
 /// Reboot the system.
-pub fn reboot() -> SystemResult<()> {
+pub fn reboot() -> CtrlResult<()> {
     if is_init_process() {
         // Make sure that no data is lost.
         nix::unistd::sync();
@@ -36,7 +36,7 @@ pub fn reboot() -> SystemResult<()> {
 }
 
 /// Acquire the exclusive lock for operations that mutate system update state.
-pub(crate) fn lock_update() -> SystemResult<nix::fcntl::Flock<fs::File>> {
+pub(crate) fn lock_update() -> CtrlResult<nix::fcntl::Flock<fs::File>> {
     fs::create_dir_all("/run/rugix").whatever("unable to create `/run/rugix`")?;
     let file = fs::OpenOptions::new()
         .create(true)

@@ -6,8 +6,8 @@ use sidex::types::JsonValue;
 use sidex::types::Map;
 use sidex::types::Str;
 
-use crate::config::output::AppLogRecord;
-use crate::config::output::AppLogSeverity;
+use crate::schema::output::AppLogRecord;
+use crate::schema::output::AppLogSeverity;
 
 /// Keys of JSON log lines holding the message, in order of precedence.
 const MESSAGE_KEYS: &[&str] = &["msg", "message"];
@@ -83,8 +83,8 @@ mod tests {
     use rugix_bundle::manifest::AppLogFormat;
 
     use super::apply;
-    use crate::config::output::AppLogRecord;
-    use crate::config::output::AppLogSeverity;
+    use crate::schema::output::AppLogRecord;
+    use crate::schema::output::AppLogSeverity;
 
     fn interpret(message: &str) -> AppLogRecord {
         let mut record = AppLogRecord::new(message);

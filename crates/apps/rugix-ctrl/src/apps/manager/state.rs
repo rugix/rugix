@@ -6,14 +6,13 @@ use std::path::PathBuf;
 
 use reportify::ResultExt;
 
-use crate::apps::AppsResult;
-use crate::config::apps::AppState;
-use crate::config::apps::AppStateActive;
-
 use super::AppDeployment;
 use super::AppManager;
 use super::contribution_generation;
 use super::validate_app_name;
+use crate::apps::AppsResult;
+use crate::schema::apps::AppState;
+use crate::schema::apps::AppStateActive;
 
 impl AppManager {
     /// Write the state of an app.

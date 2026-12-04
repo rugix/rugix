@@ -6,16 +6,15 @@ use serde::Serialize;
 use tracing::info;
 use xscript::Vars;
 
-use crate::config::output::ComponentsCheckOutput;
-use crate::config::output::SystemInfoOutput;
-use crate::error::SystemResult;
-use crate::hooks::HooksLoader;
-use crate::system::System;
-
 use super::EventSink;
 use super::NoEvent;
 use super::Operation;
 use super::local::ExecutionContext;
+use crate::error::CtrlResult;
+use crate::hooks::HooksLoader;
+use crate::schema::output::ComponentsCheckOutput;
+use crate::schema::output::SystemInfoOutput;
+use crate::system::System;
 
 /// Query the current system state.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -31,7 +30,7 @@ impl Operation for QuerySystem {
         _context: &ExecutionContext<'_>,
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
-    ) -> SystemResult<Self::Output> {
+    ) -> CtrlResult<Self::Output> {
         let system = System::initialize()?;
         query_system(&system)
     }
@@ -51,7 +50,7 @@ impl Operation for CheckComponents {
         _context: &ExecutionContext<'_>,
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
-    ) -> SystemResult<Self::Output> {
+    ) -> CtrlResult<Self::Output> {
         check_components()
     }
 }
@@ -70,7 +69,7 @@ impl Operation for CommitSystem {
         _context: &ExecutionContext<'_>,
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
-    ) -> SystemResult<Self::Output> {
+    ) -> CtrlResult<Self::Output> {
         commit_system()
     }
 }
@@ -91,21 +90,21 @@ impl Operation for RebootSystem {
         _context: &ExecutionContext<'_>,
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
-    ) -> SystemResult<Self::Output> {
+    ) -> CtrlResult<Self::Output> {
         reboot_system(self.spare)
     }
 }
 
-fn query_system(system: &System) -> SystemResult<SystemInfoOutput> {
+fn query_system(system: &System) -> CtrlResult<SystemInfoOutput> {
     crate::system::info::state_from_system(system)
 }
 
-fn check_components() -> SystemResult<ComponentsCheckOutput> {
+fn check_components() -> CtrlResult<ComponentsCheckOutput> {
     let components = crate::components::InstalledComponents::load()?;
     Ok(components.check_output())
 }
 
-fn commit_system() -> SystemResult<()> {
+fn commit_system() -> CtrlResult<()> {
     let system = System::initialize()?;
     if !system.needs_commit()? {
         info!("active boot group is already the default");
@@ -124,7 +123,7 @@ fn commit_system() -> SystemResult<()> {
         .whatever("unable to run `post-commit` hooks")
 }
 
-fn reboot_system(spare: bool) -> SystemResult<()> {
+fn reboot_system(spare: bool) -> CtrlResult<()> {
     let system = System::initialize()?;
     if spare && let Some((spare, _)) = system.spare_entry()? {
         system

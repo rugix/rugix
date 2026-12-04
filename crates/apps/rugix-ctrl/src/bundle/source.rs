@@ -14,7 +14,7 @@ use rugix_bundle::reader::ReaderOptions;
 use serde::Deserialize;
 use serde::Serialize;
 
-use crate::error::SystemResult;
+use crate::error::CtrlResult;
 use crate::http_source::DownloadStats;
 use crate::http_source::HttpFetchConfig;
 use crate::http_source::HttpSource;
@@ -61,8 +61,8 @@ pub(crate) struct BundleSourceResult<T> {
 pub(crate) fn with_bundle_source<T>(
     source: InstallSource,
     input: BundleInput,
-    install: impl FnOnce(BundleSource, Option<NumBytes>, ReaderOptions) -> SystemResult<T>,
-) -> SystemResult<BundleSourceResult<T>> {
+    install: impl FnOnce(BundleSource, Option<NumBytes>, ReaderOptions) -> CtrlResult<T>,
+) -> CtrlResult<BundleSourceResult<T>> {
     match source {
         InstallSource::Stream => {
             let output = match input {

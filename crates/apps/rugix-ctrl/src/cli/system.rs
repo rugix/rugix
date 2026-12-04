@@ -20,12 +20,12 @@ use crate::cli::args::SystemCommand;
 use crate::cli::args::UnstableCommand;
 use crate::cli::args::UtilsCommand;
 use crate::cli::exec::execute_operation;
-use crate::config::output::BlockDeviceInfo;
-use crate::error::SystemResult;
+use crate::error::CtrlResult;
 use crate::operations::system::CheckComponents;
 use crate::operations::system::CommitSystem;
 use crate::operations::system::QuerySystem;
 use crate::operations::system::RebootSystem;
+use crate::schema::output::BlockDeviceInfo;
 use crate::system::System;
 use crate::system::boot_groups::BootGroupIdx;
 use crate::system::flags::DEFERRED_SPARE_REBOOT_FLAG;
@@ -35,7 +35,7 @@ use crate::system::payload_db::{self};
 use crate::system::slots::SlotKind;
 
 /// Run a `system` subcommand.
-pub(crate) fn run(sys_cmd: &SystemCommand) -> SystemResult<()> {
+pub(crate) fn run(sys_cmd: &SystemCommand) -> CtrlResult<()> {
     match sys_cmd {
         SystemCommand::Info { json } => {
             let output = execute_operation(QuerySystem, ())?;
@@ -53,7 +53,7 @@ pub(crate) fn run(sys_cmd: &SystemCommand) -> SystemResult<()> {
 }
 
 /// Run a `components` subcommand.
-pub(crate) fn run_components(cmd: &ComponentsCommand) -> SystemResult<()> {
+pub(crate) fn run_components(cmd: &ComponentsCommand) -> CtrlResult<()> {
     match cmd {
         ComponentsCommand::List => {
             let components = crate::components::InstalledComponents::load()?;
@@ -88,7 +88,7 @@ pub(crate) fn run_components(cmd: &ComponentsCommand) -> SystemResult<()> {
 }
 
 /// Run a `unstable` subcommand.
-pub(crate) fn run_unstable(command: &UnstableCommand) -> SystemResult<()> {
+pub(crate) fn run_unstable(command: &UnstableCommand) -> CtrlResult<()> {
     match command {
         UnstableCommand::SetDeferredSpareReboot { value } => match value {
             Boolean::True => set_flag(DEFERRED_SPARE_REBOOT_FLAG)?,
@@ -112,7 +112,7 @@ pub(crate) fn run_unstable(command: &UnstableCommand) -> SystemResult<()> {
 }
 
 /// Run a `slots` subcommand.
-pub(crate) fn run_slots(slots_command: &SlotsCommand) -> SystemResult<()> {
+pub(crate) fn run_slots(slots_command: &SlotsCommand) -> CtrlResult<()> {
     match slots_command {
         SlotsCommand::Inspect { slot } => {
             let indices = payload_db::get_stored_indices(slot)?;
@@ -206,7 +206,7 @@ pub(crate) fn run_slots(slots_command: &SlotsCommand) -> SystemResult<()> {
 }
 
 /// Run a `boot` subcommand.
-pub(crate) fn run_boot(cmd: &BootCommand) -> SystemResult<()> {
+pub(crate) fn run_boot(cmd: &BootCommand) -> CtrlResult<()> {
     match cmd {
         BootCommand::MarkGood { group } => {
             let system = System::initialize()?;
@@ -243,7 +243,7 @@ pub(crate) fn run_boot(cmd: &BootCommand) -> SystemResult<()> {
 }
 
 /// Run a `utils` subcommand.
-pub(crate) fn run_utils(cmd: &UtilsCommand) -> SystemResult<()> {
+pub(crate) fn run_utils(cmd: &UtilsCommand) -> CtrlResult<()> {
     match cmd {
         UtilsCommand::FindBlockDevice { path } => {
             let Some(device) = find_block_device(path).whatever("error finding block device")?
@@ -310,7 +310,7 @@ fn resolve_mark_good_group(
     groups: &crate::system::boot_groups::BootGroups,
     active: Option<BootGroupIdx>,
     requested: Option<&str>,
-) -> SystemResult<BootGroupIdx> {
+) -> CtrlResult<BootGroupIdx> {
     if let Some(requested) = requested {
         return groups
             .find_by_name(requested)
@@ -322,9 +322,9 @@ fn resolve_mark_good_group(
 
 #[cfg(test)]
 mod tests {
-    use crate::config::system::BootGroupConfig;
-    use crate::config::system::FileSlotConfig;
-    use crate::config::system::SlotConfig;
+    use crate::schema::system::BootGroupConfig;
+    use crate::schema::system::FileSlotConfig;
+    use crate::schema::system::SlotConfig;
     use crate::system::boot_groups::BootGroups;
     use crate::system::slots::SystemSlots;
 
