@@ -8,6 +8,11 @@ use tracing::warn;
 
 use reportify::Report;
 use reportify::ResultExt;
+use rustix::fs::AtFlags;
+use rustix::fs::CWD;
+use rustix::fs::StatxAttributes;
+use rustix::fs::StatxFlags;
+use rustix::fs::statx;
 use tracing::debug;
 use xscript::Run;
 use xscript::run;
@@ -17,27 +22,35 @@ reportify::new_whatever_type! {
     pub MountError
 }
 
-/// Whether `path` is a mount point, i.e., resides on another device than its parent.
+/// Whether `path` is a mount point, i.e., the root of a mounted filesystem.
 ///
-/// Returns `false` if the path or its parent cannot be inspected.
+/// Linux 5.8 and later report this directly, including for bind mounts within the same
+/// filesystem. Older kernels only reveal mount points on another device than their
+/// parent. Returns `false` if the path or its parent cannot be inspected.
 pub fn is_mount_point<P: AsRef<Path>>(path: P) -> bool {
     fn is_mount_point(path: &Path) -> bool {
         let Ok(path) = path.canonicalize() else {
             return false;
         };
-        if let Some(parent) = path.parent() {
-            let Ok(path_metadata) = path.symlink_metadata() else {
-                return false;
-            };
-            let Ok(parent_metadata) = parent.symlink_metadata() else {
-                return false;
-            };
-            // The path is a mount point, if it resides on a different device than its parent.
-            path_metadata.st_dev() != parent_metadata.st_dev()
-        } else {
-            // Path is canonical but has no parent, so it must be a mount point.
-            true
+        let Some(parent) = path.parent() else {
+            // The root is a mount point, even in a chroot whose root is not one.
+            return true;
+        };
+        if let Ok(stat) = statx(CWD, &path, AtFlags::SYMLINK_NOFOLLOW, StatxFlags::empty())
+            && stat
+                .stx_attributes_mask
+                .contains(StatxAttributes::MOUNT_ROOT)
+        {
+            return stat.stx_attributes.contains(StatxAttributes::MOUNT_ROOT);
         }
+        let Ok(path_metadata) = path.symlink_metadata() else {
+            return false;
+        };
+        let Ok(parent_metadata) = parent.symlink_metadata() else {
+            return false;
+        };
+        // The path is a mount point, if it resides on a different device than its parent.
+        path_metadata.st_dev() != parent_metadata.st_dev()
     }
     is_mount_point(path.as_ref())
 }
@@ -46,11 +59,22 @@ pub fn is_mount_point<P: AsRef<Path>>(path: P) -> bool {
 ///
 /// If the filesystem is busy, it is unmounted lazily, so that it disappears once no
 /// longer in use.
+#[derive(Debug)]
 pub struct Mounted {
     path: PathBuf,
 }
 
 impl Mounted {
+    /// Guard for a filesystem mounted at `dst`.
+    ///
+    /// Keeps `dst` as an absolute path, so that unmounting does not depend on the
+    /// working directory at that time.
+    fn at(dst: &Path) -> Self {
+        Self {
+            path: std::path::absolute(dst).unwrap_or_else(|_| dst.to_owned()),
+        }
+    }
+
     /// Mount the filesystem on `dev` at `dst` with the default options.
     pub fn mount(dev: impl AsRef<Path>, dst: impl AsRef<Path>) -> Result<Self, Report<MountError>> {
         Self::mount_with_options(dev, dst, "defaults")
@@ -64,14 +88,13 @@ impl Mounted {
     ) -> Result<Self, Report<MountError>> {
         let dst = dst.as_ref();
         let dev = dev.as_ref();
-        debug!("Mounting {dev:?} to {dst:?}.");
-        // FIXME: The `mount` command works without specifying the filesystem type,
-        // which is not the case for `nix::mount::mount`.
+        debug!("mounting {dev:?} to {dst:?}");
+        // Unlike `nix::mount::mount`, the `mount` command detects the filesystem type.
         run!(["mount", "-o", options.as_ref(), dev, dst])
             .whatever("unable to mount filesystem")
             .field_debug("dev", dev)
             .field_debug("dst", dst)?;
-        Ok(Mounted { path: dst.into() })
+        Ok(Mounted::at(dst))
     }
 
     /// Mount point of the filesystem.
@@ -88,7 +111,7 @@ impl Mounted {
         let dst = dst.as_ref();
         let src = src.as_ref();
         let fstype = fstype.as_ref();
-        debug!("Mounting {src:?} with {fstype:?} to {dst:?}.");
+        debug!("mounting {src:?} with {fstype:?} to {dst:?}");
         nix::mount::mount(
             Some(src),
             dst,
@@ -100,14 +123,14 @@ impl Mounted {
         .field_debug("src", src)
         .field_debug("dst", dst)
         .field("fstype", fstype)?;
-        Ok(Mounted { path: dst.into() })
+        Ok(Mounted::at(dst))
     }
 
     /// Bind-mount the directory `src` at `dst`.
     pub fn bind(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> Result<Self, Report<MountError>> {
         let dst = dst.as_ref();
         let src = src.as_ref();
-        debug!("Mounting {src:?} to {dst:?}.");
+        debug!("mounting {src:?} to {dst:?}");
         nix::mount::mount(
             Some(src),
             dst,
@@ -118,7 +141,7 @@ impl Mounted {
         .whatever("unable to bind mount")
         .field_debug("src", src)
         .field_debug("dst", dst)?;
-        Ok(Mounted { path: dst.into() })
+        Ok(Mounted::at(dst))
     }
 
     /// Bind-mount the directory `src` at `dst`, including the mounts below it.
@@ -128,7 +151,7 @@ impl Mounted {
     ) -> Result<Self, Report<MountError>> {
         let dst = dst.as_ref();
         let src = src.as_ref();
-        debug!("Mounting {src:?} to {dst:?}.");
+        debug!("mounting {src:?} to {dst:?}");
         nix::mount::mount(
             Some(src),
             dst,
@@ -139,7 +162,7 @@ impl Mounted {
         .whatever("unable to bind mount")
         .field_debug("src", src)
         .field_debug("dst", dst)?;
-        Ok(Mounted { path: dst.into() })
+        Ok(Mounted::at(dst))
     }
 }
 
@@ -162,6 +185,7 @@ impl Drop for Mounted {
 }
 
 /// Stack of mounted filesystems, unmounted in reverse order.
+#[derive(Debug, Default)]
 pub struct MountStack(Vec<Mounted>);
 
 impl MountStack {
@@ -191,5 +215,19 @@ impl MountStack {
 impl Drop for MountStack {
     fn drop(&mut self) {
         self.unmount_all()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_mount_point;
+
+    /// Verifies that the root filesystem is a mount point and a directory on it is not.
+    #[test]
+    fn mount_points_are_detected() {
+        assert!(is_mount_point("/"));
+        let directory = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        assert!(!is_mount_point(directory.path()));
+        assert!(!is_mount_point(directory.path().join("missing")));
     }
 }

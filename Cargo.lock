@@ -1724,6 +1724,7 @@ version = "0.1.0"
 dependencies = [
  "nix",
  "reportify",
+ "rustix",
  "si-fs",
  "tempfile",
  "thiserror 2.0.18",

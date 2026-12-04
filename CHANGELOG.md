@@ -55,6 +55,9 @@
 - Rugix Ctrl reports a corrupt block index as an error instead of aborting, and
   rejects bundles with malformed length fields.
 
+- Rugix Ctrl recognizes bind mounts within the same filesystem as mount points, for
+  example, an existing `/run` during early boot.
+
 - Sizes in configuration files parse exactly. Previously, `1.05MiB` was read as
   1.5 MiB, and `0` and sizes below one unit, such as `0.5MiB`, were rejected.
 
