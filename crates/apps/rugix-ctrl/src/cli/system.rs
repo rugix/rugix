@@ -21,17 +21,17 @@ use crate::cli::args::UnstableCommand;
 use crate::cli::args::UtilsCommand;
 use crate::cli::exec::execute_operation;
 use crate::error::CtrlResult;
+use crate::flags::clear_flag;
+use crate::flags::set_flag;
 use crate::operations::system::CheckComponents;
 use crate::operations::system::CommitSystem;
 use crate::operations::system::QuerySystem;
 use crate::operations::system::RebootSystem;
+use crate::paths::DEFERRED_SPARE_REBOOT_FLAG;
 use crate::payload_db::{self};
 use crate::schema::output::BlockDeviceInfo;
 use crate::system::System;
 use crate::system::boot_groups::BootGroupIdx;
-use crate::system::flags::DEFERRED_SPARE_REBOOT_FLAG;
-use crate::system::flags::clear_flag;
-use crate::system::flags::set_flag;
 use crate::system::slots::SlotKind;
 
 /// Run a `system` subcommand.

@@ -25,8 +25,11 @@ use xscript::run;
 
 use self::layout::partition_schema;
 use crate::error::CtrlResult;
+use crate::flags::clear_flag;
 use crate::hooks::HooksLoader;
 use crate::hooks::RunOptions;
+use crate::paths::MOUNT_POINT_CONFIG;
+use crate::paths::MOUNT_POINT_DATA;
 use crate::schema::bootstrapping::BootstrappingConfig;
 use crate::schema::bootstrapping::DefaultLayoutConfig;
 use crate::schema::bootstrapping::Filesystem;
@@ -36,10 +39,7 @@ use crate::schema::system::SystemConfig;
 use crate::system::config::SYSTEM_CONFIG_PATH;
 use crate::system::data_partition::DriverContext;
 use crate::system::data_partition::resolve_driver;
-use crate::system::flags::clear_flag;
 use crate::system::mkfs::mkfs_ext4;
-use crate::system::paths::MOUNT_POINT_CONFIG;
-use crate::system::paths::MOUNT_POINT_DATA;
 use crate::system::root::SystemRoot;
 
 mod journal;

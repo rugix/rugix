@@ -12,9 +12,9 @@ use tracing::warn;
 use xscript::Run;
 use xscript::run;
 
-use super::paths;
 use super::root::SystemRoot;
 use crate::error::CtrlResult;
+use crate::paths;
 use crate::schema::system::PartitionConfig;
 
 /// Resolve the data partition block device.

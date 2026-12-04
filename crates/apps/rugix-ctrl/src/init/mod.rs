@@ -30,8 +30,21 @@ use xscript::vars;
 
 use crate::error::CtrlError;
 use crate::error::CtrlResult;
+use crate::flags::clear_flag;
+use crate::flags::is_flag_set;
 use crate::hooks::HooksLoader;
 use crate::hooks::RunOptions;
+use crate::paths::DATA_OVERLAY_DIR;
+use crate::paths::DATA_OVERLAY_ROOT_DIR;
+use crate::paths::DATA_OVERLAY_WORK_DIR;
+use crate::paths::DEFAULT_STATE_PROFILE_DIR;
+use crate::paths::DEFERRED_SPARE_REBOOT_FLAG;
+use crate::paths::MOUNT_POINT_CONFIG;
+use crate::paths::MOUNT_POINT_DATA;
+use crate::paths::MOUNT_POINT_SYSTEM;
+use crate::paths::OVERLAY_FALLBACK_ERROR_LOG;
+use crate::paths::STATE_MOUNT_POINT;
+use crate::paths::STATE_PROFILES_DIR;
 use crate::schema::state::OverlayConfig;
 use crate::schema::state::OverlayFallbackConfig;
 use crate::schema::state::PersistConfig;
@@ -39,22 +52,14 @@ use crate::schema::state::PersistDirectoryConfig;
 use crate::schema::state::PersistFileConfig;
 use crate::schema::state::StateConfig;
 use crate::schema::system::SystemConfig;
-use crate::state::OVERLAY_FALLBACK_ERROR_LOG;
-use crate::state::STATE_MOUNT_POINT;
 use crate::state::load_state_config;
 use crate::system::System;
 use crate::system::boot_flows::BootFlowCapabilities;
 use crate::system::config::load_system_config;
 use crate::system::data_partition::DriverContext;
 use crate::system::data_partition::resolve_driver;
-use crate::system::flags::DEFERRED_SPARE_REBOOT_FLAG;
-use crate::system::flags::clear_flag;
-use crate::system::flags::is_flag_set;
-use crate::system::flags::read_deferred_reboot_target;
+use crate::system::deferred_reboot::read_deferred_reboot_target;
 use crate::system::partitions::resolve_data_partition;
-use crate::system::paths::MOUNT_POINT_CONFIG;
-use crate::system::paths::MOUNT_POINT_DATA;
-use crate::system::paths::MOUNT_POINT_SYSTEM;
 use crate::system::process::is_init_process;
 use crate::system::root::SystemRoot;
 use crate::system::root::find_system_device;
@@ -80,10 +85,6 @@ pub fn main() -> CtrlResult<()> {
     thread::sleep(Duration::from_secs(30));
     Ok(())
 }
-
-const STATE_PROFILES_DIR: &str = "/run/rugix/mounts/data/state/";
-
-const DEFAULT_STATE_DIR: &str = "/run/rugix/mounts/data/state/default";
 
 fn init() -> CtrlResult<()> {
     let path = default_search_path(std::env::var("PATH").ok().as_deref());
@@ -311,7 +312,7 @@ fn setup_state_and_exec_init(
     }
 
     // 6️⃣ Setup state in `/run/rugix/state`.
-    let state_profile = Path::new(DEFAULT_STATE_DIR);
+    let state_profile = Path::new(DEFAULT_STATE_PROFILE_DIR);
     let reset_flag = state_profile.join(".rugix/reset-state");
     if reset_flag.exists() {
         let backup_name = log_ignored_error(
@@ -550,13 +551,10 @@ fn setup_root_overlay_once(
                     overlay_state.join("_unknown")
                 }
             };
-            const OVERLAY_DIR: &str = "/run/rugix/mounts/data/overlay";
-            const OVERLAY_ROOT_DIR: &str = "/run/rugix/mounts/data/overlay/root";
-            const OVERLAY_WORK_DIR: &str = "/run/rugix/mounts/data/overlay/work";
             (
-                OVERLAY_DIR,
-                OVERLAY_ROOT_DIR,
-                OVERLAY_WORK_DIR,
+                DATA_OVERLAY_DIR,
+                DATA_OVERLAY_ROOT_DIR,
+                DATA_OVERLAY_WORK_DIR,
                 hot_overlay_state,
             )
         }

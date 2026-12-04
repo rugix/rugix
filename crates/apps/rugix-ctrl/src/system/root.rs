@@ -4,7 +4,7 @@ use std::path::Path;
 
 use tracing::error;
 
-use super::paths;
+use crate::paths;
 use rugix_disk::PartitionTable;
 use rugix_disk::blkdev::BlockDevice;
 use rugix_disk::blkdev::find_block_device;

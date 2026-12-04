@@ -1,4 +1,4 @@
-//! Persistent flags, such as the deferred reboot into the spare boot group.
+//! Target of a deferred reboot into the spare boot group.
 
 use std::fs;
 use std::path::Path;
@@ -8,23 +8,14 @@ use serde::Deserialize;
 use serde::Serialize;
 
 use crate::error::CtrlResult;
-
-pub static DEFERRED_SPARE_REBOOT_FLAG: &str = "/run/rugix/mounts/data/.rugix/deferred-reboot-spare";
+use crate::flags::set_flag_data;
+use crate::paths::DEFERRED_SPARE_REBOOT_FLAG;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct DeferredRebootTarget {
     version: u32,
     boot_group: String,
-}
-
-pub fn set_flag(path: impl AsRef<Path>) -> CtrlResult<()> {
-    set_flag_data(path, &[])
-}
-
-pub(crate) fn set_flag_data(path: impl AsRef<Path>, data: &[u8]) -> CtrlResult<()> {
-    let path = path.as_ref();
-    rugix_fs::durable::atomic_write(path, data).whatever("unable to set flag")
 }
 
 pub fn set_deferred_reboot_target(boot_group: &str) -> CtrlResult<()> {
@@ -59,27 +50,6 @@ fn read_deferred_reboot_target_at(path: &Path) -> CtrlResult<Option<String>> {
         );
     }
     Ok(Some(target.boot_group))
-}
-
-pub fn clear_flag(path: impl AsRef<Path>) -> CtrlResult<()> {
-    let path = path.as_ref();
-    match fs::remove_file(path) {
-        Ok(()) => {
-            if let Some(parent) = path.parent() {
-                fs::File::open(parent)
-                    .whatever("unable to open flag directory")?
-                    .sync_all()
-                    .whatever("unable to synchronize flag directory")?;
-            }
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error).whatever("unable to clear flag"),
-    }
-    Ok(())
-}
-
-pub fn is_flag_set(path: impl AsRef<Path>) -> bool {
-    path.as_ref().exists()
 }
 
 #[cfg(test)]

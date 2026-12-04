@@ -40,7 +40,7 @@ use crate::schema::output::ComponentsCheckOutput;
 use crate::system::System;
 use crate::system::boot_groups::BootGroup;
 use crate::system::boot_groups::BootGroupIdx;
-use crate::system::flags::set_deferred_reboot_target;
+use crate::system::deferred_reboot::set_deferred_reboot_target;
 use crate::system::process::lock_update;
 
 /// Install a system or application bundle.

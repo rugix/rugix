@@ -9,42 +9,32 @@ use rugix_store::Store;
 use tracing::warn;
 
 use crate::error::CtrlResult;
+use crate::flags::clear_flag;
+use crate::flags::set_flag_data;
+use crate::paths::STATE_MOUNT_POINT;
+use crate::paths::STATE_RUNTIME_DIR;
+use crate::paths::VAR_DIR;
 use crate::schema::state::StateConfig;
-use crate::system::boot_groups::BootGroup;
-use crate::system::flags::clear_flag;
-use crate::system::flags::set_flag_data;
 
 /// The default directory with the configurations for state management.
 pub const STATE_CONFIG_DIR: &str = "/etc/rugix/state";
 pub const STATE_CONFIG_PATH: &str = "/etc/rugix/state.toml";
 
-/// Mount point of the active state profile, which Rugix Ctrl's init bind-mounts from
-/// the data partition when state management is active.
-pub const STATE_MOUNT_POINT: &str = "/run/rugix/state";
-
-/// Directory of Rugix's own files within the active state profile.
-const STATE_RUNTIME_DIR: &str = "/run/rugix/state/.rugix";
-
-/// Log of a failed overlay setup, relative to a state profile.
-pub const OVERLAY_FALLBACK_ERROR_LOG: &str = ".rugix/overlay-fallback-error.log";
-
 /// Directory for data that Rugix Ctrl keeps across reboots, such as installed apps.
 ///
 /// Uses the [state mount point](STATE_MOUNT_POINT) when state management is active, so
-/// that a factory reset clears the data, and falls back to `/var/lib/rugix` otherwise.
+/// that a factory reset clears the data, and falls back to [`VAR_DIR`] otherwise.
 pub fn state_dir() -> &'static Path {
     if Path::new(STATE_MOUNT_POINT).exists() {
         Path::new(STATE_MOUNT_POINT)
     } else {
-        Path::new("/var/lib/rugix")
+        Path::new(VAR_DIR)
     }
 }
 
 /// Overlay directory of a boot group within the active state profile.
-pub fn overlay_dir(group: &BootGroup) -> PathBuf {
-    Path::new(STATE_MOUNT_POINT)
-        .join("overlay")
-        .join(group.name())
+pub fn overlay_dir(group: &str) -> PathBuf {
+    Path::new(STATE_MOUNT_POINT).join("overlay").join(group)
 }
 
 /// Open the device's content-addressed store, below the [state directory](state_dir).

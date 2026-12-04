@@ -87,7 +87,7 @@ pub(crate) fn install_payloads(
         },
         || {
             if !keep_overlay && let Some(boot_group) = &boot_group {
-                clear_target_overlay(&overlay_dir(boot_group.1))?;
+                clear_target_overlay(&overlay_dir(boot_group.1.name()))?;
             }
             Ok(())
         },

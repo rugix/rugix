@@ -24,6 +24,9 @@ use si_crypto_hashes::HashDigest;
 use tracing::warn;
 
 use crate::error::CtrlResult;
+use crate::paths::DATA_SLOTS_DIR;
+use crate::paths::MOUNT_POINT_DATA;
+use crate::paths::VAR_SLOTS_DIR;
 
 /// State of an installed payload in a slot or an app generation.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -347,12 +350,10 @@ pub fn save_slot_state(slot: &str, state: &PayloadState) -> CtrlResult<()> {
 
 /// Directory with the slot database.
 pub fn db_dir() -> &'static Path {
-    const DATA_PATH: &str = "/run/rugix/mounts/data/rugix/slots";
-    const VAR_PATH: &str = "/var/lib/rugix/slots";
-    if Path::new("/run/rugix/mounts/data").exists() {
-        Path::new(DATA_PATH)
+    if Path::new(MOUNT_POINT_DATA).exists() {
+        Path::new(DATA_SLOTS_DIR)
     } else {
-        Path::new(VAR_PATH)
+        Path::new(VAR_SLOTS_DIR)
     }
 }
 
