@@ -363,7 +363,7 @@ pub(crate) fn read_optional_metadata(
                 let mut bundle_signatures = Vec::new();
                 read_into_vec(source, &mut bundle_signatures, head, SIGNATURES_SIZE_LIMIT)?;
                 let decoded = decode_slice(&bundle_signatures)?;
-                crate::validate_signatures(&decoded)?;
+                crate::signature::validate_signatures(&decoded)?;
                 signatures = Some(decoded);
             }
             _ if tags::is_required(head.tag()) => {

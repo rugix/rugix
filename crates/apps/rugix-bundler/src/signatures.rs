@@ -6,13 +6,13 @@ use std::io::Read;
 use reportify::ResultExt;
 use reportify::bail;
 use rugix_bundle::BundleResult;
-use rugix_bundle::add_bundle_signature;
-use rugix_bundle::check_signed_bundle;
 use rugix_bundle::reader::BundleReader;
 use rugix_bundle::reader::BundleSource;
 use rugix_bundle::signature::SignatureCheck;
+use rugix_bundle::signature::add_signature;
+use rugix_bundle::signature::check_matches_bundle;
 use rugix_bundle::signature::check_signatures;
-use rugix_bundle::signed_metadata;
+use rugix_bundle::signature::signed_metadata;
 
 use crate::args::SignaturesCmd;
 
@@ -27,11 +27,11 @@ pub(crate) fn run(cmd: SignaturesCmd) -> BundleResult<()> {
             let mut signature_bytes = Vec::new();
             File::open(&signature)
                 .whatever("unable to open signature")?
-                .take((rugix_bundle::MAX_CMS_SIGNATURE_SIZE + 1) as u64)
+                .take((rugix_bundle::signature::MAX_CMS_SIGNATURE_SIZE + 1) as u64)
                 .read_to_end(&mut signature_bytes)
                 .whatever("unable to read signature")?;
-            check_signed_bundle(&bundle, &signature_bytes)?;
-            add_bundle_signature(&bundle, signature_bytes, &out)?;
+            check_matches_bundle(&bundle, &signature_bytes)?;
+            add_signature(&bundle, signature_bytes, &out)?;
         }
         SignaturesCmd::List { bundle } => {
             let source = BundleSource::from_seekable(
@@ -71,7 +71,7 @@ pub(crate) fn run(cmd: SignaturesCmd) -> BundleResult<()> {
             }
             let signer = builder.build().whatever("unable to build CMS signer")?;
             let signature = signer.sign(&metadata).whatever("unable to sign bundle")?;
-            add_bundle_signature(&bundle, signature, &out)?;
+            add_signature(&bundle, signature, &out)?;
         }
         SignaturesCmd::Verify {
             algorithms,

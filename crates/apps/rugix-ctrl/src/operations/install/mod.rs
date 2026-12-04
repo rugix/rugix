@@ -755,7 +755,7 @@ mod tests {
         )
         .unwrap();
         rugix_bundle::builder::pack(&path("bundle"), &path("unsigned.rugixb")).unwrap();
-        let metadata = rugix_bundle::signed_metadata(&path("unsigned.rugixb")).unwrap();
+        let metadata = rugix_bundle::signature::signed_metadata(&path("unsigned.rugixb")).unwrap();
 
         let sign = |key_algorithm: &str, prefix: &str, bundle: &str, out: &str| {
             for command in [
@@ -787,7 +787,7 @@ mod tests {
             .unwrap()
             .sign(&metadata)
             .unwrap();
-            rugix_bundle::add_bundle_signature(&path(bundle), signature, &path(out)).unwrap();
+            rugix_bundle::signature::add_signature(&path(bundle), signature, &path(out)).unwrap();
         };
         sign(
             "EC -pkeyopt ec_paramgen_curve:P-256",

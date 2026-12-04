@@ -840,8 +840,8 @@ mod tests {
         let signed = fixture.directory.path().join("signed.rugixb");
         let rotated = fixture.directory.path().join("rotated.rugixb");
         let expected_hash = crate::bundle_hash(&original).unwrap();
-        crate::add_bundle_signature(&original, b"first signature".to_vec(), &signed).unwrap();
-        crate::add_bundle_signature(&signed, b"second signature".to_vec(), &rotated).unwrap();
+        crate::signature::add_signature(&original, b"first signature".to_vec(), &signed).unwrap();
+        crate::signature::add_signature(&signed, b"second signature".to_vec(), &rotated).unwrap();
         assert_eq!(crate::bundle_hash(&rotated).unwrap(), expected_hash);
         let source = BundleSource::from_seekable(fs::File::open(&rotated).unwrap()).unwrap();
         let reader = BundleReader::start(source, Some(expected_hash)).unwrap();
@@ -850,7 +850,7 @@ mod tests {
         assert_eq!(signatures[0].raw, b"first signature");
         assert_eq!(signatures[1].raw, b"second signature");
         let existing = fs::read(&signed).unwrap();
-        assert!(crate::add_bundle_signature(&rotated, vec![0; 16385], &signed).is_err());
+        assert!(crate::signature::add_signature(&rotated, vec![0; 16385], &signed).is_err());
         assert_eq!(fs::read(&signed).unwrap(), existing);
 
         drop(reader);
