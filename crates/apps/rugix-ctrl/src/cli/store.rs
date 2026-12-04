@@ -42,7 +42,7 @@ pub(crate) fn run(command: &StoreCommand) -> CtrlResult<()> {
                         format!("unable to read object of ref {}", stored.name)
                     })?;
                     Ok(StoreRefOutput::new(
-                        stored.name,
+                        stored.name.as_str().to_owned(),
                         stored.object.to_string(),
                         size.get(),
                     ))

@@ -1,10 +1,8 @@
 //! Stored chunks as local block candidates for bundle installation.
 
-use std::collections::HashMap;
 use std::fs;
 
 use byte_calc::NumBytes;
-use rugix_bundle::compression::CompressionFormat;
 use rugix_bundle::reader::StoredBlock;
 use rugix_bundle::reader::StoredBlockProvider;
 use si_crypto_hashes::HashAlgorithm;
@@ -20,24 +18,15 @@ use crate::layout::StoreLock;
 pub struct StoreBlockProvider {
     layout: Layout,
     algorithm: HashAlgorithm,
-    /// Compression of each chunk, by hash.
-    chunks: HashMap<Vec<u8>, Option<CompressionFormat>>,
     _lock: Option<StoreLock>,
 }
 
 impl StoreBlockProvider {
     pub(crate) fn new(layout: &Layout, algorithm: HashAlgorithm) -> StoreResult<Self> {
         let lock = layout.lock(LockMode::Shared)?;
-        let chunks = layout
-            .chunks()?
-            .into_iter()
-            .filter(|chunk| chunk.algorithm == algorithm)
-            .map(|chunk| (chunk.hash, chunk.compression))
-            .collect();
         Ok(Self {
             layout: layout.clone(),
             algorithm,
-            chunks,
             _lock: lock,
         })
     }
@@ -45,8 +34,7 @@ impl StoreBlockProvider {
 
 impl StoredBlockProvider for StoreBlockProvider {
     fn query(&self, hash: &[u8]) -> Option<StoredBlock> {
-        let compression = *self.chunks.get(hash)?;
-        let file = self.layout.chunk_path(self.algorithm, hash, compression);
+        let (file, compression) = self.layout.find_chunk(self.algorithm, hash)?;
         let size = fs::metadata(&file).ok()?.len();
         Some(StoredBlock {
             file,

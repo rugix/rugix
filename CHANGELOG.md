@@ -34,6 +34,13 @@
   output is piped, and without colors if the terminal does not support them or
   `NO_COLOR` is set.
 
+- Rugix Ctrl replaces a corrupted chunk in its store when it stores the same chunk
+  again, instead of referencing the corrupted copy.
+
+- Garbage collection of the store fails without deleting objects or chunks if a
+  remaining ref names a missing object. Previously, it deleted the chunks of that
+  ref.
+
 - Sizes in configuration files parse exactly. Previously, `1.05MiB` was read as
   1.5 MiB, and `0` and sizes below one unit, such as `0.5MiB`, were rejected.
 

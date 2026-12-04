@@ -1006,7 +1006,7 @@ fn garbage_collection_releases_stored_files_of_removed_generations() {
         .list(None)
         .unwrap()
         .into_iter()
-        .map(|stored| stored.name)
+        .map(|stored| stored.name.as_str().to_owned())
         .collect::<Vec<_>>();
     assert_eq!(refs, ["apps/example/3/images/app.tar"]);
 }

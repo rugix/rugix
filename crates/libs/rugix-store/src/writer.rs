@@ -1,9 +1,12 @@
 //! Adding files to the store.
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fs;
+use std::fs::File;
 use std::io;
 use std::io::Write;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -21,6 +24,7 @@ use rugix_chunker::ChunkerAlgorithm;
 use si_crypto_hashes::HashAlgorithm;
 use tempfile::TempDir;
 use tracing::debug;
+use tracing::warn;
 
 use crate::ObjectId;
 use crate::RefName;
@@ -59,6 +63,8 @@ pub struct ObjectWriter {
     size: u64,
     /// Chunks staged by this writer, by hash.
     staged: HashMap<Vec<u8>, StagedChunk>,
+    /// Committed chunks this writer reuses and has checked to be intact, by hash.
+    verified: HashSet<Vec<u8>>,
     /// Whether a write has failed.
     failed: bool,
     // Fields are dropped in order, so the lock is released only after the staging
@@ -70,6 +76,22 @@ pub struct ObjectWriter {
 struct StagedChunk {
     path: PathBuf,
     compression: Option<CompressionFormat>,
+    /// Corrupt committed chunk with the same hash, which the staged chunk replaces.
+    replaces: Option<CorruptChunk>,
+}
+
+/// State of a committed chunk.
+enum CommittedChunk {
+    Intact,
+    Missing,
+    Corrupt(CorruptChunk),
+}
+
+/// Committed chunk file whose content is wrong.
+struct CorruptChunk {
+    path: PathBuf,
+    /// Inode of the file, which tells it apart from a later replacement.
+    inode: u64,
 }
 
 impl ObjectWriter {
@@ -101,6 +123,7 @@ impl ObjectWriter {
             offsets: Vec::new(),
             size: 0,
             staged: HashMap::new(),
+            verified: HashSet::new(),
             failed: false,
             _lock: lock,
         })
@@ -136,6 +159,19 @@ impl ObjectWriter {
         move_into_place(&staged_object, &self.layout.object_path(&id))
             .whatever("unable to commit object")?;
         self.layout.sync()?;
+        // A corrupt chunk with another compression would shadow its replacement. Remove
+        // it only now that the replacement is durable, so the chunk is never missing, and
+        // only if it is still the file found corrupt, not another writer's replacement.
+        for (hash, staged) in &self.staged {
+            let path = self
+                .layout
+                .chunk_path(self.algorithm, hash, staged.compression);
+            if let Some(corrupt) = &staged.replaces
+                && corrupt.path != path
+            {
+                remove_if_unchanged(corrupt).whatever("unable to remove corrupt chunk")?;
+            }
+        }
         self.layout.write_ref(name, &id, self.staging.path())?;
         debug!(object = %id, chunks = self.sizes.len(), new_chunks = self.staged.len(), "committed object");
         Ok(id)
@@ -159,6 +195,11 @@ impl ObjectWriter {
     }
 
     /// Record a chunk of the content and stage it unless the store has it already.
+    ///
+    /// A committed chunk is read back once per writer before the writer relies on it,
+    /// which costs a read and decompression per reused chunk. If its content is wrong,
+    /// the writer stages the incoming bytes to replace it. If it cannot be read, the
+    /// write fails, as the chunk may well be intact.
     fn add_chunk(
         &mut self,
         hash: &[u8],
@@ -173,9 +214,16 @@ impl ObjectWriter {
             );
         }
         let size = u32::try_from(data.len()).expect("the chunk size limit fits into `u32`");
-        if !self.staged.contains_key(hash) && self.layout.find_chunk(self.algorithm, hash).is_none()
-        {
-            self.stage_chunk(hash, data, compressed)?;
+        if !self.staged.contains_key(hash) && !self.verified.contains(hash) {
+            match self.check_committed_chunk(hash, size)? {
+                CommittedChunk::Intact => {
+                    self.verified.insert(hash.to_vec());
+                }
+                CommittedChunk::Missing => self.stage_chunk(hash, data, compressed, None)?,
+                CommittedChunk::Corrupt(corrupt) => {
+                    self.stage_chunk(hash, data, compressed, Some(corrupt))?
+                }
+            }
         }
         self.hashes.extend_from_slice(hash);
         self.sizes.push(size);
@@ -184,12 +232,41 @@ impl ObjectWriter {
         Ok(())
     }
 
+    /// Check the committed chunk with the given hash that readers would use.
+    fn check_committed_chunk(&self, hash: &[u8], size: u32) -> StoreResult<CommittedChunk> {
+        let Some((path, compression)) = self.layout.find_chunk(self.algorithm, hash) else {
+            return Ok(CommittedChunk::Missing);
+        };
+        let file = match File::open(&path) {
+            Ok(file) => file,
+            // Another writer removed a corrupt file after publishing its replacement.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(CommittedChunk::Missing);
+            }
+            Err(error) => {
+                return Err(error).whatever_with(|_| format!("unable to open chunk {path:?}"));
+            }
+        };
+        let inode = file
+            .metadata()
+            .whatever_with(|_| format!("unable to read metadata of chunk {path:?}"))?
+            .ino();
+        match chunk::check(file, &path, compression, self.algorithm, hash, size)? {
+            Ok(_) => Ok(CommittedChunk::Intact),
+            Err(error) => {
+                warn!(path = %path.display(), "replacing corrupt chunk: {error}");
+                Ok(CommittedChunk::Corrupt(CorruptChunk { path, inode }))
+            }
+        }
+    }
+
     /// Write a chunk to the staging directory.
     fn stage_chunk(
         &mut self,
         hash: &[u8],
         data: &[u8],
         compressed: Option<(CompressionFormat, &[u8])>,
+        replaces: Option<CorruptChunk>,
     ) -> StoreResult<()> {
         let (bytes, compression) = match compressed {
             Some((format, bytes))
@@ -204,8 +281,14 @@ impl ObjectWriter {
             path.set_extension(compression.as_str());
         }
         fs::write(&path, bytes).whatever("unable to stage chunk")?;
-        self.staged
-            .insert(hash.to_vec(), StagedChunk { path, compression });
+        self.staged.insert(
+            hash.to_vec(),
+            StagedChunk {
+                path,
+                compression,
+                replaces,
+            },
+        );
         Ok(())
     }
 
@@ -267,6 +350,9 @@ impl PayloadTarget for &mut ObjectWriter {
 
     fn write_block(&mut self, block: &VerifiedBlock<'_>) -> BundleResult<()> {
         self.track_failure(|writer| {
+            if !writer.pending.is_empty() {
+                bail!("unable to write a block after an incomplete stream chunk");
+            }
             writer.add_chunk(
                 block.hash,
                 block.data,
@@ -302,4 +388,23 @@ impl PayloadTarget for &mut ObjectWriter {
 fn move_into_place(from: &Path, to: &Path) -> io::Result<()> {
     fs::create_dir_all(to.parent().expect("store files are in subdirectories"))?;
     fs::rename(from, to)
+}
+
+/// Remove a corrupt chunk file unless another file has taken its place or it is gone.
+///
+/// Another writer could still replace the file between the check and the removal.
+/// Removing that replacement is safe, as this writer's own replacement under the other
+/// name is already durable.
+fn remove_if_unchanged(corrupt: &CorruptChunk) -> io::Result<()> {
+    let result = fs::symlink_metadata(&corrupt.path).and_then(|metadata| {
+        if metadata.ino() == corrupt.inode {
+            fs::remove_file(&corrupt.path)
+        } else {
+            Ok(())
+        }
+    });
+    match result {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }

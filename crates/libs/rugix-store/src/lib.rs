@@ -140,6 +140,9 @@ impl Store {
     }
 
     /// Open a stored object for reading.
+    ///
+    /// Garbage collection may delete an object that no ref names between resolving a ref
+    /// and opening the object. Opening then fails.
     pub fn open(&self, object: &ObjectId) -> StoreResult<ObjectReader> {
         let lock = self.layout.lock(LockMode::Shared)?;
         let object = Object::load(&self.layout, object)?;
@@ -180,6 +183,8 @@ impl Store {
     }
 
     /// Size of the content of a stored object.
+    ///
+    /// Takes no lock, so it fails if garbage collection deletes the object concurrently.
     pub fn size(&self, object: &ObjectId) -> StoreResult<NumBytes> {
         Ok(Object::load(&self.layout, object)?.size())
     }
@@ -197,7 +202,11 @@ impl Store {
     /// `retain` sees the name of each ref while no writer is alive. Waits until no
     /// writer, reader, or block provider is alive. Calling this while holding one of
     /// them in the same process therefore never returns.
-    pub fn gc(&self, retain: impl Fn(&str) -> bool) -> StoreResult<GcSummary> {
+    ///
+    /// Fails without deleting objects or chunks if a remaining ref is invalid or names a
+    /// missing or invalid object. Collection then stays blocked until that ref is
+    /// removed.
+    pub fn gc(&self, retain: impl Fn(&RefName) -> bool) -> StoreResult<GcSummary> {
         maintenance::collect(&self.layout, retain)
     }
 
@@ -218,7 +227,7 @@ impl Store {
 #[derive(Debug, Clone)]
 pub struct StoreRef {
     /// Name of the ref.
-    pub name: String,
+    pub name: RefName,
     /// Object the ref names.
     pub object: ObjectId,
 }
@@ -306,7 +315,7 @@ mod tests {
         assert_eq!(read(&store, "b/file"), second);
         assert!(read(&store, "empty").is_empty());
 
-        let summary = store.gc(|name| name != "a/file").unwrap();
+        let summary = store.gc(|name| name.as_str() != "a/file").unwrap();
         assert_eq!((summary.removed_refs, summary.removed_objects), (1, 1));
         assert!(!crashed.exists());
         assert!(!directory.path().join("store/refs/a").exists());
@@ -363,7 +372,7 @@ mod tests {
         assert!(!chunks.is_empty());
         let provider = store.block_provider(encoding.hash_algorithm).unwrap();
         for chunk in &chunks {
-            assert_eq!(chunk.compression, Some(CompressionFormat::Xz));
+            assert_eq!(chunk.path.extension().unwrap(), "xz");
             let block = provider.query(&chunk.hash).unwrap();
             assert_eq!(block.file, chunk.path);
             assert_eq!(block.compression, Some(CompressionFormat::Xz));
@@ -384,6 +393,126 @@ mod tests {
         let object = store.resolve(&name("file")).unwrap().unwrap();
         let mut data = Vec::new();
         assert!(store.open(&object).unwrap().read_to_end(&mut data).is_err());
+    }
+
+    /// Verifies that writing content again replaces a corrupted chunk it shares.
+    #[test]
+    fn writers_replace_corrupted_chunks() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::new(directory.path().join("store"));
+        let data = random_bytes(4, 256 * 1024);
+        write(&store, "file", &data);
+        let chunk = store.layout.chunks().unwrap().remove(0);
+        fs::write(&chunk.path, b"corrupted").unwrap();
+
+        write(&store, "copy", &data);
+        assert_eq!(read(&store, "file"), data);
+        assert_eq!(read(&store, "copy"), data);
+        assert!(store.verify().unwrap().is_empty());
+    }
+
+    /// Verifies that a writer fails instead of replacing a chunk it cannot read.
+    #[test]
+    fn writers_keep_unreadable_chunks() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::new(directory.path().join("store"));
+        let data = random_bytes(8, 256 * 1024);
+        write(&store, "file", &data);
+        let chunk = store.layout.chunks().unwrap().remove(0);
+        fs::remove_file(&chunk.path).unwrap();
+        fs::create_dir(&chunk.path).unwrap();
+
+        let mut writer = store
+            .writer(DEFAULT_CHUNKER, DEFAULT_HASH_ALGORITHM)
+            .unwrap();
+        let written = writer.write_all(&data).is_ok();
+        assert!(!written || writer.commit(&name("copy")).is_err());
+        assert!(chunk.path.is_dir());
+        assert!(store.resolve(&name("copy")).unwrap().is_none());
+    }
+
+    /// Verifies that garbage collection keeps another copy of a chunk while the copy
+    /// readers use is corrupt, and deletes it once that copy is intact.
+    #[test]
+    fn collection_keeps_intact_copies_of_corrupted_chunks() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::new(directory.path().join("store"));
+        let data = "compressible\n".repeat(1024).into_bytes();
+        write(&store, "file", &data);
+        let compressed = store.layout.chunks().unwrap().remove(0);
+        assert_eq!(compressed.path.extension().unwrap(), "xz");
+        let raw = store
+            .layout
+            .chunk_path(compressed.algorithm, &compressed.hash, None);
+        fs::write(&raw, &data).unwrap();
+        let intact = fs::read(&compressed.path).unwrap();
+        fs::write(&compressed.path, b"corrupted").unwrap();
+
+        store.gc(|_| true).unwrap();
+        assert!(raw.exists());
+
+        fs::write(&compressed.path, intact).unwrap();
+        store.gc(|_| true).unwrap();
+        assert!(!raw.exists());
+        assert_eq!(read(&store, "file"), data);
+    }
+
+    /// Verifies that garbage collection deletes nothing when a retained ref names a
+    /// missing object.
+    #[test]
+    fn collection_keeps_chunks_of_refs_with_missing_objects() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::new(directory.path().join("store"));
+        write(&store, "file", &random_bytes(6, 256 * 1024));
+        write(&store, "other", &random_bytes(7, 256 * 1024));
+        let object = store.resolve(&name("file")).unwrap().unwrap();
+        fs::remove_file(store.layout.object_path(&object)).unwrap();
+        let chunks = store.layout.chunks().unwrap().len();
+
+        assert!(store.gc(|_| true).is_err());
+        assert_eq!(store.layout.chunks().unwrap().len(), chunks);
+        assert_eq!(read(&store, "other"), random_bytes(7, 256 * 1024));
+    }
+
+    /// Verifies that names address single refs or all refs below them.
+    #[test]
+    fn refs_are_listed_resolved_and_removed_by_prefix() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::new(directory.path().join("store"));
+        write(&store, "app/1/file", b"one");
+        write(&store, "app/2/file", b"two");
+        write(&store, "other", b"three");
+        let names = |prefix: Option<&str>| {
+            store
+                .list(prefix.map(name).as_ref())
+                .unwrap()
+                .into_iter()
+                .map(|stored| stored.name.as_str().to_owned())
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(names(None), ["app/1/file", "app/2/file", "other"]);
+        assert_eq!(names(Some("app")), ["app/1/file", "app/2/file"]);
+        assert_eq!(names(Some("other")), ["other"]);
+        assert!(names(Some("missing")).is_empty());
+        assert!(store.resolve(&name("app")).unwrap().is_none());
+        assert!(store.resolve(&name("other/file")).unwrap().is_none());
+
+        store.remove(&name("app")).unwrap();
+        assert_eq!(names(None), ["other"]);
+    }
+
+    /// Verifies that verification reports a ref with invalid content.
+    #[test]
+    fn invalid_refs_are_reported() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::new(directory.path().join("store"));
+        write(&store, "file", b"content");
+        fs::write(store.layout.ref_path(&name("file")), "invalid").unwrap();
+
+        let problems = store.verify().unwrap();
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].starts_with("ref file:"), "{problems:?}");
     }
 
     /// Verifies that a writer whose chunk could not be staged rejects further writes
