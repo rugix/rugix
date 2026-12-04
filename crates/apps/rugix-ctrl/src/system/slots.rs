@@ -9,8 +9,8 @@ use tracing::warn;
 use crate::config::system::BlockSlotConfig;
 use crate::config::system::SlotConfig;
 
-use super::root::SystemRoot;
 use super::SystemResult;
+use super::root::SystemRoot;
 use rugix_common::disk::blkdev::BlockDevice;
 
 /// Unique index of a slot of a system.

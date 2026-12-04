@@ -1,11 +1,12 @@
 [package]
 name = "rugix-hooks"
-edition = "2021"
+edition = "2024"
 authors.workspace = true
 version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+publish = false
 
 [dependencies]
 tracing.workspace = true

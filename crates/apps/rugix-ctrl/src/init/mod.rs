@@ -12,10 +12,10 @@ use std::thread;
 use std::time::Duration;
 
 use nix::mount::MntFlags;
-use reportify::bail;
-use reportify::ensure;
 use reportify::ErrorExt;
 use reportify::ResultExt;
+use reportify::bail;
+use reportify::ensure;
 use rugix_common::disk::blkdev::BlockDevice;
 
 use rugix_common::mount::is_mount_point;
@@ -33,31 +33,31 @@ use crate::config::state::PersistFileConfig;
 use crate::config::state::StateConfig;
 use crate::config::system::SystemConfig;
 use crate::state::load_state_config;
+use crate::system::System;
+use crate::system::SystemError;
+use crate::system::SystemResult;
 use crate::system::boot_flows::BootFlowCapabilities;
 use crate::system::config::load_system_config;
-use crate::system::data_partition::resolve_driver;
 use crate::system::data_partition::DriverContext;
+use crate::system::data_partition::resolve_driver;
 use crate::system::partitions::resolve_data_partition;
 use crate::system::paths::MOUNT_POINT_CONFIG;
 use crate::system::paths::MOUNT_POINT_DATA;
 use crate::system::paths::MOUNT_POINT_SYSTEM;
-use crate::system::root::find_system_device;
 use crate::system::root::SystemRoot;
-use crate::system::System;
-use crate::system::SystemError;
-use crate::system::SystemResult;
+use crate::system::root::find_system_device;
 use rugix_hooks::HooksLoader;
 use rugix_hooks::RunOptions;
-use xscript::run;
-use xscript::vars;
 use xscript::Run;
 use xscript::Vars;
+use xscript::run;
+use xscript::vars;
 
+use crate::utils::DEFERRED_SPARE_REBOOT_FLAG;
 use crate::utils::clear_flag;
 use crate::utils::is_flag_set;
 use crate::utils::is_init_process;
 use crate::utils::read_deferred_reboot_target;
-use crate::utils::DEFERRED_SPARE_REBOOT_FLAG;
 
 mod bootstrap;
 mod error_shell;
@@ -86,6 +86,9 @@ const STATE_PROFILES_DIR: &str = "/run/rugix/mounts/data/state/";
 const DEFAULT_STATE_DIR: &str = "/run/rugix/mounts/data/state/default";
 
 fn init() -> SystemResult<()> {
+    let path = default_search_path(std::env::var("PATH").ok().as_deref());
+    // SAFETY: No other thread exists yet. The logging setup below starts the first one.
+    unsafe { std::env::set_var("PATH", &path) };
     let quiet_result = kernel_cmdline::init_quiet();
     let quiet_enabled = quiet_result.as_ref().copied().unwrap_or(false);
     let mut cli = rugix_cli::CliBuilder::new();
@@ -104,22 +107,7 @@ fn init() -> SystemResult<()> {
         silent: quiet_enabled,
     };
 
-    const DEFAULT_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
-    if let Ok(path) = std::env::var("PATH") {
-        let mut paths = path.split(':').collect::<Vec<_>>();
-        for default_path in DEFAULT_PATH.split(':').rev() {
-            if !paths.contains(&default_path) {
-                info!("adding '{}' to PATH", default_path);
-                paths.insert(0, default_path);
-            }
-        }
-        let new_path = paths.join(":");
-        std::env::set_var("PATH", &new_path);
-        info!("PATH='{}'", new_path);
-    } else {
-        std::env::set_var("PATH", DEFAULT_PATH);
-        info!("PATH='{}'", DEFAULT_PATH);
-    }
+    info!("PATH='{}'", path);
 
     // Mount essential filesystems.
     mount_essential_filesystems()?;
@@ -835,8 +823,8 @@ fn exec_chroot_init(
 fn exec_system_init() -> SystemResult<()> {
     info!("Starting system init process.");
     let systemd_init = &CString::new("/sbin/init").unwrap();
-    nix::unistd::execv(systemd_init, &[systemd_init]).whatever("unable to run system init")?;
-    Ok(())
+    let Err(error) = nix::unistd::execv(systemd_init, &[systemd_init]);
+    Err(error).whatever("unable to run system init")
 }
 
 /// Reboot the system to the spare partitions if the deferred spare reboot flag is set.
@@ -923,6 +911,21 @@ where
             None
         }
     }
+}
+
+/// Prepend the standard system directories missing from the given `PATH`.
+fn default_search_path(path: Option<&str>) -> String {
+    const DEFAULT_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+    let Some(path) = path else {
+        return DEFAULT_PATH.to_owned();
+    };
+    let mut paths = path.split(':').collect::<Vec<_>>();
+    for default_path in DEFAULT_PATH.split(':').rev() {
+        if !paths.contains(&default_path) {
+            paths.insert(0, default_path);
+        }
+    }
+    paths.join(":")
 }
 
 #[cfg(test)]

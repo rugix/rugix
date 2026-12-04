@@ -1,18 +1,18 @@
 //! Operations concerning installed applications.
 
 use indexmap::IndexMap;
-use reportify::bail;
 use reportify::ResultExt;
+use reportify::bail;
 use serde::Deserialize;
 use serde::Serialize;
 use tracing::error;
 use tracing::info;
 use tracing::warn;
 
-use super::local::ExecutionContext;
 use super::EventSink;
 use super::NoEvent;
 use super::Operation;
+use super::local::ExecutionContext;
 use crate::apps::logs::LogQuery;
 use crate::apps::manager::AppManager;
 use crate::config::apps::AppConfiguration;

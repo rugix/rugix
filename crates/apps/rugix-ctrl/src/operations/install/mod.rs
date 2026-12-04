@@ -9,9 +9,9 @@ use std::io::Write;
 use std::path::Path;
 
 use byte_calc::NumBytes;
+use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
-use reportify::ResultExt;
 use rugix_bundle::format;
 use rugix_bundle::format::decode::decode_slice;
 use rugix_bundle::reader::BundleReader;
@@ -27,9 +27,9 @@ use si_crypto_hashes::Hasher;
 use tracing::info;
 use tracing::warn;
 
-use super::local::ExecutionContext;
 use super::EventSink;
 use super::Operation;
+use super::local::ExecutionContext;
 use crate::apps::manager::AppManager;
 use crate::config::apps::AppConfiguration;
 use crate::config::apps::AppOrigin;
@@ -41,10 +41,10 @@ use crate::http_source::HttpFetchConfig;
 use crate::http_source::HttpSource;
 use crate::http_source::RangeQueryStrategy;
 use crate::http_source::RetryConfig;
-use crate::system::boot_groups::BootGroup;
-use crate::system::boot_groups::BootGroupIdx;
 use crate::system::System;
 use crate::system::SystemResult;
+use crate::system::boot_groups::BootGroup;
+use crate::system::boot_groups::BootGroupIdx;
 use crate::utils::lock_update;
 use crate::utils::set_deferred_reboot_target;
 
@@ -761,14 +761,14 @@ mod tests {
     use rugix_bundle::reader::BundleReader;
     use rugix_bundle::reader::BundleSource;
 
+    use super::HashWriter;
+    use super::ProgressCursors;
     use super::configured_signature_key_algorithms;
     use super::configured_signature_roots;
     use super::enforce_bundle_component_policy;
     use super::require_update_target;
     use super::requires_bundle_components;
     use super::verify_bundle_signature;
-    use super::HashWriter;
-    use super::ProgressCursors;
     use crate::config::config::Config;
 
     #[test]
@@ -833,9 +833,11 @@ mod tests {
         let required: Config =
             toml::from_str("[compatibility]\nrequire-bundle-components = true\n").unwrap();
         assert!(requires_bundle_components(&required));
-        assert!(toml::to_string(&required)
-            .unwrap()
-            .contains("require-bundle-components = true"));
+        assert!(
+            toml::to_string(&required)
+                .unwrap()
+                .contains("require-bundle-components = true")
+        );
         assert!(enforce_bundle_component_policy(&default, false, "system").is_ok());
         assert!(enforce_bundle_component_policy(&required, true, "system").is_ok());
         assert!(enforce_bundle_component_policy(&required, false, "system").is_err());

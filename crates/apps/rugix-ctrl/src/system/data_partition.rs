@@ -13,10 +13,10 @@ use reportify::ResultExt;
 use rugix_common::partitions::mkfs_ext4;
 use tracing::info;
 use tracing::warn;
-use xscript::cmd_os;
-use xscript::run;
 use xscript::ParentEnv;
 use xscript::Run;
+use xscript::cmd_os;
+use xscript::run;
 
 use crate::config::system::CustomDataPartitionDriverConfig;
 use crate::config::system::DataPartitionDriverConfig;
@@ -557,10 +557,10 @@ fn read_throwaway_entropy(len: usize) -> SystemResult<Vec<u8>> {
     use std::io::Read;
     let mut buf = vec![0u8; len];
     for source in ["/dev/hwrng", "/dev/urandom"] {
-        if let Ok(mut f) = std::fs::File::open(source) {
-            if f.read_exact(&mut buf).is_ok() {
-                return Ok(buf);
-            }
+        if let Ok(mut f) = std::fs::File::open(source)
+            && f.read_exact(&mut buf).is_ok()
+        {
+            return Ok(buf);
         }
     }
     Err(reportify::whatever!(

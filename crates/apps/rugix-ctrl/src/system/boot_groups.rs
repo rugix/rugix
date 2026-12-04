@@ -7,9 +7,9 @@ use reportify::bail;
 
 use crate::config::system::BootGroupConfig;
 
+use super::SystemResult;
 use super::slots::SlotIdx;
 use super::slots::SystemSlots;
-use super::SystemResult;
 
 /// Unique index of a boot group of a system.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

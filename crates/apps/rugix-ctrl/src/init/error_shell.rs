@@ -16,15 +16,15 @@ use std::os::fd::AsFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::time::Duration;
 
-use nix::poll::poll;
 use nix::poll::PollFd;
 use nix::poll::PollFlags;
 use nix::poll::PollTimeout;
+use nix::poll::poll;
+use nix::sys::termios::SetArg;
+use nix::sys::termios::Termios;
 use nix::sys::termios::cfmakeraw;
 use nix::sys::termios::tcgetattr;
 use nix::sys::termios::tcsetattr;
-use nix::sys::termios::SetArg;
-use nix::sys::termios::Termios;
 use reportify::ResultExt;
 use tracing::warn;
 
@@ -170,8 +170,8 @@ fn wait_for_debug_key(console: &fs::File, timeout: Duration) -> SystemResult<boo
 
 fn exec_debug_shell() -> SystemResult<()> {
     let shell = CString::new("/bin/sh").unwrap();
-    nix::unistd::execv(&shell, &[&shell]).whatever("unable to run debug shell")?;
-    Ok(())
+    let Err(error) = nix::unistd::execv(&shell, &[&shell]);
+    Err(error).whatever("unable to run debug shell")
 }
 
 const fn default_shell_on_error_timeout() -> Duration {

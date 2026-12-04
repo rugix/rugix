@@ -1,24 +1,22 @@
 [package]
 name = "rugix-fs"
 description = "Abortable, blocking filesystem APIs with good error reporting."
-edition = "2021"
+edition = "2024"
 authors.workspace = true
 version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+publish = false
 
 [dependencies]
-tempfile = "3.15.0"
-walkdir = "2.5.0"
-
-nix.workspace = true
-tracing.workspace = true
-
 byte-calc.workspace = true
+nix.workspace = true
 reportify.workspace = true
-
 rugix-tasks.workspace = true
+tempfile.workspace = true
+tracing.workspace = true
+walkdir.workspace = true
 
 [lints]
 workspace = true

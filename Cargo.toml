@@ -11,15 +11,23 @@ homepage = "https://rugix.org/"
 
 [workspace.dependencies]
 # Third-party crates.
+aws-lc-rs = { version = "1.18", features = ["ring-sig-verify"] }
 bytes = "1.7.1"
 clap = { version = "4.5.24", features = ["derive"] }
+cms = "0.2.3"
 console = "0.15.10"
+const-oid = { version = "0.9", features = ["db"] }
+crc32fast = "1.3.2"
 ctrlc = { version = "3.4.5", features = ["termination"] }
+der = { version = "0.7", features = ["std", "alloc", "oid"] }
+digest = "0.10.7"
 flume = { version = "0.11.1", features = ["async"] }
 futures = "0.3.31"
 hashbrown = { version = "0.15.2", features = ["serde"] }
 hex = "0.4.3"
-jiff = { version = "0.2.1", features = ["serde"] }
+indexmap = { version = "2.5.0", features = ["serde"] }
+indoc = "2.0.3"
+jiff = { version = "0.2.14", features = ["serde"] }
 jsonschema = { version = "0.53.0", default-features = false }
 libc = "0.2.169"
 nix = { version = "0.29", features = [
@@ -31,25 +39,54 @@ nix = { version = "0.29", features = [
     "term",
     "zerocopy",
 ] }
+pem-rfc7468 = { version = "0.7", features = ["std", "alloc"] }
 pin-project = "1.1.8"
+rand = "0.10.1"
+rcgen = "0.13"
+# The version of `rustls` must match the version used by `ureq`.
+rustls = { version = "0.23.46", default-features = false, features = [
+    "aws_lc_rs",
+    "logging",
+    "std",
+    "tls12",
+] }
+rustls-pki-types = { version = "1.12", default-features = false, features = ["std"] }
+rustls-webpki = { version = "0.103.16", default-features = false, features = [
+    "std",
+    "aws-lc-rs",
+] }
 scoped-tls = "1.0.1"
 serde = { version = "1.0.217", features = ["derive"] }
 serde_json = "1.0.138"
+serde_yaml_ng = "0.10"
+sha1 = "0.10.6"
 sha2 = "0.10.8"
+spki = "0.7"
+tar = "0.4.44"
+tempfile = "3.20.0"
 thiserror = "2.0.11"
 tokio = { version = "1.43.0", features = ["full"] }
-toml = "0.8.19"
+toml = "1.0"
 tracing = "0.1"
+tracing-subscriber = { version = "0.3.19", features = ["env-filter"] }
+ureq = { version = "3.0.3", default-features = false, features = [
+    "rustls-no-provider",
+    "platform-verifier",
+] }
+uuid = "1.11.0"
+walkdir = "2.5.0"
+x509-cert = "0.2.5"
 xz2 = "0.1.7"
+zeroize = { version = "1", features = ["alloc"] }
 
 # In-house crates.
 anyver = "0.3.0"
 byte-calc = { version = "0.2.0", features = ["serde", "bytes"] }
 reportify = "0.2.2"
 si-crypto-hashes = { version = "0.1.2", features = ["serde", "legacy"] }
-si-observability = { version = "0.1.2", features = ["clap4"] }
-sidex = { git = "https://github.com/silitics/sidex.git", tag = "v0.4.1", features = ["serde-1"] }
-sidex-build-rs = { git = "https://github.com/silitics/sidex.git", tag = "v0.4.1" }
+si-observability = { version = "0.1.4", features = ["clap4"] }
+sidex = { version = "0.6.2", features = ["serde-1"] }
+sidex-build-rs = "0.6.2"
 xscript = { version = "0.4.0", features = ["tokio"] }
 
 # Rugix-specific crates.
@@ -59,7 +96,6 @@ rugix-cli = { path = "crates/libs/rugix-cli" }
 rugix-common = { path = "crates/libs/rugix-common" }
 rugix-component-set = { path = "crates/libs/rugix-component-set" }
 rugix-compression = { path = "crates/libs/rugix-compression" }
-rugix-fs = { path = "crates/libs/rugix-fs" }
 rugix-hooks = { path = "crates/libs/rugix-hooks" }
 rugix-store = { path = "crates/libs/rugix-store" }
 rugix-tasks = { path = "crates/libs/rugix-tasks" }

@@ -31,24 +31,24 @@
 use std::io;
 use std::io::Read;
 use std::ops::Range;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::sync::Condvar;
 use std::sync::Mutex;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use reportify::bail;
 use reportify::ResultExt;
+use reportify::bail;
+use rugix_bundle::BundleResult;
 use rugix_bundle::reader::BundleSource;
 use rugix_bundle::reader::RangeSource;
 use rugix_bundle::reader::SourceReader;
-use rugix_bundle::BundleResult;
 use serde::Deserialize;
 use serde::Serialize;
 use tracing::warn;
+use ureq::Body;
 use ureq::http::Response;
 use ureq::unversioned::resolver::DefaultResolver;
-use ureq::Body;
 
 use crate::system::SystemResult;
 
@@ -56,8 +56,8 @@ mod options;
 mod stats;
 mod transport;
 
-pub(crate) use options::parse_max_range_size;
 pub use options::HttpFetchConfig;
+pub(crate) use options::parse_max_range_size;
 pub use stats::DownloadStats;
 
 use stats::Counters;
@@ -325,20 +325,20 @@ impl HttpResource {
             bail!("server did not return a full bundle response")
         }
         self.validate(&response)?;
-        if let (Some(expected), Some(found)) = (self.size, content_length(&response)?) {
-            if expected != found {
-                bail!("bundle length changed during download")
-            }
+        if let (Some(expected), Some(found)) = (self.size, content_length(&response)?)
+            && expected != found
+        {
+            bail!("bundle length changed during download")
         }
         Ok(response)
     }
 
     fn validate(&self, response: &Response<Body>) -> BundleResult<()> {
         validate_encoding(response)?;
-        if let (Some(expected), Some(found)) = (&self.etag, response.headers().get("ETag")) {
-            if found.to_str().whatever("invalid bundle ETag")? != expected.as_ref() {
-                bail!("bundle ETag changed during download");
-            }
+        if let (Some(expected), Some(found)) = (&self.etag, response.headers().get("ETag"))
+            && found.to_str().whatever("invalid bundle ETag")? != expected.as_ref()
+        {
+            bail!("bundle ETag changed during download");
         }
         Ok(())
     }
@@ -576,14 +576,13 @@ fn content_range(response: &Response<Body>) -> BundleResult<(u64, u64, u64)> {
 }
 
 fn validate_encoding(response: &Response<Body>) -> BundleResult<()> {
-    if let Some(encoding) = response.headers().get("Content-Encoding") {
-        if !encoding
+    if let Some(encoding) = response.headers().get("Content-Encoding")
+        && !encoding
             .to_str()
             .whatever("invalid HTTP content encoding")?
             .eq_ignore_ascii_case("identity")
-        {
-            bail!("encoded HTTP responses cannot preserve bundle byte offsets");
-        }
+    {
+        bail!("encoded HTTP responses cannot preserve bundle byte offsets");
     }
     Ok(())
 }
@@ -597,11 +596,11 @@ mod tests {
     use std::io::Write;
     use std::net::TcpListener;
     use std::net::TcpStream;
+    use std::sync::Arc;
+    use std::sync::Mutex;
     use std::sync::atomic::AtomicBool;
     use std::sync::atomic::AtomicUsize;
     use std::sync::atomic::Ordering;
-    use std::sync::Arc;
-    use std::sync::Mutex;
     use std::thread::JoinHandle;
     use std::time::Duration;
     use std::time::Instant;
@@ -628,10 +627,10 @@ mod tests {
             Self {
                 status: "206 Partial Content",
                 headers: format!(
-                "Content-Range: bytes {start}-{}/8\r\nContent-Length: {}\r\nETag: \"fixture\"\r\n",
-                end - 1,
-                end - start
-            ),
+                    "Content-Range: bytes {start}-{}/8\r\nContent-Length: {}\r\nETag: \"fixture\"\r\n",
+                    end - 1,
+                    end - start
+                ),
                 header_delay: Duration::ZERO,
                 chunks: vec![(Duration::ZERO, b"01234567"[start..end].to_vec())],
                 close: false,
@@ -746,7 +745,7 @@ mod tests {
                         std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                     ) =>
                 {
-                    continue
+                    continue;
                 }
                 Err(_) => break,
             }
@@ -825,9 +824,11 @@ mod tests {
         assert_eq!(tracker.get_download_stats().bytes_read.raw, 13);
         assert_eq!(tracker.get_download_stats().bytes_skipped.raw, 0);
         let requests = server.state.requests.lock().unwrap();
-        assert!(requests.iter().skip(1).all(|request| request
-            .to_ascii_lowercase()
-            .contains("if-match: \"fixture\"")));
+        assert!(requests.iter().skip(1).all(|request| {
+            request
+                .to_ascii_lowercase()
+                .contains("if-match: \"fixture\"")
+        }));
     }
 
     /// A truncated body resumes at its private cursor without downloading received bytes
@@ -852,9 +853,11 @@ mod tests {
         assert_eq!(bytes, b"234567");
         drop(reader);
         assert_eq!(tracker.get_download_stats().bytes_read.raw, 7);
-        assert!(server.state.requests.lock().unwrap()[2]
-            .to_ascii_lowercase()
-            .contains("range: bytes=5-7"));
+        assert!(
+            server.state.requests.lock().unwrap()[2]
+                .to_ascii_lowercase()
+                .contains("range: bytes=5-7")
+        );
     }
 
     /// Repeated empty responses exhaust the retry budget instead of looping indefinitely.
@@ -976,20 +979,22 @@ mod tests {
         stalled.header_delay = TIMEOUT * 2;
         let server = Server::new(vec![stalled]);
         let started = Instant::now();
-        assert!(HttpSource::new_with_timeouts(
-            &server.url,
-            RangeQueryStrategy::Disabled,
-            RetryConfig {
-                max_retries: 0,
-                ..RetryConfig::default()
-            },
-            TIMEOUT / 2,
-            &HttpFetchConfig {
-                stall_timeout: TIMEOUT * 3,
-                ..HttpFetchConfig::default()
-            }
-        )
-        .is_err());
+        assert!(
+            HttpSource::new_with_timeouts(
+                &server.url,
+                RangeQueryStrategy::Disabled,
+                RetryConfig {
+                    max_retries: 0,
+                    ..RetryConfig::default()
+                },
+                TIMEOUT / 2,
+                &HttpFetchConfig {
+                    stall_timeout: TIMEOUT * 3,
+                    ..HttpFetchConfig::default()
+                }
+            )
+            .is_err()
+        );
         assert!(started.elapsed() < Duration::from_secs(2));
     }
 }

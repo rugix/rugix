@@ -1,8 +1,8 @@
 //! RAUC-compatible boot flows.
 
 use hashbrown::HashMap;
-use reportify::bail;
 use reportify::ResultExt;
+use reportify::bail;
 use sidex::types::Str;
 
 use crate::boot::fwenv::load_vars;
@@ -185,15 +185,14 @@ impl BootFlow for RaucUboot {
             .values()
             .map(|group| group.name.as_str())
             .collect::<Vec<_>>();
-        if let Some(group) = uboot_default_group(boot_order, &boot_env, &configured_names) {
-            if let Some(group) = self
+        if let Some(group) = uboot_default_group(boot_order, &boot_env, &configured_names)
+            && let Some(group) = self
                 .inner
                 .groups
                 .values()
                 .find(|candidate| candidate.name == group)
-            {
-                return Ok(group.idx);
-            }
+        {
+            return Ok(group.idx);
         }
         bail!("unable to determine the default boot group");
     }
@@ -311,15 +310,14 @@ impl BootFlow for RaucGrub {
             .values()
             .map(|group| group.name.as_str())
             .collect::<Vec<_>>();
-        if let Some(group) = grub_default_group(boot_order, &boot_env, &configured_names) {
-            if let Some(group) = self
+        if let Some(group) = grub_default_group(boot_order, &boot_env, &configured_names)
+            && let Some(group) = self
                 .inner
                 .groups
                 .values()
                 .find(|candidate| candidate.name == group)
-            {
-                return Ok(group.idx);
-            }
+        {
+            return Ok(group.idx);
         }
         bail!("unable to determine the default boot group");
     }

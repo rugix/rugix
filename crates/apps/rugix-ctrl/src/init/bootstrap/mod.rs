@@ -9,26 +9,26 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use byte_calc::NumBytes;
+use reportify::ResultExt;
 use reportify::bail;
 use reportify::ensure;
-use reportify::ResultExt;
+use rugix_common::disk::PartitionTable;
+use rugix_common::disk::PartitionTableType;
 use rugix_common::disk::blkpg::update_kernel_partitions;
+use rugix_common::disk::repart::PartitionSchema;
+use rugix_common::disk::repart::SchemaPartition;
 use rugix_common::disk::repart::generic_efi_partition_schema;
 use rugix_common::disk::repart::generic_mbr_partition_schema;
 use rugix_common::disk::repart::repart;
-use rugix_common::disk::repart::PartitionSchema;
-use rugix_common::disk::repart::SchemaPartition;
-use rugix_common::disk::PartitionTable;
-use rugix_common::disk::PartitionTableType;
 use rugix_common::partitions::mkfs_ext4;
 use rugix_hooks::HooksLoader;
 use rugix_hooks::RunOptions;
 use sha2::Digest;
 use tracing::info;
 use tracing::warn;
-use xscript::run;
 use xscript::Run;
 use xscript::Vars;
+use xscript::run;
 
 use crate::config::bootstrapping::BootstrappingConfig;
 use crate::config::bootstrapping::DefaultLayoutConfig;
@@ -36,13 +36,13 @@ use crate::config::bootstrapping::Filesystem;
 use crate::config::bootstrapping::SystemLayoutConfig;
 use crate::config::system::PartitionConfig;
 use crate::config::system::SystemConfig;
+use crate::system::SystemResult;
 use crate::system::config::SYSTEM_CONFIG_PATH;
-use crate::system::data_partition::resolve_driver;
 use crate::system::data_partition::DriverContext;
+use crate::system::data_partition::resolve_driver;
 use crate::system::paths::MOUNT_POINT_CONFIG;
 use crate::system::paths::MOUNT_POINT_DATA;
 use crate::system::root::SystemRoot;
-use crate::system::SystemResult;
 use crate::utils::clear_flag;
 
 use journal::Journal;
@@ -443,9 +443,11 @@ filesystem = { type = "ext4", label = "data" }
                 Some(b"[data-partition]\npartition = 5\n".as_slice()),
             ),
         ] {
-            assert!(journal
-                .validate_binding(&target, &configuration_digest(bootstrap, system))
-                .is_err());
+            assert!(
+                journal
+                    .validate_binding(&target, &configuration_digest(bootstrap, system))
+                    .is_err()
+            );
         }
         let mut moved = target.clone();
         moved.partitions[4].start += NumBlocks::ONE;
@@ -456,9 +458,11 @@ filesystem = { type = "ext4", label = "data" }
         let mut sector_size = target.clone();
         sector_size.block_size = rugix_common::utils::units::NumBytes::from_raw(4096);
         assert!(journal.validate_plan(&sector_size).is_err());
-        assert!(Journal::new(&target, original, vec![4, 4])
-            .validate_plan(&target)
-            .is_err());
+        assert!(
+            Journal::new(&target, original, vec![4, 4])
+                .validate_plan(&target)
+                .is_err()
+        );
     }
 
     /// Default GPT/MBR layouts format new data only, using partition numbers across gaps.

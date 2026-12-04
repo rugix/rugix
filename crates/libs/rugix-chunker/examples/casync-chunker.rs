@@ -8,8 +8,8 @@ use clap::Parser;
 use byte_calc::ByteLen;
 use byte_calc::NumBytes;
 
-use rugix_chunker::casync::CasyncChunker;
 use rugix_chunker::Chunker;
+use rugix_chunker::casync::CasyncChunker;
 use si_crypto_hashes::HashAlgorithm;
 
 /// Command line arguments.

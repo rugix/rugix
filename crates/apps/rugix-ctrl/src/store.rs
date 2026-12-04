@@ -3,8 +3,8 @@
 //! Rugix Apps keeps `app-file` payloads that opt into the store there. Installations
 //! of system and app bundles use its chunks as local block candidates.
 
-use reportify::bail;
 use reportify::ResultExt;
+use reportify::bail;
 use rugix_store::RefName;
 use rugix_store::Store;
 

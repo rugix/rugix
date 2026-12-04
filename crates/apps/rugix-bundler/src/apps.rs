@@ -7,10 +7,12 @@ use std::path::Component as PathComponent;
 use std::path::Path;
 use std::path::PathBuf;
 
+use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
-use reportify::ResultExt;
+use rugix_bundle::BundleResult;
 use rugix_bundle::bundle_hash;
+use rugix_bundle::manifest::APP_MANIFEST_FORMAT_VERSION;
 use rugix_bundle::manifest::AppArchiveDeliveryConfig;
 use rugix_bundle::manifest::AppConfigurationConfig;
 use rugix_bundle::manifest::AppFileDeliveryConfig;
@@ -24,8 +26,6 @@ use rugix_bundle::manifest::DeliveryConfig;
 use rugix_bundle::manifest::Payload;
 use rugix_bundle::manifest::UpdateType;
 use rugix_bundle::manifest::XzCompression;
-use rugix_bundle::manifest::APP_MANIFEST_FORMAT_VERSION;
-use rugix_bundle::BundleResult;
 use rugix_chunker::ChunkerAlgorithm;
 use tracing::info;
 
@@ -220,14 +220,14 @@ fn append_configuration(
             .map_err(|error| {
                 reportify::whatever!("invalid application configuration schema: {error}")
             })?;
-        if let Some((_, default)) = &default {
-            if let Err(error) = validator.validate(default.as_json()) {
-                let location = error.instance_path().to_string();
-                if location.is_empty() {
-                    bail!("default application configuration does not match its schema");
-                }
-                bail!("default application configuration at {location} does not match its schema");
+        if let Some((_, default)) = &default
+            && let Err(error) = validator.validate(default.as_json())
+        {
+            let location = error.instance_path().to_string();
+            if location.is_empty() {
+                bail!("default application configuration does not match its schema");
             }
+            bail!("default application configuration at {location} does not match its schema");
         }
     }
 

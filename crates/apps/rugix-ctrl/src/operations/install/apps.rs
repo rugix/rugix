@@ -12,16 +12,16 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use byte_calc::NumBytes;
+use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
-use reportify::ResultExt;
 use rugix_bundle::format;
 use rugix_bundle::reader::BundleReader;
 use rugix_bundle::reader::PayloadReader;
 use rugix_bundle::reader::StoredBlockProvider;
 use rugix_bundle::xdelta::xdelta_decompress;
-use rugix_common::path::ensure_no_symlink_components;
 use rugix_common::path::ValidatedRelativePath;
+use rugix_common::path::ensure_no_symlink_components;
 use rugix_common::pipe::buffered_pipe;
 use rugix_store::DEFAULT_CHUNKER;
 use rugix_store::DEFAULT_HASH_ALGORITHM;
@@ -30,14 +30,14 @@ use tracing::debug;
 use tracing::info;
 use tracing::warn;
 
-use super::enforce_bundle_component_policy;
-use super::require_compatible_components;
-use super::run_compatibility_check;
 use super::BufferedPipeTarget;
 use super::BundleInstallEvent;
 use super::BundleInstallOptions;
 use super::BundleKind;
 use super::HashWriter;
+use super::enforce_bundle_component_policy;
+use super::require_compatible_components;
+use super::run_compatibility_check;
 use crate::apps::files::GenerationFiles;
 use crate::apps::manager::AppManager;
 use crate::config::config::Config;
@@ -371,10 +371,10 @@ fn app_file_block_provider(
             .unwrap_or_default();
         if !indices.is_empty() {
             let data_file = old_generation_dir.join(payload_path);
-            if data_file.exists() {
-                if let Err(error) = provider.add_indices(&indices, data_file) {
-                    warn!("failed to load app-file block indices: {error:?}");
-                }
+            if data_file.exists()
+                && let Err(error) = provider.add_indices(&indices, data_file)
+            {
+                warn!("failed to load app-file block indices: {error:?}");
             }
         }
     }
@@ -640,18 +640,18 @@ mod tests {
     use rugix_bundle::reader::BundleReader;
     use rugix_bundle::reader::BundleSource;
     use rugix_common::path::ValidatedRelativePath;
-    use rugix_store::Store;
     use rugix_store::DEFAULT_CHUNKER;
     use rugix_store::DEFAULT_HASH_ALGORITHM;
+    use rugix_store::Store;
     use si_crypto_hashes::HashDigest;
 
+    use super::AppPayloadDelivery;
+    use super::DeltaSource;
+    use super::NewGeneration;
     use super::find_delta_source;
     use super::install_app_file;
     use super::validate_app_archive;
     use super::validate_app_deliveries;
-    use super::AppPayloadDelivery;
-    use super::DeltaSource;
-    use super::NewGeneration;
     use crate::apps::files::GenerationFiles;
     use crate::apps::manager::AppManager;
     use crate::config::apps::AppsConfig;

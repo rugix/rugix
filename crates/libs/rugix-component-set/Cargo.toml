@@ -1,12 +1,13 @@
 [package]
 name = "rugix-component-set"
 description = "Component compatibility evaluation for Rugix."
-edition = "2021"
+edition = "2024"
 version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+publish = false
 
 [dependencies]
 anyver.workspace = true

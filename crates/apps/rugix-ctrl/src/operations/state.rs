@@ -1,17 +1,17 @@
 //! Operations concerning persistent Rugix state.
 
-use reportify::bail;
 use reportify::ResultExt;
+use reportify::bail;
 use rugix_common::path::ValidatedRelativePath;
 use rugix_hooks::HooksLoader;
 use serde::Deserialize;
 use serde::Serialize;
 use xscript::Vars;
 
-use super::local::ExecutionContext;
 use super::EventSink;
 use super::NoEvent;
 use super::Operation;
+use super::local::ExecutionContext;
 use crate::state::create_state_runtime_directory;
 use crate::state::set_state_flag;
 use crate::system::SystemResult;

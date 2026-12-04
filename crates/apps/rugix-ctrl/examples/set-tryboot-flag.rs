@@ -96,7 +96,8 @@ impl Vcio {
             c_char
         };
 
-        ioctl_property(self.fd, buffer.as_mut_ptr() as *mut c_char).map_err(to_io_error)
+        // SAFETY: The caller guarantees that `buffer` is valid for the property interface.
+        unsafe { ioctl_property(self.fd, buffer.as_mut_ptr() as *mut c_char) }.map_err(to_io_error)
     }
 }
 

@@ -162,9 +162,7 @@ impl Vcio {
             c_char
         };
 
-        Ok(ioctl_property(
-            self.fd.as_raw_fd(),
-            buffer.as_mut_ptr() as *mut c_char,
-        )?)
+        // SAFETY: The caller guarantees that `buffer` is valid for the property interface.
+        Ok(unsafe { ioctl_property(self.fd.as_raw_fd(), buffer.as_mut_ptr() as *mut c_char) }?)
     }
 }

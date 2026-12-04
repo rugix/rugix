@@ -80,13 +80,17 @@ mod tests {
 
     #[test]
     fn systemctl_failures_are_not_reported_as_success() {
-        assert!(run_with(&["enable", "--runtime", "app.service"], |_| {
-            Ok(std::process::ExitStatus::from_raw(1 << 8))
-        })
-        .is_err());
-        assert!(run_with(&["enable", "--runtime", "app.service"], |_| {
-            Ok(std::process::ExitStatus::from_raw(0))
-        })
-        .is_ok());
+        assert!(
+            run_with(&["enable", "--runtime", "app.service"], |_| {
+                Ok(std::process::ExitStatus::from_raw(1 << 8))
+            })
+            .is_err()
+        );
+        assert!(
+            run_with(&["enable", "--runtime", "app.service"], |_| {
+                Ok(std::process::ExitStatus::from_raw(0))
+            })
+            .is_ok()
+        );
     }
 }

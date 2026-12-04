@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use reportify::Report;
 use reportify::ResultExt;
 use tracing::debug;
-use xscript::run;
 use xscript::Run;
+use xscript::run;
 
 reportify::new_whatever_type! {
     pub MountError

@@ -4,22 +4,22 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::str::FromStr;
 
-use reportify::whatever;
 use reportify::Report;
 use reportify::ResultExt;
+use reportify::whatever;
 use serde::Deserialize;
+use xscript::Run;
 use xscript::read_str;
 use xscript::run;
-use xscript::Run;
 
-use super::blkdev::BlockDevice;
-use super::gpt::Guid;
-use super::mbr;
 use super::DiskId;
 use super::NumBlocks;
 use super::Partition;
 use super::PartitionTable;
 use super::PartitionType;
+use super::blkdev::BlockDevice;
+use super::gpt::Guid;
+use super::mbr;
 use crate::partitions::DiskError;
 use crate::utils::units::NumBytes;
 
@@ -260,8 +260,8 @@ pub struct SfdiskJsonPartition {
 mod tests {
     use super::*;
     use crate::disk::gpt::gpt_types;
-    use crate::disk::mbr::mbr_types;
     use crate::disk::mbr::MbrId;
+    use crate::disk::mbr::mbr_types;
 
     #[test]
     fn deserialize_partition_name() {
@@ -334,7 +334,9 @@ mod tests {
         assert!(script.contains("first-lba: 64\n"));
         assert!(!script.contains("last-lba:"));
         assert!(script.contains("table-length: 256\n"));
-        assert!(script.contains(r#",name="boot A \x60\x24\x60 \xc3\xa9",attrs="GUID:63",bootable"#));
+        assert!(
+            script.contains(r#",name="boot A \x60\x24\x60 \xc3\xa9",attrs="GUID:63",bootable"#)
+        );
     }
 
     #[test]

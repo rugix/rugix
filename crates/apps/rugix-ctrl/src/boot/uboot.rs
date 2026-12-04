@@ -2,8 +2,8 @@ use reportify::Report;
 use reportify::ResultExt;
 use rugix_common::boot::uboot::UBootEnv;
 
-use crate::system::boot_flows::BootFlowError;
 use crate::system::System;
+use crate::system::boot_flows::BootFlowError;
 
 pub fn set_spare_flag(system: &System) -> Result<(), Report<BootFlowError>> {
     let mut boot_spare_env = UBootEnv::new();

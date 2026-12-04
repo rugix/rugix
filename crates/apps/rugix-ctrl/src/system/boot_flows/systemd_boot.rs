@@ -6,17 +6,17 @@
 
 use std::path::Path;
 
-use reportify::bail;
 use reportify::ResultExt;
+use reportify::bail;
 use tracing::warn;
-use xscript::read_str;
 use xscript::Run;
+use xscript::read_str;
 
 use super::BootFlow;
 use super::BootFlowResult;
+use crate::system::System;
 use crate::system::boot_groups::BootGroupIdx;
 use crate::system::boot_groups::BootGroups;
-use crate::system::System;
 
 /// The GUID for systemd's loader EFI variables.
 const LOADER_GUID: &str = "4a67b082-0a4c-41cf-b6c7-440b29bb8c4f";
@@ -162,9 +162,9 @@ impl BootFlow for SystemdBootFlow {
 mod tests {
     use std::cell::RefCell;
 
+    use super::SystemdBootFlow;
     use super::decode_loader_efi_var;
     use super::run_bootctl;
-    use super::SystemdBootFlow;
     use crate::config::system::BootGroupConfig;
     use crate::config::system::FileSlotConfig;
     use crate::config::system::SlotConfig;

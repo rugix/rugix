@@ -5,9 +5,9 @@ use std::path::Path;
 use tracing::error;
 
 use super::paths;
-use rugix_common::disk::blkdev::find_block_device;
-use rugix_common::disk::blkdev::BlockDevice;
 use rugix_common::disk::PartitionTable;
+use rugix_common::disk::blkdev::BlockDevice;
+use rugix_common::disk::blkdev::find_block_device;
 
 /// Find the system block device.
 pub fn find_system_device() -> Option<BlockDevice> {

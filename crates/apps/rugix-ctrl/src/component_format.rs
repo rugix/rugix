@@ -6,8 +6,8 @@
 
 use std::path::Path;
 
-use reportify::whatever;
 use reportify::ResultExt;
+use reportify::whatever;
 use rugix_component_set::Capability;
 use rugix_component_set::CapabilitySelector;
 use rugix_component_set::Claim;
@@ -336,7 +336,9 @@ value = "enabled"
         )
         .unwrap_err();
 
-        assert!(format!("{error:?}")
-            .contains("capability selector must not declare both a version and a value"));
+        assert!(
+            format!("{error:?}")
+                .contains("capability selector must not declare both a version and a value")
+        );
     }
 }

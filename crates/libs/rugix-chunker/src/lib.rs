@@ -7,8 +7,8 @@ use byte_calc::ByteLen;
 use byte_calc::NumBytes;
 use casync::CasyncChunker;
 use casync::CasyncChunkerOptions;
-use serde::de::Unexpected;
 use serde::Deserialize;
+use serde::de::Unexpected;
 
 pub mod casync;
 

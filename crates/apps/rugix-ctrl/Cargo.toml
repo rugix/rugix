@@ -1,69 +1,51 @@
 [package]
 name = "rugix-ctrl"
 description = "Manage a Rugix system."
-edition = "2021"
+edition = "2024"
 version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+publish = false
 
 [dependencies]
-hex = "0.4.3"
-indexmap = { version = "2.5.0", features = ["serde"] }
-indoc = "2.0.2"
-serde_json = "1.0.133"
-sha2 = "0.10.8"
-tar = "0.4.44"
-tempfile = "3.8.1"
-toml = "0.7.6"
-uuid = { version = "1.11.0", features = ["v4"] }
-
-clap.workspace = true
-nix.workspace = true
-serde.workspace = true
-tracing.workspace = true
-
-sidex = { workspace = true, features = ["serde_json-1", "toml"] }
-xscript.workspace = true
-
-reportify.workspace = true
-
 byte-calc.workspace = true
+clap.workspace = true
+hashbrown.workspace = true
+hex.workspace = true
+indexmap.workspace = true
+indoc.workspace = true
+jiff.workspace = true
+jsonschema.workspace = true
+libc.workspace = true
+nix.workspace = true
+reportify.workspace = true
 rugix-bundle.workspace = true
 rugix-cli.workspace = true
 rugix-common.workspace = true
 rugix-component-set.workspace = true
-rugix-fs.workspace = true
-si-crypto-hashes.workspace = true
 rugix-hooks.workspace = true
 rugix-pki.workspace = true
 rugix-store.workspace = true
-hashbrown.workspace = true
-rugix-version.workspace = true
-jiff = { version = "0.2.14", default-features = false, features = [
-    "std",
-    "serde",
-] }
-jsonschema.workspace = true
-libc.workspace = true
 rugix-tasks.workspace = true
-
-# HTTP and TLS: The version of `rustls` must match the version used by `ureq`.
-ureq = { version = "3.0.3", default-features = false, features = [
-    "rustls-no-provider",
-    "platform-verifier",
-] }
-rustls = { version = "0.23.46", default-features = false, features = [
-    "aws_lc_rs",
-    "logging",
-    "std",
-    "tls12",
-] }
+rugix-version.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+si-crypto-hashes.workspace = true
+sidex = { workspace = true, features = ["serde_json-1", "toml"] }
+tar.workspace = true
+tempfile.workspace = true
+toml.workspace = true
+tracing.workspace = true
+ureq.workspace = true
+uuid = { workspace = true, features = ["v4"] }
+xscript.workspace = true
 
 [build-dependencies]
 sidex-build-rs.workspace = true
-
 
 [lints]
 workspace = true

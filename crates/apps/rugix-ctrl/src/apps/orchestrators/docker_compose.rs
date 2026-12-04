@@ -11,12 +11,12 @@ use std::process::Command;
 use std::process::Stdio;
 
 use reportify::ResultExt;
+use rugix_bundle::manifest::IMAGE_METADATA_PATH;
+use rugix_bundle::manifest::IMAGE_METADATA_SCHEMA_VERSION;
 use rugix_bundle::manifest::compose::ImageMetadata;
 use rugix_bundle::manifest::is_valid_environment_variable_name;
 use rugix_bundle::manifest::is_valid_json_pointer;
 use rugix_bundle::manifest::owned_image_prefix;
-use rugix_bundle::manifest::IMAGE_METADATA_PATH;
-use rugix_bundle::manifest::IMAGE_METADATA_SCHEMA_VERSION;
 use rugix_common::path::ValidatedRelativePath;
 use tracing::info;
 use tracing::warn;
@@ -25,11 +25,11 @@ use super::AppContext;
 use super::AppStatus;
 use super::AppStatusMessage;
 use super::Orchestrator;
+use crate::apps::AppsResult;
 use crate::apps::logs;
 use crate::apps::logs::LogQuery;
 use crate::apps::logs::LogSource;
 use crate::apps::logs::LogSourceFormat;
-use crate::apps::AppsResult;
 
 /// Name of the env file written into the generation directory.
 const ENV_FILE: &str = "rugix-app.env";
@@ -435,13 +435,13 @@ impl Orchestrator for DockerCompose {
                     container.state
                 ))));
             }
-            if let Some(health) = &container.health {
-                if health.eq_ignore_ascii_case("unhealthy") {
-                    return Ok(AppStatus::Unhealthy(AppStatusMessage::new(format!(
-                        "container {} is unhealthy",
-                        container.name.as_deref().unwrap_or("unknown"),
-                    ))));
-                }
+            if let Some(health) = &container.health
+                && health.eq_ignore_ascii_case("unhealthy")
+            {
+                return Ok(AppStatus::Unhealthy(AppStatusMessage::new(format!(
+                    "container {} is unhealthy",
+                    container.name.as_deref().unwrap_or("unknown"),
+                ))));
             }
         }
         Ok(AppStatus::Running)
@@ -760,9 +760,11 @@ mod tests {
 
         DockerCompose::project_configuration_environment(&ctx, &mut command).unwrap();
 
-        assert!(command
-            .get_envs()
-            .any(|(name, value)| name == OsStr::new("APP_MISSING") && value.is_none()));
+        assert!(
+            command
+                .get_envs()
+                .any(|(name, value)| name == OsStr::new("APP_MISSING") && value.is_none())
+        );
         let values = command
             .get_envs()
             .filter_map(|(name, value)| value.map(|value| (name, value)))

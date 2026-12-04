@@ -6,12 +6,13 @@ use std::io::Write;
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 
-use reportify::bail;
 use reportify::ResultExt;
-use serde::de::DeserializeOwned;
+use reportify::bail;
 use serde::Deserialize;
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 
+use crate::operations::Operation;
 use crate::operations::apps::ActivateApp;
 use crate::operations::apps::DeactivateApp;
 use crate::operations::apps::GarbageCollectApps;
@@ -32,7 +33,6 @@ use crate::operations::system::CheckComponents;
 use crate::operations::system::CommitSystem;
 use crate::operations::system::QuerySystem;
 use crate::operations::system::RebootSystem;
-use crate::operations::Operation;
 use crate::system::SystemResult;
 
 const MAGIC: [u8; 4] = *b"RGXD";
@@ -308,9 +308,9 @@ mod tests {
     use std::io::Write;
     use std::os::unix::net::UnixStream;
 
+    use super::Request;
     use super::read_request;
     use super::write_request;
-    use super::Request;
     use crate::operations::system::QuerySystem;
 
     #[test]

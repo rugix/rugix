@@ -56,7 +56,6 @@
             ];
             cargoLock = {
               lockFile = ./Cargo.lock;
-              allowBuiltinFetchGit = true;
             };
             nativeBuildInputs = [ pkgs.pkg-config ];
             buildInputs = [ pkgs.xz ];

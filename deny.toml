@@ -35,7 +35,7 @@ confidence-threshold = 0.96
 ignore = false
 
 [sources]
-allow-git = ["git+https://github.com/silitics/sidex.git"]
+unknown-git = "deny"
 
 [bans]
 multiple-versions = "allow"

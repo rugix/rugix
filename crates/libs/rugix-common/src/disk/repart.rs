@@ -1,17 +1,17 @@
 //! Utilities for repartitioning disks.
 
-use reportify::bail;
 use reportify::Report;
+use reportify::bail;
 use serde::Deserialize;
 
-use super::parse_size;
 use super::PartitionTable;
 use super::PartitionTableType;
-use crate::disk::gpt::gpt_types;
-use crate::disk::mbr::mbr_types;
+use super::parse_size;
 use crate::disk::NumBlocks;
 use crate::disk::Partition;
 use crate::disk::PartitionType;
+use crate::disk::gpt::gpt_types;
+use crate::disk::mbr::mbr_types;
 use crate::partitions::DiskError;
 use crate::utils::units::NumBytes;
 
@@ -116,13 +116,12 @@ pub fn repart(
                 has_changed = true;
             }
             new.size = size;
-            if schema.ty == PartitionTableType::Gpt {
-                if let Some(name) = &partition.name {
-                    if new.name.as_ref() != Some(name) {
-                        has_changed = true;
-                        new.name = Some(name.clone());
-                    }
-                }
+            if schema.ty == PartitionTableType::Gpt
+                && let Some(name) = &partition.name
+                && new.name.as_ref() != Some(name)
+            {
+                has_changed = true;
+                new.name = Some(name.clone());
             }
         } else {
             has_changed = true;
@@ -302,15 +301,15 @@ mod tests {
     use super::generic_efi_partition_schema;
     use super::generic_mbr_partition_schema;
     use super::repart;
-    use crate::disk::gpt::gpt_types;
-    use crate::disk::gpt::Guid;
-    use crate::disk::mbr::mbr_types;
-    use crate::disk::mbr::MbrId;
-    use crate::disk::parse_size;
     use crate::disk::DiskId;
     use crate::disk::NumBlocks;
     use crate::disk::Partition;
     use crate::disk::PartitionTable;
+    use crate::disk::gpt::Guid;
+    use crate::disk::gpt::gpt_types;
+    use crate::disk::mbr::MbrId;
+    use crate::disk::mbr::mbr_types;
+    use crate::disk::parse_size;
 
     #[test]
     fn test_repart_mbr() {

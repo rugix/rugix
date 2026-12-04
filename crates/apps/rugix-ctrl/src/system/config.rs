@@ -3,8 +3,8 @@
 use std::fs;
 use std::path::Path;
 
-use reportify::bail;
 use reportify::ResultExt;
+use reportify::bail;
 
 use crate::config::system::PartitionConfig;
 use crate::config::system::SystemConfig;
@@ -31,13 +31,13 @@ pub fn load_system_config() -> SystemResult<SystemConfig> {
 
 /// Cross-field consistency checks that JSON Schema cannot express.
 fn validate(config: &SystemConfig) -> SystemResult<()> {
-    if let Some(partition) = &config.config_partition {
-        if partition.driver.is_some() {
-            bail!(
-                "config-partition.driver is not supported: drivers are only valid \
+    if let Some(partition) = &config.config_partition
+        && partition.driver.is_some()
+    {
+        bail!(
+            "config-partition.driver is not supported: drivers are only valid \
                  on the data partition"
-            );
-        }
+        );
     }
     if let Some(partition) = &config.data_partition {
         validate_data_partition(partition)?;
@@ -60,8 +60,8 @@ fn validate_data_partition(partition: &PartitionConfig) -> SystemResult<()> {
 mod tests {
     use indoc::indoc;
 
-    use super::validate;
     use super::SystemConfig;
+    use super::validate;
 
     #[test]
     fn test_from_toml() {
@@ -120,11 +120,13 @@ mod tests {
         );
 
         let default = toml::from_str::<SystemConfig>("[data-partition]").unwrap();
-        assert!(!default
-            .data_partition
-            .unwrap()
-            .fail_on_mount_error
-            .unwrap_or(false));
+        assert!(
+            !default
+                .data_partition
+                .unwrap()
+                .fail_on_mount_error
+                .unwrap_or(false)
+        );
     }
 
     #[test]

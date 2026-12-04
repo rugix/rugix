@@ -9,8 +9,8 @@ use tracing::error;
 use tracing::info;
 use tracing::warn;
 
-use crate::apps::manager::AppManager;
 use crate::apps::AppsResult;
+use crate::apps::manager::AppManager;
 
 /// Restore all persisted app units into the systemd runtime directory.
 pub fn restore_units(manager: &AppManager) -> AppsResult<()> {
