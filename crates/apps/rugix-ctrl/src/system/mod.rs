@@ -35,10 +35,8 @@ pub mod info;
 pub mod mkfs;
 pub mod partitions;
 pub mod paths;
-pub mod payload_db;
 pub mod process;
 pub mod root;
-pub mod slot_state;
 pub mod slots;
 
 pub struct System {

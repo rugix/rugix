@@ -17,8 +17,8 @@ use super::validate_app_name;
 use crate::apps::AppsResult;
 use crate::apps::files::GenerationFiles;
 use crate::apps::manifest;
+use crate::payload_db::PayloadState;
 use crate::schema::apps::AppGeneration;
-use crate::system::payload_db::PayloadState;
 
 impl AppManager {
     /// Allocate the next generation number and create its directory.

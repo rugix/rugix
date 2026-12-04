@@ -1,5 +1,7 @@
-//! Payload database for block indices and payload state.
+//! Payload database: the states and block indices of installed payloads of slots and
+//! app generations, and the lookup of their blocks for delta updates.
 
+use std::collections::HashMap;
 use std::hash::BuildHasher;
 use std::path::Path;
 use std::path::PathBuf;
@@ -18,15 +20,25 @@ use rugix_bundle::reader::StoredBlockProvider;
 use rugix_store::Store;
 use rugix_store::StoreBlockProvider;
 use si_crypto_hashes::HashAlgorithm;
+use si_crypto_hashes::HashDigest;
 use tracing::warn;
 
 use crate::error::CtrlResult;
-use crate::system::slot_state::SlotState;
 
-/// State of an installed payload (hashes, size, timestamp).
-///
-/// Currently identical to [`SlotState`] but separated so the two can diverge.
-pub type PayloadState = SlotState;
+/// State of an installed payload in a slot or an app generation.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PayloadState {
+    /// Hashes of the payload.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub hashes: HashMap<HashAlgorithm, HashDigest>,
+    /// Size of the payload, which is the defined part of a slot's block device.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<NumBytes>,
+    /// When the payload was installed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<jiff::Timestamp>,
+}
 
 /// Stored block index.
 #[derive(Debug, serde::Serialize)]
@@ -299,7 +311,7 @@ pub fn get_app_file_indices(
 }
 
 /// Get the stored block state.
-pub fn get_stored_state(slot: &str) -> CtrlResult<Option<SlotState>> {
+pub fn get_stored_state(slot: &str) -> CtrlResult<Option<PayloadState>> {
     let slot_dir = db_dir().join(slot);
     let state_file = slot_dir.join("state.json");
     if !state_file.exists() {
@@ -313,7 +325,7 @@ pub fn get_stored_state(slot: &str) -> CtrlResult<Option<SlotState>> {
 }
 
 /// Save the slot state.
-pub fn save_slot_state(slot: &str, state: &SlotState) -> CtrlResult<()> {
+pub fn save_slot_state(slot: &str, state: &PayloadState) -> CtrlResult<()> {
     let state_json = serde_json::to_string(state).whatever("unable to encode slot state")?;
     rugix_fs::durable::atomic_write(
         &db_dir().join(slot).join("state.json"),

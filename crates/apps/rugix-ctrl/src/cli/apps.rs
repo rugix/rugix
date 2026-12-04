@@ -37,9 +37,9 @@ use crate::operations::apps::StopApp;
 use crate::operations::install::BundleInstallOptions;
 use crate::operations::install::InstallBundle;
 use crate::operations::install::InstallTarget;
+use crate::payload_db::{self};
 use crate::schema::output::AppFileOutput;
 use crate::schema::output::AppLogRecord;
-use crate::system::payload_db::{self};
 
 /// Run a `apps` subcommand.
 pub(crate) fn run(cmd: &AppsCommand) -> CtrlResult<()> {

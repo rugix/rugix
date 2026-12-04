@@ -42,9 +42,9 @@ use crate::apps::files::GenerationFiles;
 use crate::apps::manager::AppManager;
 use crate::error::CtrlResult;
 use crate::operations::EventSink;
+use crate::payload_db;
+use crate::payload_db::BlockProvider;
 use crate::schema::config::Config;
-use crate::system::payload_db;
-use crate::system::payload_db::BlockProvider;
 
 pub(crate) fn install_payloads(
     config: &Config,
@@ -650,8 +650,8 @@ mod tests {
     use super::validate_app_deliveries;
     use crate::apps::files::GenerationFiles;
     use crate::apps::manager::AppManager;
+    use crate::payload_db::PayloadState;
     use crate::schema::apps::AppsConfig;
-    use crate::system::payload_db::PayloadState;
 
     /// Verifies that a stored file of an earlier generation is copied out of the store
     /// as the seekable source of a delta payload.

@@ -39,13 +39,13 @@ use crate::error::CtrlResult;
 use crate::hooks::HooksLoader;
 use crate::hooks::RunOptions;
 use crate::operations::EventSink;
+use crate::payload_db;
+use crate::payload_db::BlockProvider;
+use crate::payload_db::PayloadState;
 use crate::state::overlay_dir;
 use crate::system::System;
 use crate::system::boot_groups::BootGroup;
 use crate::system::boot_groups::BootGroupIdx;
-use crate::system::payload_db;
-use crate::system::payload_db::BlockProvider;
-use crate::system::slot_state::SlotState;
 use crate::system::slots::Slot;
 use crate::system::slots::SlotIdx;
 use crate::system::slots::SlotKind;
@@ -409,7 +409,7 @@ fn record_slot_state(slot: &Slot, decoded_payload_info: &DecodedPayloadInfo) -> 
     let immutable = slot.is_immutable();
     payload_db::save_slot_state(
         slot.name(),
-        &SlotState {
+        &PayloadState {
             hashes: if immutable {
                 [(
                     decoded_payload_info.hash.algorithm(),

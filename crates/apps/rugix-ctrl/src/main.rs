@@ -14,6 +14,7 @@ mod hooks;
 mod http_source;
 mod init;
 mod operations;
+mod payload_db;
 mod schema;
 mod state;
 mod system;
