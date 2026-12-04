@@ -24,6 +24,11 @@ pub struct CustomBootFlow {
 }
 
 impl BootFlow for CustomBootFlow {
+    fn cancel_try_next(&self, system: &crate::system::System) -> super::BootFlowResult<()> {
+        let default = self.get_default(system)?;
+        self.set_try_next(system, default)
+    }
+
     fn name(&self) -> &str {
         "custom"
     }

@@ -56,7 +56,7 @@ impl SystemRoot {
         self.device
             .get_partition(partition)
             .inspect_err(|error| {
-                error!("error resoling partition {partition} of root device: {error}")
+                error!("error resolving partition {partition} of root device: {error}")
             })
             .ok()
             .flatten()

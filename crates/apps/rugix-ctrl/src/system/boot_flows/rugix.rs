@@ -109,26 +109,59 @@ pub(crate) fn rugix_should_set_spare(
     Ok(requested != default)
 }
 
-/// Root device of a GPT partition for the kernel command line, `PARTUUID=<uuid>`.
-pub(crate) fn gpt_partition_root(
-    table: &PartitionTable,
-    partition_index: usize,
-) -> BootFlowResult<String> {
-    let partition = table.partitions.get(partition_index).ok_or_else(|| {
-        Report::whatever(format!(
-            "partition table does not contain partition index {partition_index}"
-        ))
-    })?;
-    let partition_id = partition.gpt_id.ok_or_else(|| {
-        Report::whatever(format!(
-            "partition {} does not have a GPT identifier",
-            partition.number
-        ))
-    })?;
-    Ok(format!(
-        "PARTUUID={}",
-        partition_id.to_hex_str(rugix_disk::gpt::Case::Lower)
-    ))
+/// Root device for the kernel command line, `PARTUUID=...`, of the partition behind a
+/// system slot.
+///
+/// The partition must be on the system's root disk.
+pub(crate) fn system_slot_root(system: &System, slot: SlotIdx) -> BootFlowResult<String> {
+    let slot = &system.slots()[slot];
+    let device = slot
+        .require_available_block()
+        .whatever("system slot is not available")?;
+    let Some(root) = &system.root else {
+        bail!("no parent block device");
+    };
+    let Some(table) = &root.table else {
+        bail!("no partition table");
+    };
+    let parent = device
+        .find_parent()
+        .whatever("unable to determine the disk of the system slot")?;
+    let number = device
+        .is_partition()
+        .whatever("unable to inspect the system slot")?;
+    let (Some(number), Some(parent)) = (number, parent) else {
+        bail!("system slot {:?} is not a partition", slot.name());
+    };
+    if parent != root.device {
+        bail!("system slot {:?} is not on the root disk", slot.name());
+    }
+    partition_root(table, number)
+}
+
+/// Root device for the kernel command line, `PARTUUID=...`, of the partition with the
+/// given number.
+pub(crate) fn partition_root(table: &PartitionTable, number: u32) -> BootFlowResult<String> {
+    match table.disk_id {
+        DiskId::Mbr(disk_id) => Ok(format!("PARTUUID={:08x}-{number:02x}", disk_id.into_raw())),
+        DiskId::Gpt(_) => {
+            let partition = table
+                .partitions
+                .iter()
+                .find(|partition| u32::from(partition.number) == number)
+                .ok_or_else(|| {
+                    Report::whatever(format!("partition table has no partition {number}"))
+                })?;
+            let partition_id = partition.gpt_id.ok_or_else(|| {
+                Report::whatever(format!("partition {number} does not have a GPT identifier"))
+            })?;
+            Ok(format!(
+                "PARTUUID={}",
+                partition_id.to_hex_str(rugix_disk::gpt::Case::Lower)
+            ))
+        }
+        _ => bail!("unsupported partition table"),
+    }
 }
 
 pub(crate) fn tryboot_uboot_post_install(
@@ -148,7 +181,6 @@ pub(crate) fn tryboot_uboot_post_install(
         return Ok(());
     };
     let boot_slot = &system.slots()[boot_slot];
-    let _system_slot = &system.slots()[system_slot];
     let SlotKind::Block(_) = boot_slot.kind() else {
         bail!("boot slot must be of type `block`")
     };
@@ -160,28 +192,7 @@ pub(crate) fn tryboot_uboot_post_install(
     if temp_dir_spare.join("boot.img").is_file() {
         return Ok(());
     }
-    let Some(root) = &system.root else {
-        bail!("no parent block device");
-    };
-    let Some(table) = &root.table else {
-        bail!("no partition table");
-    };
-    let root = if let DiskId::Mbr(disk_id) = table.disk_id {
-        let disk_id = format!("{:08x}", disk_id.into_raw());
-        match group {
-            RugixGroup::A => format!("PARTUUID={disk_id}-05"),
-            RugixGroup::B => format!("PARTUUID={disk_id}-06"),
-        }
-    } else {
-        let table =
-            PartitionTable::read(&root.device).whatever("unable to read partition table")?;
-        // Use partitions 4 (index 3) and 5 (index 4).
-        let partition_index = match group {
-            RugixGroup::A => 3,
-            RugixGroup::B => 4,
-        };
-        gpt_partition_root(&table, partition_index)?
-    };
+    let root = system_slot_root(system, system_slot)?;
     xscript::run!(["mount", "-o", "remount,rw", temp_dir_spare])
         .whatever("unable to make boot partition writable")?;
     patch_boot(temp_dir_spare, root, overwrite_init).whatever("failed to patch boot partition")?;

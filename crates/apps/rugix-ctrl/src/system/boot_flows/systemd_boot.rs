@@ -107,6 +107,11 @@ fn read_loader_efi_var(name: &str) -> Option<String> {
 }
 
 impl BootFlow for SystemdBootFlow {
+    fn cancel_try_next(&self, system: &crate::system::System) -> super::BootFlowResult<()> {
+        let default = self.get_default(system)?;
+        self.set_try_next(system, default)
+    }
+
     fn name(&self) -> &str {
         "systemd-boot"
     }

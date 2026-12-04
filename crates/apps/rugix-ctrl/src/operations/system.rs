@@ -16,6 +16,7 @@ use crate::hooks::HooksLoader;
 use crate::schema::output::ComponentsCheckOutput;
 use crate::schema::output::SystemInfoOutput;
 use crate::system::System;
+use crate::system::process::lock_update;
 
 /// Query the current system state.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -125,6 +126,8 @@ fn commit_system() -> CtrlResult<()> {
 }
 
 fn reboot_system(spare: bool) -> CtrlResult<()> {
+    // An install must not change the boot selection or rewrite the spare meanwhile.
+    let _update_lock = if spare { Some(lock_update()?) } else { None };
     let system = System::initialize()?;
     if spare && let Some((spare, _)) = system.spare_entry()? {
         system

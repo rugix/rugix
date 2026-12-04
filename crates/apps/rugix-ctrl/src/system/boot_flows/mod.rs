@@ -62,6 +62,19 @@ pub trait BootFlow: Debug {
     /// Note that this function may change the default boot group.
     fn set_try_next(&self, system: &System, group: BootGroupIdx) -> BootFlowResult<()>;
 
+    /// Cancel a trial that [`set_try_next`](Self::set_try_next) scheduled, so that the
+    /// next boot uses the default boot group again.
+    ///
+    /// Rugix Ctrl calls this before it overwrites the slots of a boot group, so that a
+    /// power cut cannot boot a partially written group. The default implementation
+    /// does nothing. That suffices for boot flows whose trial makes the tried group the
+    /// default, as with RAUC, because Rugix Ctrl refuses to install an update until
+    /// the running group is the default again.
+    #[allow(unused_variables)]
+    fn cancel_try_next(&self, system: &System) -> BootFlowResult<()> {
+        Ok(())
+    }
+
     /// Get the default boot group.
     fn get_default(&self, system: &System) -> BootFlowResult<BootGroupIdx>;
 
@@ -217,7 +230,7 @@ mod tests {
     use rugix_disk::gpt::Guid;
 
     use super::from_config;
-    use super::rugix::gpt_partition_root;
+    use super::rugix::partition_root;
     use super::rugix::rugix_boot_flow;
     use super::rugix::rugix_boot_partition;
     use super::rugix::rugix_group_from_boot_partition;
@@ -330,7 +343,7 @@ mod tests {
     fn missing_gpt_root_partition_metadata_returns_errors() {
         let mut table =
             PartitionTable::new(DiskId::Gpt(Guid::from_bytes([0; 16])), NumBlocks::new(1024));
-        assert!(gpt_partition_root(&table, 3).is_err());
+        assert!(partition_root(&table, 1).is_err());
         table.partitions.push(Partition {
             number: 1,
             start: NumBlocks::new(1),
@@ -341,12 +354,13 @@ mod tests {
             gpt_attrs: None,
             bootable: false,
         });
-        assert!(gpt_partition_root(&table, 0).is_err());
+        assert!(partition_root(&table, 1).is_err());
     }
 
-    /// Verifies that the root of a GPT partition names it by its partition UUID.
+    /// Verifies that roots name GPT partitions by their UUID, found by partition number,
+    /// and MBR partitions by disk ID and number.
     #[test]
-    fn gpt_partition_roots_name_partition_uuids() {
+    fn partition_roots_name_partition_uuids() {
         let mut table =
             PartitionTable::new(DiskId::Gpt(Guid::from_bytes([0; 16])), NumBlocks::new(1024));
         table.partitions.push(Partition {
@@ -360,8 +374,15 @@ mod tests {
             bootable: false,
         });
         assert_eq!(
-            gpt_partition_root(&table, 0).unwrap(),
+            partition_root(&table, 1).unwrap(),
             "PARTUUID=abababab-abab-abab-abab-abababababab"
         );
+        assert!(partition_root(&table, 2).is_err());
+        let table = PartitionTable::new(
+            DiskId::Mbr(rugix_disk::mbr::MbrId::new(0x1234abcd)),
+            NumBlocks::new(1024),
+        );
+        assert_eq!(partition_root(&table, 5).unwrap(), "PARTUUID=1234abcd-05");
+        assert_eq!(partition_root(&table, 10).unwrap(), "PARTUUID=1234abcd-0a");
     }
 }

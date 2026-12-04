@@ -205,6 +205,23 @@ impl Slot {
         }
     }
 
+    /// Storage behind the slot, which several slots can share, or `None` for a custom
+    /// slot.
+    pub fn storage(&self) -> Option<SlotStorage> {
+        match &self.kind {
+            SlotKind::Block(block) => block.device.as_ref().map(|device| {
+                std::fs::metadata(device.path())
+                    .map(|metadata| storage_of(&metadata))
+                    .unwrap_or_else(|_| SlotStorage::Path(device.path().to_owned()))
+            }),
+            SlotKind::File { path } => Some(match std::fs::metadata(path) {
+                Ok(metadata) => storage_of(&metadata),
+                Err(_) => SlotStorage::Path(std::path::absolute(path).unwrap_or(path.clone())),
+            }),
+            SlotKind::Custom { .. } => None,
+        }
+    }
+
     /// Mark the slot as active. No-op (with a warning) if the slot is
     /// not currently available — absent slots cannot be the running
     /// system.
@@ -217,6 +234,29 @@ impl Slot {
             return;
         }
         *self.active.lock().unwrap() = true;
+    }
+}
+
+/// Storage behind a slot, by which slots with different names that share it compare
+/// equal.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SlotStorage {
+    /// Block device, by device number, wherever its device node is.
+    Device(u64),
+    /// Existing file, by device and inode.
+    File(u64, u64),
+    /// File that does not exist yet, by absolute path.
+    Path(PathBuf),
+}
+
+/// Storage of an existing file or device node with the given metadata.
+fn storage_of(metadata: &std::fs::Metadata) -> SlotStorage {
+    use std::os::unix::fs::FileTypeExt;
+    use std::os::unix::fs::MetadataExt;
+    if metadata.file_type().is_block_device() {
+        SlotStorage::Device(metadata.rdev())
+    } else {
+        SlotStorage::File(metadata.dev(), metadata.ino())
     }
 }
 

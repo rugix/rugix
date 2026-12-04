@@ -21,11 +21,11 @@ use super::BootFlow;
 use super::BootFlowResult;
 use super::rugix::RugixBootFlow;
 use super::rugix::RugixGroup;
-use super::rugix::gpt_partition_root;
 use super::rugix::rugix_boot_partition;
 use super::rugix::rugix_group;
 use super::rugix::rugix_group_from_boot_partition;
 use super::rugix::rugix_should_set_spare;
+use super::rugix::system_slot_root;
 use crate::system::System;
 use crate::system::boot_groups::BootGroupIdx;
 use crate::system::slots::SlotKind;
@@ -37,6 +37,11 @@ pub(crate) struct GrubEfi {
 }
 
 impl BootFlow for GrubEfi {
+    fn cancel_try_next(&self, system: &crate::system::System) -> super::BootFlowResult<()> {
+        let default = self.get_default(system)?;
+        self.set_try_next(system, default)
+    }
+
     fn set_try_next(&self, system: &System, entry: BootGroupIdx) -> BootFlowResult<()> {
         if rugix_should_set_spare(&self.inner, self.get_default(system)?, entry)? {
             set_spare_flag(system).whatever("unable to set spare flag")?;
@@ -90,7 +95,6 @@ impl BootFlow for GrubEfi {
             return Ok(());
         };
         let boot_slot = &system.slots()[boot_slot];
-        let _system_slot = &system.slots()[system_slot];
         let SlotKind::Block(_) = boot_slot.kind() else {
             bail!("boot slot must be of type `block`")
         };
@@ -99,14 +103,7 @@ impl BootFlow for GrubEfi {
             .whatever("spare boot slot is not available")?;
         let _mounted_boot = Mounted::mount(boot_device, temp_dir_spare)
             .whatever("unable to mount boot partition")?;
-        let Some(table) = system.root.as_ref().and_then(|root| root.table.as_ref()) else {
-            bail!("no partition table");
-        };
-        let partition_index = match group {
-            RugixGroup::A => 3,
-            RugixGroup::B => 4,
-        };
-        let root = gpt_partition_root(table, partition_index)?;
+        let root = system_slot_root(system, system_slot)?;
         patch_boot_env(temp_dir_spare, root, self.overwrite_init)
             .whatever("failed to patch Grub environment")?;
         Ok(())
@@ -130,9 +127,9 @@ fn set_spare_flag(system: &System) -> Result<(), Report<GrubEnvError>> {
             // It is safe to directly write to the file here. If the file is corrupt,
             // the system will simply boot from the default partition set. We still
             // need to use `rugpi` here to not break existing systems.
-            std::fs::write(
-                config_partition.path().join("rugpi/boot_spare.grubenv"),
-                envblk,
+            write_in_place(
+                &config_partition.path().join("rugpi/boot_spare.grubenv"),
+                envblk.as_bytes(),
             )
             .whatever("unable to write Grub environment")?;
             Ok(())
@@ -153,13 +150,22 @@ fn clear_spare_flag(system: &System) -> Result<(), Report<GrubEnvError>> {
         .ensure_writable(|| -> Result<(), Report<GrubEnvError>> {
             // It is safe to directly write to the file here. If the file is corrupt,
             // the system will simply boot from the default partition set.
-            std::fs::write(
-                config_partition.path().join("rugpi/boot_spare.grubenv"),
-                envblk,
+            write_in_place(
+                &config_partition.path().join("rugpi/boot_spare.grubenv"),
+                envblk.as_bytes(),
             )
             .whatever("unable to write Grub environment")?;
             Ok(())
         })
         .whatever("unable to make config partition writable")??;
     Ok(())
+}
+
+/// Write a file in place and synchronize it, so that the write is durable even if the
+/// config partition stays writable.
+fn write_in_place(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::File::create(path)?;
+    file.write_all(data)?;
+    file.sync_all()
 }
