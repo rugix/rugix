@@ -1,11 +1,10 @@
 //! The U-Boot boot flows: `rpi-uboot` for Raspberry Pi and the generic `uboot`.
 
-use std::fs::File;
-
 use reportify::Report;
 use reportify::ResultExt;
 use reportify::bail;
 use rugix_boot::uboot::UBootEnv;
+use rugix_fs::durable::atomic_write;
 
 use super::BootFlow;
 use super::BootFlowError;
@@ -27,6 +26,11 @@ pub(crate) struct RpiUboot {
 }
 
 impl BootFlow for RpiUboot {
+    fn cancel_try_next(&self, system: &crate::system::System) -> super::BootFlowResult<()> {
+        let default = self.get_default(system)?;
+        self.set_try_next(system, default)
+    }
+
     fn set_try_next(&self, system: &System, entry: BootGroupIdx) -> BootFlowResult<()> {
         if rugix_should_set_spare(&self.inner, self.get_default(system)?, entry)? {
             set_spare_flag(system)?;
@@ -47,20 +51,14 @@ impl BootFlow for RpiUboot {
             .ensure_writable(|| {
                 let mut bootpart_env = UBootEnv::new();
                 bootpart_env.set("bootpart", rugix_boot_partition(&self.inner, active)?);
-                let new_path = config_partition.path().join("bootpart.default.env.new");
-                bootpart_env
-                    .save(&new_path)
-                    .whatever("unable to save uboot environment")?;
-                File::open(&new_path)
-                    .whatever("unable to open uboot environment")?
-                    .sync_all()
-                    .whatever("unable to synchronize uboot environment")?;
-                std::fs::rename(
-                    new_path,
-                    config_partition.path().join("bootpart.default.env"),
+                let bytes = bootpart_env
+                    .to_bytes()
+                    .whatever("unable to encode uboot environment")?;
+                atomic_write(
+                    &config_partition.path().join("bootpart.default.env"),
+                    &bytes,
                 )
-                .whatever("unable to copy over uboot environment")?;
-                Ok(())
+                .whatever("unable to replace uboot environment")
             })
             .whatever("unable to make config partition writable")?
     }
@@ -72,7 +70,7 @@ impl BootFlow for RpiUboot {
         let bootpart_env = UBootEnv::load(config_partition.path().join("bootpart.default.env"))
             .whatever("unable to load uboot environment")?;
         let Some(bootpart) = bootpart_env.get("bootpart") else {
-            bail!("Invalid bootpart environment.");
+            bail!("invalid bootpart environment");
         };
         rugix_group_from_boot_partition(&self.inner, bootpart)
     }
@@ -92,6 +90,11 @@ pub(crate) struct Uboot {
 }
 
 impl BootFlow for Uboot {
+    fn cancel_try_next(&self, system: &crate::system::System) -> super::BootFlowResult<()> {
+        let default = self.get_default(system)?;
+        self.set_try_next(system, default)
+    }
+
     fn set_try_next(&self, system: &System, entry: BootGroupIdx) -> BootFlowResult<()> {
         let config_partition = system
             .require_config_partition()
@@ -133,7 +136,7 @@ impl BootFlow for Uboot {
     fn get_default(&self, _: &System) -> BootFlowResult<BootGroupIdx> {
         let boot_env = load_vars()?;
         let Some(bootpart) = boot_env.get("rugix_bootpart").map(|v| v.trim()) else {
-            bail!("Rugix boot partition is not set.");
+            bail!("Rugix boot partition is not set");
         };
         rugix_group_from_boot_partition(&self.inner, bootpart)
     }

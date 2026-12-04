@@ -1,12 +1,11 @@
 //! The `rpi-tryboot` boot flow, which uses the Raspberry Pi firmware's tryboot mechanism.
 
-use std::fs::File;
 use std::io;
-use std::io::Write;
 
 use reportify::ResultExt;
 use reportify::bail;
 use rugix_boot::rpi;
+use rugix_fs::durable::atomic_write;
 
 use super::BootFlow;
 use super::BootFlowResult;
@@ -51,6 +50,11 @@ pub(crate) struct RpiTryboot {
 }
 
 impl BootFlow for RpiTryboot {
+    fn cancel_try_next(&self, system: &crate::system::System) -> super::BootFlowResult<()> {
+        let default = self.get_default(system)?;
+        self.set_try_next(system, default)
+    }
+
     fn set_try_next(&self, system: &System, entry: BootGroupIdx) -> BootFlowResult<()> {
         if rugix_should_set_spare(&self.inner, self.get_default(system)?, entry)? {
             set_spare_flag().whatever("unable to set tryboot flag")?;
@@ -69,31 +73,15 @@ impl BootFlow for RpiTryboot {
             .whatever("unable to get config partition")?;
         config_partition
             .ensure_writable(|| {
-                let autoboot_new_path = config_partition.path().join("autoboot.txt.new");
-                let mut autoboot_new = File::create(&autoboot_new_path)
-                    .whatever("unable to create new autoboot file")?;
-                autoboot_new
-                    .write_all(
-                        match rugix_group(&self.inner, active)? {
-                            RugixGroup::A => AUTOBOOT_A,
-                            RugixGroup::B => AUTOBOOT_B,
-                        }
-                        .as_bytes(),
-                    )
-                    .whatever("unable to write autoboot file")?;
-                autoboot_new
-                    .flush()
-                    .whatever("unable to flush autoboot file")?;
-                autoboot_new
-                    .sync_all()
-                    .whatever("unable to synchronize autoboot file")?;
-                drop(autoboot_new);
-                std::fs::rename(
-                    autoboot_new_path,
-                    config_partition.path().join("autoboot.txt"),
+                let autoboot = match rugix_group(&self.inner, active)? {
+                    RugixGroup::A => AUTOBOOT_A,
+                    RugixGroup::B => AUTOBOOT_B,
+                };
+                atomic_write(
+                    &config_partition.path().join("autoboot.txt"),
+                    autoboot.as_bytes(),
                 )
-                .whatever("unable to rename autoboot file")?;
-                Ok(())
+                .whatever("unable to replace autoboot file")
             })
             .whatever("unable to make config partition mountable")?
     }
@@ -115,10 +103,13 @@ impl BootFlow for RpiTryboot {
                 section = AutobootSection::Tryboot;
             } else if line.starts_with('[') {
                 section = AutobootSection::Unknown;
-            } else if line.starts_with("boot_partition=2") && section == AutobootSection::All {
-                return rugix_group_from_boot_partition(&self.inner, "2");
-            } else if line.starts_with("boot_partition=3") && section == AutobootSection::All {
-                return rugix_group_from_boot_partition(&self.inner, "3");
+            } else if section == AutobootSection::All
+                && let Some(("boot_partition", partition)) = line
+                    .split_once('=')
+                    .map(|(key, value)| (key.trim(), value.trim()))
+                && matches!(partition, "2" | "3")
+            {
+                return rugix_group_from_boot_partition(&self.inner, partition);
             }
         }
         bail!("unable to determine partition set from `autoboot.txt`");

@@ -234,21 +234,38 @@ fn repair_mender_grub_env(
     Ok(())
 }
 
+/// The primary and secondary Mender GRUB environment, each if its copy is usable: its
+/// lock is released and its environment decodes.
+fn usable_mender_grub_envs(boot_root: &Path) -> (Option<GrubEnv>, Option<GrubEnv>) {
+    let load_copy = |lock: &str, environment: &str| {
+        let unlocked = load_env(boot_root.join(lock))
+            .is_ok_and(|env| matches!(env.get("editing"), Some(value) if value == "0"));
+        unlocked
+            .then(|| load_env(boot_root.join(environment)).ok())
+            .flatten()
+    };
+    (
+        load_copy(MENDER_GRUB_LOCK1, MENDER_GRUB_ENV1),
+        load_copy(MENDER_GRUB_LOCK2, MENDER_GRUB_ENV2),
+    )
+}
+
+/// Load the Mender GRUB environment from the first usable copy, repairing the other.
+///
+/// A copy is usable if its lock is released and its environment decodes. Callers base
+/// changes on the returned environment, never on a copy read directly.
 fn mender_load_grub_env(system: &System, boot_root: &Path) -> BootFlowResult<GrubEnv> {
-    let primary_ok = load_env(boot_root.join(MENDER_GRUB_LOCK1))
-        .map(|env| matches!(env.get("editing"), Some(value) if value == "0"))
-        .unwrap_or(false);
-    let secondary_ok = load_env(boot_root.join(MENDER_GRUB_LOCK2))
-        .map(|env| matches!(env.get("editing"), Some(value) if value == "0"))
-        .unwrap_or(false);
-    let boot_env = if primary_ok {
-        load_env(boot_root.join(MENDER_GRUB_ENV1)).whatever("unable to load Grub environment")?
-    } else if secondary_ok {
-        load_env(boot_root.join(MENDER_GRUB_ENV2)).whatever("unable to load Grub environment")?
-    } else {
-        error!("both primary and secondary environment files are corrupted");
-        // Try to load the primary environment anyway.
-        load_env(boot_root.join(MENDER_GRUB_ENV1)).whatever("unable to load Grub environment")?
+    let (primary, secondary) = usable_mender_grub_envs(boot_root);
+    let primary_ok = primary.is_some();
+    let secondary_ok = secondary.is_some();
+    let boot_env = match primary.or(secondary) {
+        Some(boot_env) => boot_env,
+        None => {
+            error!("both primary and secondary environment files are corrupted");
+            // Try to load the primary environment anyway.
+            load_env(boot_root.join(MENDER_GRUB_ENV1))
+                .whatever("unable to load Grub environment")?
+        }
     };
 
     if !primary_ok || !secondary_ok {
@@ -303,6 +320,11 @@ impl MenderGrub {
 }
 
 impl BootFlow for MenderGrub {
+    fn cancel_try_next(&self, system: &crate::system::System) -> super::BootFlowResult<()> {
+        let default = self.get_default(system)?;
+        self.set_try_next(system, default)
+    }
+
     fn name(&self) -> &str {
         "mender-grub"
     }
@@ -312,9 +334,9 @@ impl BootFlow for MenderGrub {
         system: &crate::system::System,
         group: BootGroupIdx,
     ) -> super::BootFlowResult<()> {
-        let mut boot_env = load_env(self.inner.boot_root().join(MENDER_GRUB_ENV1))
-            .whatever("unable to load Grub environment")?;
         let trial = group != self.get_default(system)?;
+        // Load the boot environment from a usable copy and repair the other if necessary.
+        let mut boot_env = mender_load_grub_env(system, self.inner.boot_root())?;
         let group = mender_group(&self.inner, group)?;
         boot_env.extend(mender_state_values(
             group,
@@ -322,8 +344,6 @@ impl BootFlow for MenderGrub {
             self.inner.boot_part_a(),
             self.inner.boot_part_b(),
         ));
-        // Load the boot environment once and repair it if necessary.
-        mender_load_grub_env(system, self.inner.boot_root())?;
         let _write_guard = if let Some(config) = system
             .config_partition()
             .filter(|config| self.inner.boot_root().starts_with(config.path()))
@@ -362,8 +382,7 @@ impl BootFlow for MenderGrub {
     }
 
     fn commit(&self, system: &crate::system::System) -> super::BootFlowResult<()> {
-        let mut boot_env = load_env(self.inner.boot_root().join(MENDER_GRUB_ENV1))
-            .whatever("unable to load Grub environment")?;
+        let mut boot_env = mender_load_grub_env(system, self.inner.boot_root())?;
         let active = system
             .require_active_boot_entry()
             .whatever("unable to commit Mender GRUB boot flow")?;
@@ -373,7 +392,6 @@ impl BootFlow for MenderGrub {
             self.inner.boot_part_a(),
             self.inner.boot_part_b(),
         ));
-        mender_load_grub_env(system, self.inner.boot_root())?;
         let _write_guard = if let Some(config) = system
             .config_partition()
             .filter(|config| self.inner.boot_root().starts_with(config.path()))
@@ -404,6 +422,11 @@ impl MenderUboot {
 }
 
 impl BootFlow for MenderUboot {
+    fn cancel_try_next(&self, system: &crate::system::System) -> super::BootFlowResult<()> {
+        let default = self.get_default(system)?;
+        self.set_try_next(system, default)
+    }
+
     fn name(&self) -> &str {
         "mender-uboot"
     }
@@ -466,10 +489,13 @@ impl BootFlow for MenderUboot {
 
 #[cfg(test)]
 mod tests {
+    use super::MENDER_GRUB_ENV1;
+    use super::MENDER_GRUB_ENV2;
     use super::MenderGroup;
     use super::mender_default_group;
     use super::mender_save_grub_env;
     use super::mender_state_values;
+    use super::usable_mender_grub_envs;
     use super::validate_mender_layout;
 
     #[test]
@@ -538,5 +564,25 @@ mod tests {
         let tempdir = tempfile::tempdir().unwrap();
         let env = std::collections::HashMap::new();
         assert!(mender_save_grub_env(tempdir.path(), &env).is_err());
+    }
+
+    /// Verifies that a copy counts as usable only if its lock is released and its
+    /// environment decodes, so that a corrupt primary falls back to the secondary.
+    #[test]
+    fn corrupt_environment_copies_are_not_used() {
+        let tempdir = tempfile::tempdir().unwrap();
+        let root = tempdir.path();
+        for environment in [MENDER_GRUB_ENV1, MENDER_GRUB_ENV2] {
+            std::fs::create_dir_all(root.join(environment).parent().unwrap()).unwrap();
+        }
+        let mut env = std::collections::HashMap::new();
+        env.insert("mender_boot_part".to_owned(), "2".to_owned());
+        mender_save_grub_env(root, &env).unwrap();
+        assert!(matches!(usable_mender_grub_envs(root), (Some(_), Some(_))));
+
+        std::fs::write(root.join(MENDER_GRUB_ENV1), b"corrupt").unwrap();
+        let (primary, secondary) = usable_mender_grub_envs(root);
+        assert!(primary.is_none());
+        assert_eq!(secondary.unwrap().get("mender_boot_part").unwrap(), "2");
     }
 }

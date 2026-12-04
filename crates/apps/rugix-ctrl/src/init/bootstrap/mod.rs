@@ -154,11 +154,15 @@ pub fn run_bootstrap(
             .iter()
             .find(|partition| partition.number == number)
             .expect("journal validation checks partition membership");
+        let start = device
+            .partition_start()
+            .whatever("unable to read bootstrap partition start")?;
+        let size = device
+            .size()
+            .whatever("unable to read bootstrap partition size")?;
         ensure!(
-            device
-                .size()
-                .whatever("unable to read bootstrap partition size")?
-                == target.blocks_to_bytes(expected.size).get(),
+            start == Some(target.blocks_to_bytes(expected.start))
+                && size == target.blocks_to_bytes(expected.size).get(),
             "kernel geometry for bootstrap partition {number} does not match the plan"
         );
         format_partition(device.path(), number, &layout, &data_config, data_number)

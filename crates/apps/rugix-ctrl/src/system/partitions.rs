@@ -121,7 +121,9 @@ impl ConfigPartition {
 
     /// Make the partition writable and return a guard.
     ///
-    /// When the guard is dropped, the partition may become read-only again.
+    /// When the guard is dropped, the partition may become read-only again. Guards
+    /// count writers within one process only, so writers in different processes must
+    /// not overlap.
     pub fn acquire_write_guard(&self) -> CtrlResult<ConfigPartitionWriteGuard<'_>> {
         let mut writer_count = self.writer_count.lock().unwrap();
         if self.protected && *writer_count == 0 {
@@ -143,7 +145,13 @@ impl Drop for ConfigPartitionWriteGuard<'_> {
     fn drop(&mut self) {
         let mut writer_count = self.0.writer_count.lock().unwrap();
         if self.0.protected && *writer_count == 1 {
-            let _ = run!(["mount", "-o", "remount,ro", &self.0.path]);
+            // Remounting read-only also flushes the writes to the partition.
+            if let Err(error) = run!(["mount", "-o", "remount,ro", &self.0.path]) {
+                tracing::warn!(
+                    ?error,
+                    "unable to make the config partition read-only again"
+                );
+            }
         }
         *writer_count -= 1;
     }

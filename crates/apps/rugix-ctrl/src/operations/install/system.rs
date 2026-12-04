@@ -37,9 +37,11 @@ use super::require_compatible_components;
 use super::require_streamable;
 use super::run_compatibility_check;
 use crate::error::CtrlResult;
+use crate::flags::clear_flag;
 use crate::hooks::HooksLoader;
 use crate::hooks::RunOptions;
 use crate::operations::EventSink;
+use crate::paths::DEFERRED_SPARE_REBOOT_FLAG;
 use crate::payload_db;
 use crate::payload_db::BlockProvider;
 use crate::payload_db::PayloadState;
@@ -92,7 +94,20 @@ pub(crate) fn install_payloads(
             }
             Ok(())
         },
-        || {
+        |destinations: &Vec<SystemPayloadDestination>| {
+            // A trial scheduled before must not boot a slot while it is rewritten.
+            let writes_slots = destinations
+                .iter()
+                .any(|destination| matches!(destination, SystemPayloadDestination::Slot(_)));
+            if writes_slots {
+                system
+                    .boot_flow()
+                    .cancel_try_next(system)
+                    .whatever("unable to cancel the scheduled trial boot")?;
+                // A deferred reboot would schedule the trial again at the next boot.
+                clear_flag(DEFERRED_SPARE_REBOOT_FLAG)
+                    .whatever("unable to cancel the deferred reboot")?;
+            }
             if !bundle_reader.header().is_incremental {
                 let (entry_idx, _) = boot_group
                     .ok_or_else(|| whatever!("full update requires a target boot group"))?;
@@ -569,6 +584,13 @@ fn preflight_system_deliveries(
 
     let mut destinations = Vec::with_capacity(deliveries.len());
     let mut targeted_slots = HashSet::new();
+    // Slots with other names can share the storage of an active or targeted slot.
+    let active_storage = slots
+        .iter()
+        .filter(|(_, slot)| slot.active())
+        .filter_map(|(_, slot)| slot.storage())
+        .collect::<Vec<_>>();
+    let mut targeted_storage = Vec::new();
     let mut system_payloads = 0usize;
 
     for (payload_idx, delivery) in deliveries.iter().enumerate() {
@@ -599,18 +621,28 @@ fn preflight_system_deliveries(
                 slot.name()
             );
         }
-        if slot.active() {
+        let storage = slot.storage();
+        if slot.active()
+            || storage
+                .as_ref()
+                .is_some_and(|storage| active_storage.contains(storage))
+        {
             bail!(
                 "refusing to install bundle payload {payload_idx} to active slot {:?}",
                 slot.name()
             );
         }
-        if !targeted_slots.insert(slot_idx) {
+        if !targeted_slots.insert(slot_idx)
+            || storage
+                .as_ref()
+                .is_some_and(|storage| targeted_storage.contains(storage))
+        {
             bail!(
                 "multiple bundle payloads resolve to destination slot {:?}",
                 slot.name()
             );
         }
+        targeted_storage.extend(storage);
         system_payloads += 1;
         destinations.push(SystemPayloadDestination::Slot(slot_idx));
     }
@@ -645,12 +677,12 @@ fn prepare_system_update<T>(
     preflight: impl FnOnce() -> CtrlResult<T>,
     pre_update_hook: impl FnOnce() -> CtrlResult<()>,
     overlay_cleanup: impl FnOnce() -> CtrlResult<()>,
-    pre_install: impl FnOnce() -> CtrlResult<()>,
+    pre_install: impl FnOnce(&T) -> CtrlResult<()>,
 ) -> CtrlResult<T> {
     let preflight = preflight()?;
     pre_update_hook()?;
     overlay_cleanup()?;
-    pre_install()?;
+    pre_install(&preflight)?;
     Ok(preflight)
 }
 
@@ -939,6 +971,40 @@ mod tests {
             )
             .is_err()
         );
+
+        // Slots with other names for the same file count as the same slot.
+        let slots = slots_with_paths(&[("active", "shared"), ("alias", "shared")]);
+        slots.find_by_name("active").unwrap().1.mark_active();
+        assert!(
+            preflight_system_deliveries(true, &[slot_delivery("alias")], &slots, None).is_err()
+        );
+        let slots = slots_with_paths(&[("first", "shared"), ("second", "./shared")]);
+        assert!(
+            preflight_system_deliveries(
+                true,
+                &[slot_delivery("first"), slot_delivery("second")],
+                &slots,
+                None
+            )
+            .is_err()
+        );
+    }
+
+    /// File slots with the given names and paths, relative to the working directory.
+    fn slots_with_paths(slots: &[(&str, &str)]) -> SystemSlots {
+        let config = slots
+            .iter()
+            .map(|(name, path)| {
+                (
+                    sidex::types::Str::from((*name).to_owned()),
+                    SlotConfig::File(FileSlotConfig {
+                        path: (*path).into(),
+                        immutable: Some(true),
+                    }),
+                )
+            })
+            .collect::<sidex::types::Map<_, _>>();
+        SystemSlots::from_config(None, Some(&config)).unwrap()
     }
 
     #[test]
@@ -1024,7 +1090,7 @@ mod tests {
                 overlay.set(true);
                 Ok(())
             },
-            || {
+            |_| {
                 bootloader.set(true);
                 Ok(())
             },
@@ -1049,7 +1115,7 @@ mod tests {
             || Ok(()),
             || Ok(()),
             || -> CtrlResult<()> { reportify::bail!("injected overlay failure") },
-            || {
+            |_| {
                 pre_install.set(true);
                 Ok(())
             },

@@ -70,7 +70,8 @@ mod kernel_cmdline;
 
 pub fn main() -> CtrlResult<()> {
     ensure!(is_init_process(), "process must be the init process");
-    let result = init();
+    let mut committed = false;
+    let result = init(&mut committed);
     match &result {
         Ok(_) => {
             error!("initialization procedure terminated unexpectedly");
@@ -83,10 +84,27 @@ pub fn main() -> CtrlResult<()> {
     }
     info!("waiting for 30 seconds...");
     thread::sleep(Duration::from_secs(30));
+    if reboots_after_failure(committed) {
+        // Returning makes the kernel panic, which reboots only with `panic=` on the
+        // kernel command line. Rebooting explicitly rolls a failed trial back.
+        info!("rebooting, so that the bootloader can roll back");
+        crate::system::process::reboot()?;
+    }
     Ok(())
 }
 
-fn init() -> CtrlResult<()> {
+/// Whether init reboots after it failed, given whether the running boot group is known
+/// to be committed, i.e., the default one.
+///
+/// Unless the group is known to be committed, it may be on trial, which only a reboot
+/// rolls back. A committed system that keeps failing early reboots in a loop.
+fn reboots_after_failure(committed: bool) -> bool {
+    !committed
+}
+
+/// Initialize the system, setting `committed` once it is known that the running boot
+/// group is the default one.
+fn init(committed: &mut bool) -> CtrlResult<()> {
     let path = default_search_path(std::env::var("PATH").ok().as_deref());
     // SAFETY: No other thread exists yet. The logging setup below starts the first one.
     unsafe { std::env::set_var("PATH", &path) };
@@ -217,7 +235,9 @@ fn init() -> CtrlResult<()> {
     let requires_commit = default_boot_entry != system.active_boot_entry();
     let current_system_is_committed =
         default_boot_entry.is_some() && default_boot_entry == system.active_boot_entry();
+    *committed = current_system_is_committed;
 
+    let mut required_mount_failed = false;
     if let Err(error) = setup_state_and_exec_init(
         &root,
         &system_device,
@@ -225,8 +245,12 @@ fn init() -> CtrlResult<()> {
         &system,
         requires_commit,
         &hook_options,
+        &mut required_mount_failed,
     ) {
-        maybe_exec_underlying_init(&system, current_system_is_committed, &error);
+        // With `fail-on-mount-error`, the system must not start without persistent state.
+        if !required_mount_failed {
+            maybe_exec_underlying_init(&system, current_system_is_committed, &error);
+        }
         return Err(error);
     }
 
@@ -240,6 +264,7 @@ fn setup_state_and_exec_init(
     system: &System,
     requires_commit: bool,
     hook_options: &RunOptions,
+    required_mount_failed: &mut bool,
 ) -> CtrlResult<()> {
     log_ignored_error(
         fs::create_dir_all(MOUNT_POINT_DATA),
@@ -261,6 +286,7 @@ fn setup_state_and_exec_init(
             Ok(error) => error,
             Err(error) => {
                 write_data_mount_diagnostic(system, &format!("{error:?}"));
+                *required_mount_failed = true;
                 return Err(error).whatever(
                     "mounting the data partition failed and fail-on-mount-error is configured",
                 );
@@ -315,40 +341,12 @@ fn setup_state_and_exec_init(
     let state_profile = Path::new(DEFAULT_STATE_PROFILE_DIR);
     let reset_flag = state_profile.join(".rugix/reset-state");
     if reset_flag.exists() {
-        let backup_name = log_ignored_error(
-            std::fs::read(&reset_flag),
-            "unable to read reset-state flag",
-        )
-        .and_then(|d| log_ignored_error(String::from_utf8(d), "reset-state flag is not UTF-8"))
-        .unwrap_or_default();
-        let reset_hooks = HooksLoader::default()
-            .load_hooks("state-reset")
-            .whatever("unable to load `state-reset` hooks")?;
-
-        reset_hooks
-            .run_hooks("pre-reset", Vars::new(), hook_options)
-            .whatever("unable to run `pre-reset` hooks")?;
-        // The existence of the file indicates that the state shall be reset.
-        if backup_name.trim().is_empty() {
-            log_ignored_error(
-                fs::remove_dir_all(state_profile),
-                "unable to remove state profile",
-            );
-        } else {
-            let backup_name = validated_profile_name(&backup_name)?;
-            let backup_profile = Path::new(STATE_PROFILES_DIR).join(backup_name);
-            log_ignored_error(
-                fs::rename(state_profile, &backup_profile),
-                "unable to move state profile backup",
-            );
-            log_ignored_error(
-                fs::remove_file(backup_profile.join(".rugix/reset-state")),
-                "unable to remove reset-state flag from backup profile",
-            );
+        // An unreadable flag keeps the state, so that a requested backup is never
+        // mistaken for a deletion. The flag stays for the next boot to retry.
+        match read_reset_request(&reset_flag) {
+            Ok(backup_name) => reset_state(state_profile, backup_name.as_deref(), hook_options)?,
+            Err(error) => warn!(error = ?error, "unable to read reset-state flag, keeping state"),
         }
-        reset_hooks
-            .run_hooks("post-reset", Vars::new(), hook_options)
-            .whatever("unable to run `post-reset` hooks")?;
     }
     log_ignored_error(
         fs::create_dir_all(state_profile),
@@ -416,6 +414,57 @@ fn clear_data_mount_diagnostic(system: &System) {
         "unable to make config partition writable to clear data mount diagnostic",
     )
     .and_then(|result| log_ignored_error(result, "unable to clear data mount diagnostic"));
+}
+
+/// Read the reset-state flag: the name of the profile to back the state up as, or
+/// `None` to delete the state, as an empty flag requests.
+fn read_reset_request(reset_flag: &Path) -> CtrlResult<Option<String>> {
+    let content = fs::read(reset_flag).whatever("unable to read reset-state flag")?;
+    let content = String::from_utf8(content).whatever("reset-state flag is not UTF-8")?;
+    let backup_name = content.trim();
+    Ok((!backup_name.is_empty()).then(|| backup_name.to_owned()))
+}
+
+/// Delete the state profile or back it up as `backup_name`, with the reset hooks.
+///
+/// The `post-reset` hooks run only if the state was actually reset. Otherwise, the
+/// reset-state flag remains for the next boot to retry.
+fn reset_state(
+    state_profile: &Path,
+    backup_name: Option<&str>,
+    hook_options: &RunOptions,
+) -> CtrlResult<()> {
+    let reset_hooks = HooksLoader::default()
+        .load_hooks("state-reset")
+        .whatever("unable to load `state-reset` hooks")?;
+    reset_hooks
+        .run_hooks("pre-reset", Vars::new(), hook_options)
+        .whatever("unable to run `pre-reset` hooks")?;
+    let result: CtrlResult<()> = match backup_name {
+        None => fs::remove_dir_all(state_profile).whatever("unable to remove state profile"),
+        Some(backup_name) => {
+            let backup_profile =
+                Path::new(STATE_PROFILES_DIR).join(validated_profile_name(backup_name)?);
+            let result: CtrlResult<()> = fs::rename(state_profile, &backup_profile)
+                .whatever("unable to move state profile to its backup");
+            if result.is_ok() {
+                log_ignored_error(
+                    fs::remove_file(backup_profile.join(".rugix/reset-state")),
+                    "unable to remove reset-state flag from backup profile",
+                );
+            }
+            result
+        }
+    };
+    match result {
+        Ok(()) => reset_hooks
+            .run_hooks("post-reset", Vars::new(), hook_options)
+            .whatever("unable to run `post-reset` hooks"),
+        Err(error) => {
+            warn!(error = ?error, "unable to reset state");
+            Ok(())
+        }
+    }
 }
 
 fn maybe_exec_underlying_init(
@@ -639,6 +688,9 @@ fn setup_persistent_state(
     let Some(persist) = &state_config.persist else {
         return Ok(());
     };
+    // Staging lives outside of the persisted data, on the same filesystem.
+    let staging_root = state_profile.join(".rugix/state-staging");
+    clear_state_staging(&staging_root)?;
 
     for persist in persist {
         match persist {
@@ -648,26 +700,24 @@ fn setup_persistent_state(
                 let system_path = root_dir.join(&directory);
                 let state_path = persist_dir.join(&directory);
                 if system_path.exists() && !system_path.is_dir() {
-                    bail!("Error persisting `{}`, not a directory!", directory);
+                    bail!(
+                        "unable to persist `{}`, as it is not a directory",
+                        directory
+                    );
                 }
                 if !state_path.is_dir() {
-                    log_ignored_error(
-                        fs::remove_dir_all(&state_path),
-                        "unable to remove persistent directory state path",
-                    );
-                    log_ignored_error(
-                        create_parent_dir(&state_path),
-                        "unable to create parent directory of persistent directory",
-                    );
-                    if system_path.is_dir() {
-                        run!(["/usr/bin/env", "cp", "-a", &system_path, &state_path])
-                            .whatever("unable to copy system files from root partition to state")?;
-                    } else {
-                        log_ignored_error(
-                            fs::create_dir_all(&state_path),
-                            "unable to create persistent directory state path",
-                        );
-                    }
+                    publish_state(&state_path, &staging_root, |staging| {
+                        if system_path.is_dir() {
+                            run!(["/usr/bin/env", "cp", "-a", &system_path, staging])
+                                .map(drop)
+                                .whatever(
+                                    "unable to copy system files from root partition to state",
+                                )
+                        } else {
+                            fs::create_dir(staging)
+                                .whatever("unable to create persistent directory state path")
+                        }
+                    })?;
                 }
                 if !system_path.is_dir() {
                     fs::create_dir_all(&system_path)
@@ -682,22 +732,19 @@ fn setup_persistent_state(
                 let system_path = root_dir.join(&file);
                 let state_path = persist_dir.join(&file);
                 if system_path.exists() && !system_path.is_file() {
-                    bail!("Error persisting `{file}`, not a file!");
+                    bail!("unable to persist `{file}`, as it is not a file");
                 }
                 if !state_path.is_file() {
-                    log_ignored_error(
-                        fs::remove_dir_all(&state_path),
-                        "unable to remove persistent file state path",
-                    );
-                    create_parent_dir(&state_path)
-                        .whatever("unable to create parent directory of persistent file")?;
-                    if system_path.is_file() {
-                        run!(["/usr/bin/env", "cp", "-a", &system_path, &state_path])
-                            .whatever("unable to copy persistent file from system")?;
-                    } else {
-                        fs::write(&state_path, default.as_deref().unwrap_or_default())
-                            .whatever("unable to write default")?;
-                    }
+                    publish_state(&state_path, &staging_root, |staging| {
+                        if system_path.is_file() {
+                            run!(["/usr/bin/env", "cp", "-a", &system_path, staging])
+                                .map(drop)
+                                .whatever("unable to copy persistent file from system")
+                        } else {
+                            fs::write(staging, default.as_deref().unwrap_or_default())
+                                .whatever("unable to write default")
+                        }
+                    })?;
                 }
                 if !system_path.is_file() {
                     create_parent_dir(&system_path)
@@ -736,6 +783,50 @@ fn path_strip_root(path: &Path) -> &Path {
         stripped
     } else {
         path
+    }
+}
+
+/// Initialize the persistent state at `state_path` with `init`, which creates it at the
+/// given staging path below `staging_root`, on the same filesystem.
+///
+/// The state appears at `state_path` only once it is complete and durable, so that an
+/// interrupted initialization is repeated on the next boot instead of leaving partial
+/// state behind. Whatever is at `state_path` is replaced.
+fn publish_state(
+    state_path: &Path,
+    staging_root: &Path,
+    init: impl FnOnce(&Path) -> CtrlResult<()>,
+) -> CtrlResult<()> {
+    let Some(name) = state_path.file_name() else {
+        bail!("persistent state path {state_path:?} has no name");
+    };
+    create_parent_dir(state_path).whatever("unable to create parent of persistent state")?;
+    let parent = state_path.parent().expect("persistent state has a parent");
+    fs::create_dir_all(staging_root).whatever("unable to create persistent state staging root")?;
+    let staging_dir = tempfile::tempdir_in(staging_root)
+        .whatever("unable to create persistent state staging directory")?;
+    let staging = staging_dir.path().join(name);
+    init(&staging)?;
+    rugix_fs::durable::sync_tree(&staging).whatever("unable to synchronize persistent state")?;
+    remove_path_if_exists(state_path).whatever("unable to remove invalid persistent state")?;
+    fs::rename(&staging, state_path).whatever("unable to publish persistent state")?;
+    fs::File::open(parent)
+        .and_then(|directory| directory.sync_all())
+        .whatever("unable to synchronize persistent state directory")
+}
+
+/// Remove leftovers of interrupted [`publish_state`] calls from their staging root.
+fn clear_state_staging(staging_root: &Path) -> CtrlResult<()> {
+    remove_path_if_exists(staging_root).whatever("unable to remove interrupted persistent state")
+}
+
+/// Remove a file, symbolic link, or directory tree unless it does not exist.
+fn remove_path_if_exists(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_dir() => fs::remove_dir_all(path),
+        Ok(_) => fs::remove_file(path),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
     }
 }
 
@@ -912,9 +1003,68 @@ fn default_search_path(path: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::data_mount_error_policy;
+    use super::publish_state;
+    use super::read_reset_request;
+    use super::reboots_after_failure;
+
+    /// Verifies that init reboots after a failure unless the running group is known to
+    /// be committed, so that a trial that fails early is rolled back.
+    #[test]
+    fn failures_reboot_unless_known_committed() {
+        assert!(reboots_after_failure(false));
+        assert!(!reboots_after_failure(true));
+    }
     use super::select_deferred_target;
     use super::validated_profile_name;
     use super::validated_state_path;
+
+    /// Verifies that persistent state appears only once its initialization completes,
+    /// and that an interrupted initialization is repeated from scratch.
+    #[test]
+    fn persistent_state_is_published_only_when_complete() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path().join("persist/etc");
+        let staging_root = directory.path().join(".rugix/state-staging");
+        let failed = publish_state(&state, &staging_root, |staging| {
+            std::fs::create_dir(staging).unwrap();
+            std::fs::write(staging.join("partial"), b"partial").unwrap();
+            reportify::bail!("interrupted")
+        });
+        assert!(failed.is_err());
+        assert!(!state.exists());
+
+        publish_state(&state, &staging_root, |staging| {
+            assert!(!staging.exists());
+            std::fs::create_dir(staging).unwrap();
+            std::fs::write(staging.join("complete"), b"complete").unwrap();
+            Ok(())
+        })
+        .unwrap();
+        assert!(state.join("complete").is_file());
+        assert!(!state.join("partial").exists());
+        assert_eq!(
+            std::fs::read_dir(state.parent().unwrap()).unwrap().count(),
+            1
+        );
+    }
+
+    /// Verifies that an empty reset flag requests deletion, a name requests a backup,
+    /// and an unreadable flag is an error instead of a deletion.
+    #[test]
+    fn reset_requests_are_read_exactly() {
+        let directory = tempfile::tempdir().unwrap();
+        let flag = directory.path().join("reset-state");
+        std::fs::write(&flag, b"  \n").unwrap();
+        assert_eq!(read_reset_request(&flag).unwrap(), None);
+        std::fs::write(&flag, b"backup\n").unwrap();
+        assert_eq!(
+            read_reset_request(&flag).unwrap().as_deref(),
+            Some("backup")
+        );
+        std::fs::write(&flag, [0xff, 0xfe]).unwrap();
+        assert!(read_reset_request(&flag).is_err());
+        assert!(read_reset_request(&directory.path().join("missing")).is_err());
+    }
 
     #[test]
     fn persistent_state_paths_are_validated_after_stripping_one_root() {

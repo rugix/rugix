@@ -83,6 +83,32 @@
   stderr, so that stdout carries only the bundle hash. `--include` fails on a
   symbolic link to an ancestor directory instead of recursing forever.
 
+- Rugix Ctrl reboots after a failed init unless the running boot group is known to be
+  committed, so that the bootloader rolls back a failed trial, independent of the
+  kernel's `panic=` setting. With
+  `data-partition.fail-on-mount-error`, a failed data mount no longer starts the
+  system without persistent state.
+
+- Installing a system update cancels a trial boot or deferred reboot scheduled into the
+  target boot group, so that a power cut cannot boot a partially written group, and
+  refuses slots that share storage with an active slot. `rugix-ctrl system reboot
+  --spare` fails while an update is in progress.
+
+- The GRUB and Raspberry Pi boot flows point the updated boot partition at the
+  partition of the configured system slot. Previously, they assumed the default
+  partition layout.
+
+- Rugix Ctrl creates persistent state from the system on first use beside its final
+  location and moves it there once complete, so that an interrupted copy is repeated
+  instead of used. An unreadable reset-state flag keeps the state.
+
+- Mender GRUB boot flows use the redundant environment copy when the primary one is
+  corrupt. Raspberry Pi commits replace `autoboot.txt` and `bootpart.default.env`
+  durably, and `boot_partition=20` no longer reads as partition 2.
+
+- `additional-options` of the data partition come before the device in `mkfs.ext4`,
+  which musl-based systems require.
+
 - Sizes in configuration files parse exactly. Previously, `1.05MiB` was read as
   1.5 MiB, and `0` and sizes below one unit, such as `0.5MiB`, were rejected.
 

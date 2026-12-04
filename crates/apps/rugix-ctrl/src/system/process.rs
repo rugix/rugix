@@ -20,14 +20,17 @@ pub fn reboot() -> CtrlResult<()> {
         nix::unistd::sync();
         // SAFETY: The arguments are valid for `LINUX_REBOOT_CMD_RESTART2`, which takes a
         // `\0`-terminated string.
-        unsafe {
+        let result = unsafe {
             nix::libc::syscall(
                 nix::libc::SYS_reboot,
                 nix::libc::LINUX_REBOOT_MAGIC1,
                 nix::libc::LINUX_REBOOT_MAGIC2,
                 nix::libc::LINUX_REBOOT_CMD_RESTART2,
                 c"",
-            );
+            )
+        };
+        if result == -1 {
+            return Err(std::io::Error::last_os_error()).whatever("unable to reboot");
         }
     } else {
         run!(["reboot"]).whatever("unable to run `reboot`")?;
