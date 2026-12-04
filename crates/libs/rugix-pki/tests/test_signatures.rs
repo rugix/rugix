@@ -231,6 +231,40 @@ fn test_subject_key_identifier_signer_id() {
     assert_eq!(result.content, b"subject key identifier");
 }
 
+/// A signer key certified by both an old and a new root during a rotation is found by
+/// its subject key identifier, whichever of its certificates comes first.
+#[test]
+fn test_subject_key_identifier_matches_every_certificate_of_the_key() {
+    let pki = TestPki::new();
+    let dir = pki.temp_dir.path();
+    let status = Command::new("openssl")
+        .args(["x509", "-req", "-in"])
+        .arg(dir.join("signer.csr"))
+        .args(["-CA"])
+        .arg(dir.join("other_root.crt"))
+        .args(["-CAkey"])
+        .arg(dir.join("other_root.key"))
+        .args(["-CAcreateserial", "-out"])
+        .arg(dir.join("other-signer.crt"))
+        .args(["-days", "365", "-extfile"])
+        .arg(dir.join("ee.ext"))
+        .status()
+        .expect("failed to issue the second signer certificate");
+    assert!(
+        status.success(),
+        "failed to issue the second signer certificate"
+    );
+    let other_signer = dir.join("other-signer.crt");
+    let signature = pki.openssl_sign(
+        b"rotated signer",
+        &["-keyid", "-certfile", other_signer.to_str().unwrap()],
+    );
+    for root in [&pki.root_cert_pem, &pki.other_root_cert_pem] {
+        let result = CmsVerifier::new(root).unwrap().verify(&signature).unwrap();
+        assert_eq!(result.content, b"rotated signer");
+    }
+}
+
 #[test]
 fn test_later_signer_info_is_tried_after_an_invalid_one() {
     let pki = TestPki::new();
@@ -421,32 +455,35 @@ fn test_custom_signing_time() {
     let pki = TestPki::new();
     let data = b"Custom signing time test";
 
-    // Use a fixed time: 2025-01-15 12:00:00 UTC (well within UtcTime range).
-    let fixed_time = SystemTime::UNIX_EPOCH + Duration::from_secs(1736942400);
+    // 2025-01-15 12:00:00 UTC, encoded as UTCTime, and 2060-01-01 00:00:00 UTC, encoded
+    // as GeneralizedTime.
+    for fixed_time in [1736942400, 2840140800]
+        .map(|seconds| SystemTime::UNIX_EPOCH + Duration::from_secs(seconds))
+    {
+        let signer = CmsSignerBuilder::new(&pki.signer_cert_pem, &pki.signer_key_pem)
+            .expect("failed to create builder")
+            .with_signing_time(fixed_time)
+            .build()
+            .expect("failed to build signer");
+        let signature = signer.sign(data).expect("failed to sign");
 
-    let signer = CmsSignerBuilder::new(&pki.signer_cert_pem, &pki.signer_key_pem)
-        .expect("failed to create builder")
-        .with_signing_time(fixed_time)
-        .build()
-        .expect("failed to build signer");
-    let signature = signer.sign(data).expect("failed to sign");
+        let verifier = CmsVerifier::new(&pki.root_cert_pem).expect("failed to create verifier");
+        let result = verifier.verify(&signature).expect("failed to verify");
+        assert_eq!(result.content, data);
 
-    let verifier = CmsVerifier::new(&pki.root_cert_pem).expect("failed to create verifier");
-    let result = verifier.verify(&signature).expect("failed to verify");
-    assert_eq!(result.content, data);
-
-    let signing_time = result.signing_time.expect("signing time should be present");
-    assert_eq!(
-        signing_time
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap()
-            .as_secs(),
-        fixed_time
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap()
-            .as_secs(),
-        "signing time should match the configured value"
-    );
+        let signing_time = result.signing_time.expect("signing time should be present");
+        assert_eq!(
+            signing_time
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_secs(),
+            fixed_time
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_secs(),
+            "signing time should match the configured value"
+        );
+    }
 }
 
 #[test]

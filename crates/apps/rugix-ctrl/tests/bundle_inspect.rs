@@ -362,6 +362,7 @@ fn signer(root: &Path) -> rugix_pki::CmsSigner {
         .arg("-out")
         .arg(&cert)
         .args(["-subj", "/CN=Inspection Signer", "-days", "1"])
+        .args(["-addext", "basicConstraints=critical,CA:FALSE"])
         .output()
         .unwrap();
     assert!(

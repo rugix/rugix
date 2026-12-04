@@ -170,15 +170,19 @@ pub(crate) fn atomic_output<T>(
     Ok(result)
 }
 
-pub(crate) fn paths_refer_to_same_file(input: &Path, output: &Path) -> BundleResult<bool> {
-    if input == output {
-        return Ok(true);
-    }
-    let input = std::fs::canonicalize(input).whatever("unable to resolve input bundle path")?;
-    match std::fs::canonicalize(output) {
-        Ok(output) => Ok(input == output),
+/// Whether the existing file `input` and `output` are the same file, also through
+/// symbolic or hard links.
+///
+/// A missing `output` is a different file.
+pub fn paths_refer_to_same_file(input: &Path, output: &Path) -> BundleResult<bool> {
+    use std::os::unix::fs::MetadataExt;
+    let input = std::fs::metadata(input)
+        .whatever("unable to inspect input file")
+        .field_debug("path", input)?;
+    match std::fs::metadata(output) {
+        Ok(output) => Ok(input.dev() == output.dev() && input.ino() == output.ino()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error).whatever("unable to resolve output bundle path"),
+        Err(error) => Err(error).whatever("unable to inspect output file"),
     }
 }
 

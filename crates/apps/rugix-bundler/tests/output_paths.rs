@@ -31,7 +31,8 @@ fn bare_output_file_names_are_written() {
     let bundler = env!("CARGO_BIN_EXE_rugix-bundler");
     for command in [
         "genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out signer.key",
-        "req -x509 -new -key signer.key -out signer.crt -subj /CN=Signer",
+        "req -x509 -new -key signer.key -out signer.crt -subj /CN=Signer \
+         -addext basicConstraints=critical,CA:FALSE",
     ] {
         run("openssl", command);
     }

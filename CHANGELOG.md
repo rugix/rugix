@@ -15,6 +15,17 @@
   algorithm restrictions that devices enforce, so it could accept bundles that a
   device configured with `signatures.algorithms` rejects.
 
+- `rugix-bundler signatures sign` and `rugix-pki` signers refuse certificates that
+  devices reject as signers, such as CA certificates. Previously, they created
+  signatures that no device accepts.
+
+- Verification finds a signer whose key has certificates from several CAs, as during
+  a CA rotation, by its subject key identifier. It rejects signatures over content
+  other than `id-data` and Ed25519 or ML-DSA keys with parameters, which Rugix never
+  creates.
+
+- Signatures made from 2050 encode their signing time as RFC 5652 requires.
+
 - `rugix-bundler signatures add` checks that the signature signs the bundle with
   the same CMS parser as Rugix Ctrl. It no longer prints the CMS version and the
   number of embedded certificates.
@@ -57,6 +68,20 @@
 
 - Rugix Ctrl recognizes bind mounts within the same filesystem as mount points, for
   example, an existing `/run` during early boot.
+
+- `rugix-bundler extract` refuses to overwrite its input bundle and replaces the output
+  file only after decoding the payload. `rugix-bundler unpack` fails if the embedded
+  manifest does not match the payloads, and keeps component declarations, so that
+  `rugix-bundler delta` keeps them as well.
+
+- `rugix-bundler delta` names the old payload by the hash algorithm of the old bundle,
+  which devices record, and rejects payloads that are already delta-encoded.
+  Previously, such deltas failed to install when the bundles used different hash
+  algorithms, or installed a patch instead of the payload.
+
+- `rugix-bundler apps pack docker-compose` passes the output of image builds on to
+  stderr, so that stdout carries only the bundle hash. `--include` fails on a
+  symbolic link to an ancestor directory instead of recursing forever.
 
 - Sizes in configuration files parse exactly. Previously, `1.05MiB` was read as
   1.5 MiB, and `0` and sizes below one unit, such as `0.5MiB`, were rejected.

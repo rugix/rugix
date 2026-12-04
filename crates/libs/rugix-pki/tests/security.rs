@@ -45,8 +45,8 @@ fn pki_with_algorithm(
     (root.pem(), signer.pem(), key.serialize_pem())
 }
 
-/// Exact-certificate checks enforce end-entity and code-signing usage without chain
-/// trust.
+/// Signers accept exactly the certificates that both verification modes accept: end
+/// entities for code signing.
 #[test]
 fn signer_certificate_usage_matches_device() {
     for (ca, eku, accepted) in [
@@ -56,20 +56,24 @@ fn signer_certificate_usage_matches_device() {
         (true, Some(ExtendedKeyUsagePurpose::CodeSigning), false),
     ] {
         let (root, cert, key) = pki(ca, eku);
-        let cms = CmsSigner::new(cert.as_bytes(), key.as_bytes())
-            .unwrap()
-            .sign(b"metadata")
-            .unwrap();
-        assert_eq!(
-            verify_cms_with_certificate(&cms, cert.as_bytes()).is_ok(),
-            accepted
+        let Ok(signer) = CmsSigner::new(cert.as_bytes(), key.as_bytes()) else {
+            assert!(
+                !accepted,
+                "signer creation failed for an eligible certificate"
+            );
+            continue;
+        };
+        assert!(
+            accepted,
+            "signer creation succeeded for an ineligible certificate"
         );
-        assert_eq!(
+        let cms = signer.sign(b"metadata").unwrap();
+        assert!(verify_cms_with_certificate(&cms, cert.as_bytes()).is_ok());
+        assert!(
             CmsVerifier::new(root.as_bytes())
                 .unwrap()
                 .verify(&cms)
-                .is_ok(),
-            accepted
+                .is_ok()
         );
     }
 }

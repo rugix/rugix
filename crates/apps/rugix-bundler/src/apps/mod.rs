@@ -11,7 +11,6 @@ use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
 use rugix_bundle::BundleResult;
-use rugix_bundle::bundle_hash;
 use rugix_bundle::manifest::APP_MANIFEST_FORMAT_VERSION;
 use rugix_bundle::manifest::AppArchiveDeliveryConfig;
 use rugix_bundle::manifest::AppConfigurationConfig;
@@ -55,8 +54,10 @@ fn tar_append_bytes(archive: &mut tar::Builder<File>, name: &str, data: &[u8]) -
     Ok(())
 }
 
-/// Append a file to a tar archive with normalized metadata for reproducibility,
-/// preserving the file's permission bits.
+/// Append a file to a tar archive with normalized metadata for reproducibility.
+///
+/// The mode becomes `0755` for files executable by anyone and `0644` otherwise. A
+/// symbolic link is stored as a copy of the file it points to.
 fn tar_append_file(archive: &mut tar::Builder<File>, path: &Path, name: &str) -> BundleResult<()> {
     let mut file =
         File::open(path).whatever_with(|_| format!("unable to open {}", path.display()))?;
@@ -83,10 +84,25 @@ fn tar_append_file(archive: &mut tar::Builder<File>, path: &Path, name: &str) ->
 }
 
 /// Append a directory tree to a tar archive with normalized metadata for
-/// reproducibility, preserving permission bits and sorting entries for
-/// deterministic ordering.
+/// reproducibility, sorting entries for deterministic ordering.
+///
+/// Directories get mode `0755` and files are added with [`tar_append_file`]. Symbolic
+/// links are followed, failing on a link back to one of its own ancestors.
 fn tar_append_dir(archive: &mut tar::Builder<File>, name: &str, src: &Path) -> BundleResult<()> {
-    fn walk(archive: &mut tar::Builder<File>, prefix: &str, dir: &Path) -> BundleResult<()> {
+    /// Device and inode of a directory.
+    fn directory_id(path: &Path) -> BundleResult<(u64, u64)> {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = fs::metadata(path)
+            .whatever_with(|_| format!("unable to inspect {}", path.display()))?;
+        Ok((metadata.dev(), metadata.ino()))
+    }
+
+    fn walk(
+        archive: &mut tar::Builder<File>,
+        prefix: &str,
+        dir: &Path,
+        ancestors: &mut Vec<(u64, u64)>,
+    ) -> BundleResult<()> {
         let mut entries: Vec<_> = fs::read_dir(dir)
             .whatever_with(|_| format!("unable to read directory {}", dir.display()))?
             .collect::<Result<Vec<_>, _>>()
@@ -100,6 +116,10 @@ fn tar_append_dir(archive: &mut tar::Builder<File>, name: &str, src: &Path) -> B
             };
             let entry_name = format!("{}/{}", prefix, file_name_str);
             if path.is_dir() {
+                let id = directory_id(&path)?;
+                if ancestors.contains(&id) {
+                    bail!("symbolic link cycle at {}", path.display());
+                }
                 let mut header = tar::Header::new_gnu();
                 header.set_entry_type(tar::EntryType::Directory);
                 header.set_size(0);
@@ -108,7 +128,9 @@ fn tar_append_dir(archive: &mut tar::Builder<File>, name: &str, src: &Path) -> B
                 archive
                     .append_data(&mut header, &entry_name, &[][..])
                     .whatever("unable to add directory entry to archive")?;
-                walk(archive, &entry_name, &path)?;
+                ancestors.push(id);
+                walk(archive, &entry_name, &path, ancestors)?;
+                ancestors.pop();
             } else {
                 tar_append_file(archive, &path, &entry_name)?;
             }
@@ -123,7 +145,7 @@ fn tar_append_dir(archive: &mut tar::Builder<File>, name: &str, src: &Path) -> B
     archive
         .append_data(&mut header, name, &[][..])
         .whatever("unable to add directory entry to archive")?;
-    walk(archive, name, src)
+    walk(archive, name, src, &mut vec![directory_id(src)?])
 }
 
 /// Write an `app.toml` entry with an explicit format version into a tar archive.
@@ -427,8 +449,7 @@ fn finalize_bundle(
         toml::to_string_pretty(&manifest).whatever("unable to serialize manifest")?,
     )
     .whatever("unable to write manifest")?;
-    rugix_bundle::builder::pack(bundle_dir, output)?;
-    let hash = bundle_hash(output)?;
+    let hash = rugix_bundle::builder::pack(bundle_dir, output)?;
     info!(app = %app, output = ?output, "packed app bundle");
     println!("{hash}");
     Ok(())
@@ -578,6 +599,43 @@ mod tests {
         std::io::Read::read_to_string(&mut entry, &mut content).unwrap();
         let manifest = toml::from_str::<AppManifest>(&content).unwrap();
         assert_eq!(manifest.format_version, Some(APP_MANIFEST_FORMAT_VERSION));
+    }
+
+    /// Verifies that included directories normalize file modes, follow symbolic links,
+    /// and fail on a link back to an ancestor instead of recursing forever.
+    #[test]
+    fn included_directories_are_archived_with_normalized_modes() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let src = directory.path().join("src");
+        fs::create_dir_all(src.join("nested")).unwrap();
+        fs::write(src.join("secret"), b"secret").unwrap();
+        fs::set_permissions(src.join("secret"), fs::Permissions::from_mode(0o600)).unwrap();
+        fs::write(src.join("nested/tool"), b"tool").unwrap();
+        fs::set_permissions(src.join("nested/tool"), fs::Permissions::from_mode(0o700)).unwrap();
+        std::os::unix::fs::symlink(src.join("nested"), src.join("linked")).unwrap();
+
+        let mut archive = tar::Builder::new(tempfile::tempfile().unwrap());
+        tar_append_dir(&mut archive, "files", &src).unwrap();
+        let mut file = archive.into_inner().unwrap();
+        std::io::Seek::rewind(&mut file).unwrap();
+        let modes = tar::Archive::new(file)
+            .entries()
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                let path = entry.path().unwrap().to_string_lossy().into_owned();
+                (path, entry.header().mode().unwrap())
+            })
+            .collect::<Vec<_>>();
+        assert!(modes.contains(&("files/secret".to_owned(), 0o644)));
+        assert!(modes.contains(&("files/nested/tool".to_owned(), 0o755)));
+        assert!(modes.contains(&("files/linked/tool".to_owned(), 0o755)));
+
+        std::os::unix::fs::symlink(&src, src.join("nested/cycle")).unwrap();
+        let mut archive = tar::Builder::new(tempfile::tempfile().unwrap());
+        assert!(tar_append_dir(&mut archive, "files", &src).is_err());
     }
 
     #[test]

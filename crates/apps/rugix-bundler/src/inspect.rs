@@ -61,8 +61,8 @@ pub(crate) fn print_structure(print_cmd: &PrintCmd) -> BundleResult<()> {
     pretty_print(
         &mut source,
         Some(&TagNameResolver),
-        &mut std::io::stderr(),
-        console::Term::stderr().features().colors_supported(),
+        &mut std::io::stdout().lock(),
+        console::Term::stdout().features().colors_supported(),
     )
     .whatever("unable to print bundle structure")?;
     Ok(())
