@@ -489,6 +489,8 @@ mod tests {
             socket_path: PathBuf::from("/tmp/rugix-test.sock"),
             socket_group: None,
             max_control_frame_size: 1024,
+            verification_timeout: Duration::from_secs(1800),
+            stream_idle_timeout: Duration::from_secs(300),
             dangerously_insecure,
             features,
         })

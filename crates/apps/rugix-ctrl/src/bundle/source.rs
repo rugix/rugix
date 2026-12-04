@@ -78,16 +78,18 @@ struct DeadlineState {
 }
 
 impl VerificationDeadline {
-    /// Deadline `timeout` from now, or none.
+    /// Deadline `timeout` from now, or none, also if the clock cannot represent it.
     pub(crate) fn after(timeout: Option<Duration>) -> Self {
         Self {
-            state: timeout.map(|timeout| {
-                Arc::new(DeadlineState {
-                    deadline: Instant::now() + timeout,
-                    settled: Mutex::new(false),
-                    changed: Condvar::new(),
-                })
-            }),
+            state: timeout
+                .and_then(|timeout| Instant::now().checked_add(timeout))
+                .map(|deadline| {
+                    Arc::new(DeadlineState {
+                        deadline,
+                        settled: Mutex::new(false),
+                        changed: Condvar::new(),
+                    })
+                }),
         }
     }
 
@@ -255,6 +257,14 @@ mod tests {
 
     use super::DeadlineInput;
     use super::VerificationDeadline;
+
+    /// Verifies that a deadline beyond the clock's range is no deadline.
+    #[test]
+    fn unrepresentable_deadlines_never_expire() {
+        let deadline = VerificationDeadline::after(Some(Duration::MAX));
+        assert!(!deadline.has_expired());
+        assert_eq!(deadline.remaining(), None);
+    }
 
     /// Verifies that reading fails once the deadline has passed unless it is settled.
     #[test]

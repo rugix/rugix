@@ -19,6 +19,24 @@
       "minimum": 0,
       "pattern": "^[0-9]+$"
     },
+    "verification-timeout": {
+      "type": [
+        "integer",
+        "string"
+      ],
+      "format": "uint64",
+      "minimum": 0,
+      "pattern": "^[0-9]+$"
+    },
+    "stream-idle-timeout": {
+      "type": [
+        "integer",
+        "string"
+      ],
+      "format": "uint64",
+      "minimum": 0,
+      "pattern": "^[0-9]+$"
+    },
     "dangerously-insecure": {
       "type": "boolean"
     },

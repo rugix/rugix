@@ -50,22 +50,16 @@ const MAX_CONNECTIONS: usize = 16;
 /// Time a client has to send its complete request after connecting.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Time the daemon waits for a client to send more of a streamed bundle or to accept
-/// more output.
+/// Time the daemon waits for a client to accept more output.
 ///
-/// Operations themselves have no deadline, as streamed bundle installations may take
-/// arbitrarily long while they make progress.
+/// Operations themselves have no deadline, as installations may take arbitrarily long
+/// while they make progress.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Time the daemon waits for a rejected client to accept the rejection.
 const REJECTION_TIMEOUT: Duration = Duration::from_secs(1);
 
-/// Time within which a client's bundle must be verified.
-///
-/// Bounds how long a bundle that turns out not to be trusted can occupy a connection.
-const VERIFICATION_TIMEOUT: Duration = Duration::from_secs(300);
-
-/// Bytes a client must send of a streamed bundle within each [`IDLE_TIMEOUT`].
+/// Bytes a client must send of a streamed bundle within each stream idle timeout.
 ///
 /// Installing a system update holds the update lock while its payloads stream in, so a
 /// client must not hold it by sending a byte now and then.
@@ -124,16 +118,10 @@ pub(crate) fn serve(settings: DaemonSettings) -> CtrlResult<()> {
         let config = config.clone();
         let policy = policy.clone();
         let daemon_info = daemon_info.clone();
-        let max_control_frame_size = settings.max_control_frame_size;
+        let limits = ConnectionLimits::new(&settings);
         std::thread::spawn(move || {
             let _connection = connection;
-            if let Err(error) = handle_connection(
-                socket,
-                &config,
-                &policy,
-                &daemon_info,
-                max_control_frame_size,
-            ) {
+            if let Err(error) = handle_connection(socket, &config, &policy, &daemon_info, limits) {
                 warn!(error = ?error, "daemon connection failed");
             }
         });
@@ -145,8 +133,9 @@ fn handle_connection(
     config: &Config,
     policy: &AdmissionPolicy,
     daemon_info: &DaemonInfo,
-    max_control_frame_size: usize,
+    limits: ConnectionLimits,
 ) -> CtrlResult<()> {
+    let max_control_frame_size = limits.max_frame_size;
     socket
         .set_write_timeout(Some(IDLE_TIMEOUT))
         .whatever("unable to set daemon write timeout")?;
@@ -168,7 +157,7 @@ fn handle_connection(
         }
     };
     socket
-        .set_read_timeout(Some(IDLE_TIMEOUT))
+        .set_read_timeout(Some(limits.stream_idle_timeout))
         .whatever("unable to set daemon read timeout")?;
     // Record who requests what across the privilege boundary.
     let peer = nix::sys::socket::getsockopt(&socket, nix::sys::socket::sockopt::PeerCredentials)
@@ -197,7 +186,25 @@ fn handle_connection(
         operation,
         "admitted daemon request"
     );
-    dispatch(request, socket, config, daemon_info, max_control_frame_size)
+    dispatch(request, socket, config, daemon_info, limits)
+}
+
+/// Limits of one connection, taken from the daemon's settings.
+#[derive(Debug, Clone, Copy)]
+struct ConnectionLimits {
+    max_frame_size: usize,
+    verification_timeout: Duration,
+    stream_idle_timeout: Duration,
+}
+
+impl ConnectionLimits {
+    fn new(settings: &DaemonSettings) -> Self {
+        Self {
+            max_frame_size: settings.max_control_frame_size,
+            verification_timeout: settings.verification_timeout,
+            stream_idle_timeout: settings.stream_idle_timeout,
+        }
+    }
 }
 
 fn dispatch(
@@ -205,19 +212,21 @@ fn dispatch(
     mut socket: UnixStream,
     config: &Config,
     daemon_info: &DaemonInfo,
-    max_frame_size: usize,
+    limits: ConnectionLimits,
 ) -> CtrlResult<()> {
+    let max_frame_size = limits.max_frame_size;
     let executor = LocalExecutor::new(config);
     match request {
         Request::QueryInfo => write_output(&mut socket, max_frame_size, daemon_info),
         Request::InstallBundle(operation) => {
-            let deadline = VerificationDeadline::after(Some(VERIFICATION_TIMEOUT));
+            let deadline = VerificationDeadline::after(Some(limits.verification_timeout));
             let input = match &operation.source {
                 InstallSource::Stream => BundleInput::Stream(Box::new(ProgressReader::new(
                     socket
                         .try_clone()
                         .whatever("unable to prepare daemon bundle input")?,
                     deadline.clone(),
+                    limits.stream_idle_timeout,
                 ))),
                 InstallSource::Http { .. } => BundleInput::None,
             };
@@ -386,7 +395,7 @@ impl Read for DeadlineReader<'_> {
 }
 
 /// Reader of a streamed bundle that fails unless the client sends at least
-/// [`MIN_STREAM_PROGRESS`] bytes within each [`IDLE_TIMEOUT`] of waiting for it.
+/// [`MIN_STREAM_PROGRESS`] bytes within each `idle_timeout` of waiting for it.
 ///
 /// Only time spent waiting in reads counts, so that the daemon's own work between
 /// reads, such as waiting for a lock, does not count against the client.
@@ -395,15 +404,17 @@ impl Read for DeadlineReader<'_> {
 struct ProgressReader {
     socket: UnixStream,
     deadline: VerificationDeadline,
+    idle_timeout: Duration,
     window_waited: Duration,
     window_bytes: u64,
 }
 
 impl ProgressReader {
-    fn new(socket: UnixStream, deadline: VerificationDeadline) -> Self {
+    fn new(socket: UnixStream, deadline: VerificationDeadline, idle_timeout: Duration) -> Self {
         Self {
             socket,
             deadline,
+            idle_timeout,
             window_waited: Duration::ZERO,
             window_bytes: 0,
         }
@@ -419,15 +430,15 @@ impl Read for ProgressReader {
                     "bundle was not verified in time",
                 ));
             }
-            Some(remaining) => remaining.min(IDLE_TIMEOUT),
-            None => IDLE_TIMEOUT,
+            Some(remaining) => remaining.min(self.idle_timeout),
+            None => self.idle_timeout,
         };
         self.socket.set_read_timeout(Some(timeout))?;
         let started = Instant::now();
         let count = self.socket.read(buf)?;
         self.window_waited += started.elapsed();
         self.window_bytes += count as u64;
-        if self.window_waited >= IDLE_TIMEOUT {
+        if self.window_waited >= self.idle_timeout {
             // The end of the stream needs no further progress.
             if self.window_bytes < MIN_STREAM_PROGRESS && count > 0 {
                 return Err(std::io::Error::new(
@@ -646,6 +657,7 @@ mod tests {
 
     use indexmap::IndexMap;
 
+    use super::ConnectionLimits;
     use super::DeadlineReader;
     use super::ProgressReader;
     use super::check_socket_directory;
@@ -710,7 +722,7 @@ mod tests {
         let deadline = VerificationDeadline::after(Some(Duration::from_millis(100)));
         let started = Instant::now();
         assert!(
-            ProgressReader::new(server, deadline)
+            ProgressReader::new(server, deadline, Duration::from_secs(300))
                 .read(&mut [0; 8])
                 .is_err()
         );
@@ -724,6 +736,8 @@ mod tests {
             socket_path: PathBuf::from("/tmp/rugix-test.sock"),
             socket_group: None,
             max_control_frame_size: 1024 * 1024,
+            verification_timeout: Duration::from_secs(1800),
+            stream_idle_timeout: Duration::from_secs(300),
             dangerously_insecure: false,
             features: DaemonFeatureSettings::default(),
         };
@@ -737,7 +751,7 @@ mod tests {
                     &config,
                     &policy,
                     &settings.info(),
-                    settings.max_control_frame_size,
+                    ConnectionLimits::new(&settings),
                 )
                 .unwrap();
             });

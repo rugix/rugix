@@ -9,6 +9,12 @@ record DaemonConfig {
     socket_group?: string,
     /// Maximum size of a serialized control frame in bytes, at least 1024.
     max_control_frame_size?: u64,
+    /// Seconds within which a bundle's signature must be verified, 1800 by default
+    /// and at most a week.
+    verification_timeout?: u64,
+    /// Seconds within which a client must send 64 KiB of a streamed bundle, 300 by
+    /// default and at most a week.
+    stream_idle_timeout?: u64,
     /// Allow installation options that bypass verification or compatibility checks.
     dangerously_insecure?: bool,
     /// Additional privileged operation families exposed by the daemon.
