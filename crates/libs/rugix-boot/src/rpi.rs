@@ -1,5 +1,7 @@
-//! Raspberry Pi-specific functionality.
+//! Raspberry Pi-specific functionality: the firmware's one-time boot flag,
+//! `autoboot.txt`, and the kernel command line.
 
+use std::fs;
 use std::io;
 use std::os::fd::AsRawFd;
 use std::os::fd::FromRawFd;
@@ -10,6 +12,86 @@ use nix::fcntl;
 use nix::libc::c_char;
 use nix::libc::c_int;
 use nix::sys::stat;
+use reportify::Report;
+use reportify::ResultExt;
+
+use crate::BootPatchError;
+use crate::RUGIX_CTRL_INIT;
+use crate::uboot::UBootEnv;
+
+/// The autoboot configuration for system `A`.
+pub const AUTOBOOT_A: &str = "[all]
+tryboot_a_b=1
+boot_partition=2
+[tryboot]
+boot_partition=3";
+
+/// The autoboot configuration for system `B`.
+pub const AUTOBOOT_B: &str = "[all]
+tryboot_a_b=1
+boot_partition=3
+[tryboot]
+boot_partition=2";
+
+/// Section of an `autoboot.txt` file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AutobootSection {
+    /// A section other than `[all]` and `[tryboot]`.
+    Unknown,
+    /// The `[all]` section, which applies to every boot.
+    All,
+    /// The `[tryboot]` section, which applies to one-time boots.
+    Tryboot,
+}
+
+/// Point `cmdline.txt` and `boot.env` in a boot partition at the given root device.
+///
+/// With `overwrite_init`, Rugix Ctrl becomes the init process. Otherwise, the `init`
+/// argument of the existing command line is kept.
+pub fn patch_boot(
+    path: impl AsRef<Path>,
+    root: impl AsRef<str>,
+    overwrite_init: bool,
+) -> Result<(), Report<BootPatchError>> {
+    fn _patch_cmdline(
+        path: &Path,
+        root: &str,
+        overwrite_init: bool,
+    ) -> Result<(), Report<BootPatchError>> {
+        let cmdline_path = path.join("cmdline.txt");
+        let cmdline = fs::read_to_string(&cmdline_path)
+            .whatever("unable to read `cmdline.txt` from boot partition")?;
+        let mut parts = cmdline
+            .split_ascii_whitespace()
+            .filter(|part| {
+                !part.starts_with("root=")
+                    && (!overwrite_init || !part.starts_with("init="))
+                    && !part.starts_with("panic")
+                    && *part != "quiet"
+            })
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        parts.push("panic=60".to_owned());
+        parts.push(format!("root={root}"));
+        if overwrite_init {
+            parts.push(format!("init={RUGIX_CTRL_INIT}"));
+        }
+        let cmdline_value = parts.join(" ");
+        fs::write(&cmdline_path, &cmdline_value)
+            .whatever("unable to write `cmdline.txt` to boot partition")?;
+        let boot_env_path = path.join("boot.env");
+        let mut env = if boot_env_path.exists() {
+            UBootEnv::load(&boot_env_path).whatever("unable to load U-Boot environment")?
+        } else {
+            UBootEnv::new()
+        };
+        env.set("bootargs", &cmdline_value);
+        env.save(boot_env_path)
+            .whatever("unable to save U-Boot environment")?;
+        Ok(())
+    }
+    _patch_cmdline(path.as_ref(), root.as_ref(), overwrite_init)
+}
 
 /// Check whether the device is a Raspberry Pi.
 pub fn is_raspberry_pi() -> bool {
@@ -162,5 +244,63 @@ impl Vcio {
 
         // SAFETY: The caller guarantees that `buffer` is valid for the property interface.
         Ok(unsafe { ioctl_property(self.fd.as_raw_fd(), buffer.as_mut_ptr() as *mut c_char) }?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::tempdir;
+
+    use super::patch_boot;
+    use crate::uboot::UBootEnv;
+
+    /// Verifies that the legacy Raspberry Pi patch API continues to replace `init`.
+    #[test]
+    fn rpi_boot_patch_overwrites_init_by_default() {
+        let directory = tempdir().unwrap();
+        std::fs::write(
+            directory.path().join("cmdline.txt"),
+            "console=tty1 root=/dev/old init=/sbin/init quiet panic=10",
+        )
+        .unwrap();
+
+        patch_boot(directory.path(), "PARTUUID=new", true).unwrap();
+
+        let expected = "console=tty1 panic=60 root=PARTUUID=new init=/usr/bin/rugix-ctrl";
+        assert_eq!(
+            std::fs::read_to_string(directory.path().join("cmdline.txt")).unwrap(),
+            expected
+        );
+        assert_eq!(
+            UBootEnv::load(directory.path().join("boot.env"))
+                .unwrap()
+                .get("bootargs"),
+            Some(expected)
+        );
+    }
+
+    /// Verifies that the configurable Raspberry Pi patch API retains the incoming `init`.
+    #[test]
+    fn rpi_boot_patch_preserves_init_when_no_replacement_is_requested() {
+        let directory = tempdir().unwrap();
+        std::fs::write(
+            directory.path().join("cmdline.txt"),
+            "console=tty1 root=/dev/old init=/sbin/init quiet panic=10",
+        )
+        .unwrap();
+
+        patch_boot(directory.path(), "PARTUUID=new", false).unwrap();
+
+        let expected = "console=tty1 init=/sbin/init panic=60 root=PARTUUID=new";
+        assert_eq!(
+            std::fs::read_to_string(directory.path().join("cmdline.txt")).unwrap(),
+            expected
+        );
+        assert_eq!(
+            UBootEnv::load(directory.path().join("boot.env"))
+                .unwrap()
+                .get("bootargs"),
+            Some(expected)
+        );
     }
 }

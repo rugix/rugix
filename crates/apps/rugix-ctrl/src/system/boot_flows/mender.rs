@@ -37,8 +37,8 @@ use rugix_boot::grub::save_grub_env;
 use tracing::error;
 use tracing::warn;
 
-use super::env::fwenv::load_vars;
-use super::env::fwenv::set_vars;
+use super::fwenv::load_vars;
+use super::fwenv::set_vars;
 use crate::schema::system::MenderBootFlowConfig;
 use crate::system::System;
 use crate::system::boot_flows::BootFlow;

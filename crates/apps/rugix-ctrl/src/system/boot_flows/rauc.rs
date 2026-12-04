@@ -5,8 +5,8 @@ use reportify::ResultExt;
 use reportify::bail;
 use sidex::types::Str;
 
-use super::env::fwenv::load_vars;
-use super::env::fwenv::set_vars;
+use super::fwenv::load_vars;
+use super::fwenv::set_vars;
 use crate::schema::system::RaucBootFlowConfig;
 use crate::system::boot_flows::BootFlow;
 use crate::system::boot_flows::BootFlowCapabilities;

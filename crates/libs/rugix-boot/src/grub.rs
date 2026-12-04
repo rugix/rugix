@@ -29,6 +29,9 @@ use sha1::Digest;
 use sha1::Sha1;
 use thiserror::Error;
 
+use crate::BootPatchError;
+use crate::RUGIX_CTRL_INIT;
+
 /// Signature of Grub environment blocks.
 const ENVBLK_SIGNATURE: &str = "# GRUB Environment Block\n";
 
@@ -289,8 +292,50 @@ pub fn save_grub_env<P: AsRef<Path>>(path: P, env: &GrubEnv) -> Result<(), Repor
     atomic_write(path, encoded.as_bytes()).whatever("unable to replace Grub environment file")
 }
 
+/// Point `boot.grubenv` in a boot partition at the root partition with the given GPT
+/// partition UUID.
+///
+/// With `overwrite_init`, Rugix Ctrl becomes the init process. Otherwise, the `init`
+/// argument of an existing environment is kept.
+pub fn patch_boot_env(
+    boot_dir: impl AsRef<Path>,
+    root: impl AsRef<str>,
+    overwrite_init: bool,
+) -> Result<(), Report<BootPatchError>> {
+    const RUGIX_BOOTARGS: &str = "rugpi_bootargs";
+    let boot_env_path = boot_dir.as_ref().join("boot.grubenv");
+    let mut init_arguments = Vec::new();
+    if overwrite_init {
+        init_arguments.push(format!("init={RUGIX_CTRL_INIT}"));
+    } else if boot_env_path.exists() {
+        let existing_env = grub_envblk_decode(
+            &fs::read_to_string(&boot_env_path)
+                .whatever("failed to read existing Grub environment")?,
+        )
+        .whatever("failed to decode existing Grub environment")?;
+        if let Some(existing_bootargs) = existing_env.get(RUGIX_BOOTARGS) {
+            init_arguments.extend(
+                existing_bootargs
+                    .split_ascii_whitespace()
+                    .filter(|argument| argument.starts_with("init="))
+                    .map(str::to_owned),
+            );
+        }
+    }
+    let mut bootargs = vec!["ro".to_owned()];
+    bootargs.extend(init_arguments);
+    bootargs.push(format!("root=PARTUUID={}", root.as_ref()));
+    let mut env = HashMap::new();
+    env.insert(RUGIX_BOOTARGS.to_owned(), bootargs.join(" "));
+    let encoded = grub_envblk_encode(&env).whatever("failed to encode boot environment")?;
+    std::fs::write(boot_env_path, encoded.as_bytes())
+        .whatever("failed to write Grub environment file")?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
+    use super::patch_boot_env;
     use std::collections::HashMap;
 
     use crate::grub::grub_envblk_decode;
@@ -373,5 +418,59 @@ mod tests {
 
         super::save_redundant_env(dir.path(), &bootpart("2")).unwrap();
         assert_eq!(load_redundant_env(dir.path()).unwrap(), bootpart("2"));
+    }
+
+    /// Verifies that the default GRUB patch retains its legacy output.
+    #[test]
+    fn grub_boot_patch_overwrites_init_by_default() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut incoming_env = HashMap::new();
+        incoming_env.insert(
+            "rugpi_bootargs".to_owned(),
+            "ro init=/sbin/init root=PARTUUID=old console=ttyS0".to_owned(),
+        );
+        std::fs::write(
+            directory.path().join("boot.grubenv"),
+            grub_envblk_encode(&incoming_env).unwrap(),
+        )
+        .unwrap();
+
+        patch_boot_env(directory.path(), "new", true).unwrap();
+
+        let updated_env = grub_envblk_decode(
+            &std::fs::read_to_string(directory.path().join("boot.grubenv")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            updated_env.get("rugpi_bootargs").map(String::as_str),
+            Some("ro init=/usr/bin/rugix-ctrl root=PARTUUID=new")
+        );
+    }
+
+    /// Verifies that the GRUB opt-out retains the incoming `init`.
+    #[test]
+    fn grub_boot_patch_preserves_init_when_no_replacement_is_requested() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut incoming_env = HashMap::new();
+        incoming_env.insert(
+            "rugpi_bootargs".to_owned(),
+            "rw root=PARTUUID=old init=/sbin/init splash".to_owned(),
+        );
+        std::fs::write(
+            directory.path().join("boot.grubenv"),
+            grub_envblk_encode(&incoming_env).unwrap(),
+        )
+        .unwrap();
+
+        patch_boot_env(directory.path(), "new", false).unwrap();
+
+        let updated_env = grub_envblk_decode(
+            &std::fs::read_to_string(directory.path().join("boot.grubenv")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            updated_env.get("rugpi_bootargs").map(String::as_str),
+            Some("ro init=/sbin/init root=PARTUUID=new")
+        );
     }
 }
