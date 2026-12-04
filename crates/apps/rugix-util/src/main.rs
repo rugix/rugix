@@ -10,7 +10,6 @@ use std::io::{self};
 use std::path::Path;
 use std::path::PathBuf;
 
-use crate::maybe_compressed::MaybeCompressed;
 use clap::Parser;
 use clap::Subcommand;
 use reportify::Report;
@@ -25,6 +24,8 @@ use rugix_disk::stream::ImgStream;
 use xscript::Run;
 use xscript::run;
 
+use crate::maybe_compressed::MaybeCompressed;
+
 reportify::new_whatever_type! {
     RugixUtilError
 }
@@ -38,30 +39,46 @@ pub enum DiskCmd {
         /// Partitions to extract.
         partitions: Option<Vec<usize>>,
     },
+    /// Extract the files of an ext4 filesystem image with `debugfs`.
     ExtractExt4 {
+        /// Filesystem image.
         image: PathBuf,
+        /// Directory to extract the files into.
         dst: PathBuf,
     },
+    /// Extract the files of a FAT32 filesystem image with `mcopy`.
     ExtractFat32 {
+        /// Filesystem image.
         image: PathBuf,
+        /// Directory to extract the files into.
         dst: PathBuf,
     },
+    /// Show how a partition schema changes a partition table.
     Repart {
+        /// Write the new partition table.
         #[clap(long)]
         write: bool,
+        /// Device or image with the partition table.
         dev: PathBuf,
+        /// Partition schema as JSON.
         schema: PathBuf,
     },
+    /// Print the variables of a Grub environment block.
     DecodeGrubEnv {
+        /// Grub environment block.
         env_file: PathBuf,
     },
+    /// Write a Grub environment block with the variables of a JSON object.
     EncodeGrubEnv {
+        /// JSON object mapping variable names to values.
         json_file: PathBuf,
+        /// Grub environment block to write.
         env_file: PathBuf,
     },
 }
 
-/// Read the partition table of a device or image.
+/// Inspect and modify disk images and Grub environments in Rugix Bakery's build
+/// containers.
 #[derive(Debug, Parser)]
 pub struct Args {
     #[clap(subcommand)]
