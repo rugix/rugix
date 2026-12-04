@@ -8,6 +8,7 @@ use byte_calc::NumBytes;
 use console::style;
 use reportify::ResultExt;
 use rugix_bundle::BundleResult;
+use rugix_bundle::format::PayloadDelivery;
 use rugix_bundle::format::stlv;
 use rugix_bundle::format::tags::TagNameResolver;
 use rugix_bundle::reader::BundleReader;
@@ -27,27 +28,26 @@ pub(crate) fn inspect(inspect_cmd: &InspectCmd) -> BundleResult<()> {
     for (idx, entry) in reader.header().payload_index.iter().enumerate() {
         let file = HashDigest::new(reader.header().hash_algorithm, &entry.file_hash.raw)
             .whatever("invalid payload file hash")?;
-        if let Some(slot_type) = &entry.type_slot {
-            println!("  {idx}: slot={:?} file={}", slot_type.slot, file);
-        }
-        if let Some(type_execute) = &entry.type_execute {
-            let command = type_execute.handler.join(" ");
-            println!("  {idx}: execute({command}) file={}", file);
-        }
-        if let Some(type_app_file) = &entry.type_app_file {
-            println!(
-                "  {idx}: app-file app={:?} path={:?} store={} file={}",
-                type_app_file.app,
-                type_app_file.path,
-                type_app_file.store == Some(true),
-                file
-            );
-        }
-        if let Some(type_app_archive) = &entry.type_app_archive {
-            println!(
-                "  {idx}: app-archive app={:?} file={}",
-                type_app_archive.app, file
-            );
+        match entry.delivery() {
+            Some(PayloadDelivery::Slot(slot)) => {
+                println!("  {idx}: slot={:?} file={file}", slot.slot);
+            }
+            Some(PayloadDelivery::Execute(execute)) => {
+                let command = execute.handler.join(" ");
+                println!("  {idx}: execute({command}) file={file}");
+            }
+            Some(PayloadDelivery::AppFile(app_file)) => {
+                println!(
+                    "  {idx}: app-file app={:?} path={:?} store={} file={file}",
+                    app_file.app,
+                    app_file.path,
+                    app_file.store == Some(true),
+                );
+            }
+            Some(PayloadDelivery::AppArchive(archive)) => {
+                println!("  {idx}: app-archive app={:?} file={file}", archive.app);
+            }
+            None => println!("  {idx}: invalid delivery file={file}"),
         }
     }
     Ok(())

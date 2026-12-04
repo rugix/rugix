@@ -3,6 +3,7 @@
 use reportify::ResultExt;
 use reportify::bail;
 use rugix_bundle::format;
+use rugix_bundle::format::PayloadDelivery;
 use rugix_bundle::format::decode::decode_slice;
 use rugix_bundle::reader::BundleReader;
 use si_crypto_hashes::HashAlgorithm;
@@ -132,30 +133,25 @@ fn payload_digest(algorithm: HashAlgorithm, bytes: &[u8]) -> CtrlResult<HashDige
 
 /// Require one delivery mechanism and convert it to the public inspection format.
 fn delivery_output(entry: &format::PayloadEntry) -> CtrlResult<BundleDeliveryOutput> {
-    match (
-        &entry.type_slot,
-        &entry.type_execute,
-        &entry.type_app_file,
-        &entry.type_app_archive,
-    ) {
-        (Some(slot), None, None, None) => Ok(BundleDeliveryOutput::Slot(
-            BundleSlotDeliveryOutput::new(slot.slot.clone()),
-        )),
-        (None, Some(execute), None, None) => Ok(BundleDeliveryOutput::Execute(
-            BundleExecuteDeliveryOutput::new(
+    Ok(match entry.delivery() {
+        Some(PayloadDelivery::Slot(slot)) => {
+            BundleDeliveryOutput::Slot(BundleSlotDeliveryOutput::new(slot.slot.clone()))
+        }
+        Some(PayloadDelivery::Execute(execute)) => {
+            BundleDeliveryOutput::Execute(BundleExecuteDeliveryOutput::new(
                 execute.handler.iter().cloned().map(Into::into).collect(),
-            ),
-        )),
-        (None, None, Some(file), None) => Ok(BundleDeliveryOutput::AppFile(
+            ))
+        }
+        Some(PayloadDelivery::AppFile(file)) => BundleDeliveryOutput::AppFile(
             BundleAppFileDeliveryOutput::new(file.app.clone(), file.path.clone())
                 .with_mode(file.mode)
                 .with_store(file.store),
-        )),
-        (None, None, None, Some(archive)) => Ok(BundleDeliveryOutput::AppArchive(
+        ),
+        Some(PayloadDelivery::AppArchive(archive)) => BundleDeliveryOutput::AppArchive(
             BundleAppArchiveDeliveryOutput::new(archive.app.clone()),
-        )),
-        _ => bail!("payload must declare exactly one delivery mechanism"),
-    }
+        ),
+        None => bail!("payload must declare exactly one delivery mechanism"),
+    })
 }
 
 /// Preserve usable metadata and diagnostics even when a signature is malformed.

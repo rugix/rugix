@@ -104,6 +104,37 @@ define_struct! {
     }
 }
 
+/// How a payload is delivered to the device.
+#[derive(Debug, Clone, Copy)]
+pub enum PayloadDelivery<'entry> {
+    /// Install the payload into a slot.
+    Slot(&'entry SlotPayloadType),
+    /// Pass the payload to a handler command.
+    Execute(&'entry ExecutePayloadType),
+    /// Install the payload as a file of an app.
+    AppFile(&'entry AppFilePayloadType),
+    /// Install the payload as an archive of an app.
+    AppArchive(&'entry AppArchivePayloadType),
+}
+
+impl PayloadEntry {
+    /// How the payload is delivered, or `None` unless it declares exactly one delivery.
+    pub fn delivery(&self) -> Option<PayloadDelivery<'_>> {
+        match (
+            &self.type_slot,
+            &self.type_execute,
+            &self.type_app_file,
+            &self.type_app_archive,
+        ) {
+            (Some(slot), None, None, None) => Some(PayloadDelivery::Slot(slot)),
+            (None, Some(execute), None, None) => Some(PayloadDelivery::Execute(execute)),
+            (None, None, Some(file), None) => Some(PayloadDelivery::AppFile(file)),
+            (None, None, None, Some(archive)) => Some(PayloadDelivery::AppArchive(archive)),
+            _ => None,
+        }
+    }
+}
+
 define_struct! {
     pub struct DeltaEncoding {
         pub format[DELTA_ENCODING_FORMAT]: DeltaEncodingFormat,
