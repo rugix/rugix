@@ -378,7 +378,7 @@ pub(crate) fn load_cli_app_manager() -> SystemResult<crate::apps::manager::AppMa
     let config = crate::apps::config::load_apps_config().whatever("unable to load apps config")?;
     Ok(crate::apps::manager::AppManager::new(
         crate::apps::config::apps_dir(),
-        crate::store::open(),
+        crate::state::open_store(),
         config,
     ))
 }

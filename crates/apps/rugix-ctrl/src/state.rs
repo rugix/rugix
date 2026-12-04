@@ -2,32 +2,57 @@
 
 use std::fs;
 use std::path::Path;
+use std::path::PathBuf;
 
 use reportify::ResultExt;
+use rugix_store::Store;
 use tracing::warn;
 
 use crate::config::state::StateConfig;
 use crate::error::SystemResult;
+use crate::system::boot_groups::BootGroup;
 use crate::system::flags::clear_flag;
 use crate::system::flags::set_flag_data;
 
 /// The default directory with the configurations for state management.
 pub const STATE_CONFIG_DIR: &str = "/etc/rugix/state";
 pub const STATE_CONFIG_PATH: &str = "/etc/rugix/state.toml";
+
+/// Mount point of the active state profile, which Rugix Ctrl's init bind-mounts from
+/// the data partition when state management is active.
+pub const STATE_MOUNT_POINT: &str = "/run/rugix/state";
+
+/// Directory of Rugix's own files within the active state profile.
 const STATE_RUNTIME_DIR: &str = "/run/rugix/state/.rugix";
+
+/// Log of a failed overlay setup, relative to a state profile.
+pub const OVERLAY_FALLBACK_ERROR_LOG: &str = ".rugix/overlay-fallback-error.log";
 
 /// Directory for data that Rugix Ctrl keeps across reboots, such as installed apps.
 ///
-/// Uses the Rugix state directory when state management is active, so that a factory
-/// reset clears the data, and falls back to `/var/lib/rugix` otherwise.
+/// Uses the [state mount point](STATE_MOUNT_POINT) when state management is active, so
+/// that a factory reset clears the data, and falls back to `/var/lib/rugix` otherwise.
 pub fn state_dir() -> &'static Path {
-    const STATE_PATH: &str = "/run/rugix/state";
-    const VAR_PATH: &str = "/var/lib/rugix";
-    if Path::new(STATE_PATH).exists() {
-        Path::new(STATE_PATH)
+    if Path::new(STATE_MOUNT_POINT).exists() {
+        Path::new(STATE_MOUNT_POINT)
     } else {
-        Path::new(VAR_PATH)
+        Path::new("/var/lib/rugix")
     }
+}
+
+/// Overlay directory of a boot group within the active state profile.
+pub fn overlay_dir(group: &BootGroup) -> PathBuf {
+    Path::new(STATE_MOUNT_POINT)
+        .join("overlay")
+        .join(group.name())
+}
+
+/// Open the device's content-addressed store, below the [state directory](state_dir).
+///
+/// Rugix Apps keeps `app-file` payloads that opt into the store there. Installations of
+/// system and app bundles use its chunks as local block candidates.
+pub fn open_store() -> Store {
+    Store::new(state_dir().join("store"))
 }
 
 /// Loads the state configuration from the provided directory.

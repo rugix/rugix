@@ -14,7 +14,7 @@ use crate::error::SystemResult;
 
 /// Run a `store` command, printing its JSON output.
 pub(crate) fn run(command: &StoreCommand) -> SystemResult<()> {
-    let store = crate::store::open();
+    let store = crate::state::open_store();
     match command {
         StoreCommand::Info => {
             let info = store.info().whatever("unable to inspect store")?;

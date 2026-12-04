@@ -17,6 +17,8 @@ use crate::config::output::StateInfoErrorOutput;
 use crate::config::output::StateInfoOutput;
 use crate::config::output::SystemInfoOutput;
 use crate::error::SystemResult;
+use crate::state::OVERLAY_FALLBACK_ERROR_LOG;
+use crate::state::STATE_MOUNT_POINT;
 use crate::system::System;
 use crate::system::paths::MOUNT_POINT_DATA;
 use crate::system::payload_db;
@@ -79,8 +81,10 @@ pub fn state_from_system(system: &System) -> SystemResult<SystemInfoOutput> {
         None
     };
     let state = state_status(
-        Path::new("/run/rugix/state").exists(),
-        Path::new("/run/rugix/state/.rugix/overlay-fallback-error.log").exists(),
+        Path::new(STATE_MOUNT_POINT).exists(),
+        Path::new(STATE_MOUNT_POINT)
+            .join(OVERLAY_FALLBACK_ERROR_LOG)
+            .exists(),
         Path::new(MOUNT_POINT_DATA)
             .join(".rugix/data-mount-error.log")
             .exists(),

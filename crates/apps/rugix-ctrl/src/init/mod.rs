@@ -39,6 +39,8 @@ use crate::error::SystemError;
 use crate::error::SystemResult;
 use crate::hooks::HooksLoader;
 use crate::hooks::RunOptions;
+use crate::state::OVERLAY_FALLBACK_ERROR_LOG;
+use crate::state::STATE_MOUNT_POINT;
 use crate::state::load_state_config;
 use crate::system::System;
 use crate::system::boot_flows::BootFlowCapabilities;
@@ -351,9 +353,18 @@ fn setup_state_and_exec_init(
         fs::create_dir_all(state_profile),
         "unable to create state profile",
     );
-    log_ignored_error(fs::create_dir_all(STATE_DIR), "unable to create state dir");
-    run!(["/usr/bin/env", "mount", "--bind", &state_profile, STATE_DIR])
-        .whatever("unable to bind mount state profile")?;
+    log_ignored_error(
+        fs::create_dir_all(STATE_MOUNT_POINT),
+        "unable to create state dir",
+    );
+    run!([
+        "/usr/bin/env",
+        "mount",
+        "--bind",
+        &state_profile,
+        STATE_MOUNT_POINT
+    ])
+    .whatever("unable to bind mount state profile")?;
 
     // 7️⃣ Setup the root filesystem overlay.
     let root_dir = setup_root_overlay(system, &state_config, state_profile)?;
@@ -430,13 +441,6 @@ fn should_exec_underlying_init_after_error(
     capabilities: BootFlowCapabilities,
 ) -> bool {
     current_system_is_committed && !capabilities.userspace_failure_recovery.unwrap_or(false)
-}
-
-const STATE_DIR: &str = "/run/rugix/state";
-const OVERLAY_FALLBACK_ERROR_LOG: &str = ".rugix/overlay-fallback-error.log";
-
-pub fn state_dir() -> &'static Path {
-    Path::new(STATE_DIR)
 }
 
 /// Run a deferred `rugix-ctrl data wipe`. The driver's `wipe` is
@@ -767,7 +771,7 @@ fn remove_file_if_exists(path: impl AsRef<Path>) -> io::Result<()> {
 
 /// Makes sure `/etc/machine-id` has been restored/initialized.
 fn restore_machine_id(root_dir: &Path) -> SystemResult<()> {
-    let state_machine_id = state_dir().join("machine-id");
+    let state_machine_id = Path::new(STATE_MOUNT_POINT).join("machine-id");
     let system_machine_id = root_dir.join("etc/machine-id");
     if !state_machine_id.exists() {
         let machine_id = format!("{}", uuid::Uuid::new_v4().simple());

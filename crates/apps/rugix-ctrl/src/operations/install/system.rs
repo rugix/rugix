@@ -28,10 +28,10 @@ use crate::error::SystemResult;
 use crate::hooks::HooksLoader;
 use crate::hooks::RunOptions;
 use crate::operations::EventSink;
+use crate::state::overlay_dir;
 use crate::system::System;
 use crate::system::boot_groups::BootGroup;
 use crate::system::boot_groups::BootGroupIdx;
-use crate::system::overlay::overlay_dir;
 use crate::system::payload_db;
 use crate::system::payload_db::BlockProvider;
 use crate::system::slot_state::SlotState;
@@ -463,7 +463,7 @@ fn prepare_block_provider(
         }
         provider.add_slot(source_slot.name(), source_path.to_path_buf())?;
     }
-    provider.add_store(&crate::store::open());
+    provider.add_store(&crate::state::open_store());
     Ok(provider)
 }
 

@@ -16,7 +16,6 @@ mod http_source;
 mod init;
 mod operations;
 mod state;
-mod store;
 mod system;
 
 fn main() {
