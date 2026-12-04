@@ -20,7 +20,7 @@ impl AppManager {
         let path = self.state_path(app_name);
         let content =
             serde_json::to_string_pretty(state).whatever("unable to serialize app state")?;
-        rugix_fs::fsutils::atomic_write(&path, content.as_bytes())
+        rugix_fs::durable::atomic_write(&path, content.as_bytes())
             .whatever("unable to write app state")?;
         self.sync_current_generation(app_name, state)
     }

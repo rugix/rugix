@@ -70,7 +70,7 @@ impl AppManager {
     ) -> AppsResult<()> {
         let metadata = serde_json::to_string_pretty(generation)
             .whatever("unable to serialize generation metadata")?;
-        rugix_fs::fsutils::atomic_write(
+        rugix_fs::durable::atomic_write(
             &gen_dir.join(".rugix/generation.json"),
             metadata.as_bytes(),
         )
@@ -101,7 +101,7 @@ impl AppManager {
     pub fn finalize_generation(gen_dir: &Path) -> AppsResult<()> {
         finalize_generation_with(
             || {
-                rugix_fs::fsutils::sync_tree(gen_dir)
+                rugix_fs::durable::sync_tree(gen_dir)
                     .whatever("unable to synchronize app generation")
             },
             || Self::mark_complete(gen_dir),
@@ -142,7 +142,7 @@ impl AppManager {
         fs::create_dir_all(path.parent().unwrap()).whatever("unable to create .rugix directory")?;
         let json =
             serde_json::to_string_pretty(states).whatever("unable to serialize payload states")?;
-        rugix_fs::fsutils::atomic_write(&path, json.as_bytes())
+        rugix_fs::durable::atomic_write(&path, json.as_bytes())
             .whatever("unable to write payload states")?;
         Ok(())
     }
@@ -170,7 +170,7 @@ impl AppManager {
         generation.configuration_revision = configuration_revision;
         let updated = serde_json::to_string_pretty(&generation)
             .whatever("unable to serialize generation metadata")?;
-        rugix_fs::fsutils::atomic_write(&meta_path, updated.as_bytes())
+        rugix_fs::durable::atomic_write(&meta_path, updated.as_bytes())
             .whatever("unable to write generation metadata")?;
         Ok(())
     }

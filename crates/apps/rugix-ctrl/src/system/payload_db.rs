@@ -315,7 +315,7 @@ pub fn get_stored_state(slot: &str) -> CtrlResult<Option<SlotState>> {
 /// Save the slot state.
 pub fn save_slot_state(slot: &str, state: &SlotState) -> CtrlResult<()> {
     let state_json = serde_json::to_string(state).whatever("unable to encode slot state")?;
-    rugix_fs::fsutils::atomic_write(
+    rugix_fs::durable::atomic_write(
         &db_dir().join(slot).join("state.json"),
         state_json.as_bytes(),
     )
@@ -395,7 +395,7 @@ fn write_index(
 ) -> CtrlResult<()> {
     let slot_dir = db_root.join(slot_name);
     std::fs::create_dir_all(&slot_dir).whatever("unable to create block index directory")?;
-    rugix_fs::fsutils::atomic_write(
+    rugix_fs::durable::atomic_write(
         &index_path(db_root, slot_name, chunker_algorithm, hash_algorithm),
         bytes,
     )

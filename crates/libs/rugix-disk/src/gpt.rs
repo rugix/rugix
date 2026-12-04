@@ -30,10 +30,12 @@ pub struct Guid {
 }
 
 impl Guid {
+    /// Whether all bytes are zero, as in the type of an unused partition entry.
     pub fn is_zero(&self) -> bool {
         self.bytes == [0; 16]
     }
 
+    /// Create a random (version 4) GUID from random bytes.
     pub const fn from_random_bytes(mut bytes: [u8; 16]) -> Self {
         // https://datatracker.ietf.org/doc/html/rfc4122#section-4.4
         bytes[7] &= 0b0000_1111;
@@ -184,21 +186,27 @@ impl std::ops::Deref for GuidString {
 pub enum InvalidGuid {
     /// Invalid length.
     #[error("invalid length {length} of GUID, should be 36")]
-    InvalidLength { length: usize },
+    InvalidLength {
+        /// Length of the given string.
+        length: usize,
+    },
     /// Invalid byte.
     #[error("invalid byte at position {pos}")]
-    InvalidByte { pos: usize },
+    InvalidByte {
+        /// Position of the invalid byte.
+        pos: usize,
+    },
 }
 
 #[cfg(test)]
-pub mod tests {
+mod tests {
     use std::ops::Deref;
 
     use crate::ascii_numbers;
     use crate::gpt::Guid;
 
     #[test]
-    pub fn test_guid_roundtrip() {
+    fn test_guid_roundtrip() {
         const EFI: &str = "C12A7328-F81F-11D2-BA4B-00A0C93EC93B";
         assert_eq!(
             Guid::from_hex_str(EFI)

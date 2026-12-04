@@ -3,8 +3,10 @@
 //! [`PartitionTable`] describes an MBR or GPT partition table. It is read from devices
 //! and images with `sfdisk` and written back with [`PartitionTable::write`]. [`repart`]
 //! adapts an existing table to a [`repart::PartitionSchema`], and [`stream`] reads
-//! partition tables from image streams without seeking. [`img_extract`] and [`mkfs`]
-//! extract partitions from images and create filesystems on them.
+//! partition tables from image streams without seeking. [`img_extract`] extracts
+//! partitions from images.
+
+#![warn(missing_docs)]
 
 #[cfg(target_os = "linux")]
 use std::path::Path;
@@ -35,7 +37,6 @@ pub mod gpt;
 #[cfg(target_os = "linux")]
 pub mod img_extract;
 pub mod mbr;
-pub mod mkfs;
 pub mod repart;
 pub mod stream;
 
@@ -66,10 +67,12 @@ pub enum DiskId {
 }
 
 impl DiskId {
+    /// Random MBR disk ID.
     pub fn random_mbr() -> Self {
         Self::Mbr(mbr::MbrId::new(rand::rng().random()))
     }
 
+    /// Random GPT disk GUID.
     pub fn random_gpt() -> Self {
         Self::Gpt(gpt::Guid::from_random_bytes(rand::rng().random()))
     }
@@ -294,6 +297,7 @@ pub enum PartitionType {
 }
 
 impl PartitionType {
+    /// Type of partition table that the partition type belongs to.
     pub fn table_type(&self) -> PartitionTableType {
         match self {
             PartitionType::Mbr(_) => PartitionTableType::Mbr,
@@ -301,6 +305,7 @@ impl PartitionType {
         }
     }
 
+    /// Whether the type marks an unused partition entry.
     pub fn is_free(&self) -> bool {
         match self {
             PartitionType::Mbr(ty) => *ty == 0x00,
@@ -308,6 +313,7 @@ impl PartitionType {
         }
     }
 
+    /// Whether the type marks an extended MBR partition, which holds logical partitions.
     pub fn is_extended(&self) -> bool {
         match self {
             PartitionType::Mbr(id) => matches!(id, 0x05 | 0x0F),
@@ -388,7 +394,7 @@ pub fn get_disk_id(path: impl AsRef<Path>) -> Result<String, Report<DiskError>> 
 }
 
 /// Convert a size string to bytes.
-pub const fn parse_size(size: &str) -> Result<NumBytes, InvalidSize> {
+pub(crate) const fn parse_size(size: &str) -> Result<NumBytes, InvalidSize> {
     let size = size.as_bytes();
     if size.is_empty() {
         return Ok(NumBytes::new(0));
@@ -422,19 +428,24 @@ pub const fn parse_size(size: &str) -> Result<NumBytes, InvalidSize> {
     Ok(NumBytes::new(value * factor))
 }
 
+/// Type of a partition table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum PartitionTableType {
+    /// GUID partition table.
     Gpt,
+    /// Master boot record.
     #[default]
     Mbr,
 }
 
 impl PartitionTableType {
+    /// Whether the table is an MBR.
     pub fn is_mbr(self) -> bool {
         matches!(self, Self::Mbr)
     }
 
+    /// Whether the table is a GPT.
     pub fn is_gpt(self) -> bool {
         matches!(self, Self::Gpt)
     }
@@ -477,7 +488,7 @@ mod tests {
     use super::*;
 
     #[test]
-    pub fn test_parse_size() {
+    fn test_parse_size() {
         assert_eq!(parse_size("512M").unwrap(), NumBytes::new(512 * (1 << 20)));
     }
 

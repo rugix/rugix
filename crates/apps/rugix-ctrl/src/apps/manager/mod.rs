@@ -166,7 +166,7 @@ impl AppManager {
             let format = AppDirectoryFormat::new(APP_DIRECTORY_FORMAT_VERSION);
             let content = serde_json::to_vec_pretty(&format)
                 .whatever("unable to serialize app directory format")?;
-            rugix_fs::fsutils::atomic_write(&self.directory_format_path(app_name), &content)
+            rugix_fs::durable::atomic_write(&self.directory_format_path(app_name), &content)
                 .whatever("unable to write app directory format")?;
         }
         Ok(())

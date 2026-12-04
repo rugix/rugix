@@ -640,7 +640,7 @@ mod tests {
     use super::*;
 
     #[test]
-    pub fn test_varint_encoding() {
+    fn test_varint_encoding() {
         fn test_roundtrip(integer: u64) {
             let mut buffer = io::Cursor::new(vec![]);
             write_varint(&mut buffer, integer).unwrap();
@@ -658,7 +658,7 @@ mod tests {
     }
 
     #[test]
-    pub fn test_atom_head_encoding() {
+    fn test_atom_head_encoding() {
         fn test_roundtrip(head: AtomHead) {
             let mut buffer = io::Cursor::new(vec![]);
             write_atom_head(&mut buffer, head).unwrap();

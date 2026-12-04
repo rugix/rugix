@@ -1,5 +1,7 @@
 //! Utilities for repartitioning disks.
 
+use byte_calc::NumBlocks;
+use byte_calc::NumBytes;
 use reportify::Report;
 use reportify::bail;
 use serde::Deserialize;
@@ -7,30 +9,31 @@ use tracing::debug;
 
 use super::PartitionTable;
 use super::PartitionTableType;
-use super::parse_size;
 use crate::DiskError;
 use crate::Partition;
 use crate::PartitionType;
 use crate::gpt::gpt_types;
 use crate::mbr::mbr_types;
-use byte_calc::NumBlocks;
-use byte_calc::NumBytes;
 
 /// Partition schema.
 #[derive(Debug, Clone, Deserialize)]
 pub struct PartitionSchema {
+    /// Type of the partition table.
     #[serde(rename = "type")]
     pub ty: PartitionTableType,
+    /// Partitions in the order of the table.
     pub partitions: Vec<SchemaPartition>,
 }
 
 /// Partition of a schema.
 #[derive(Debug, Clone, Deserialize)]
 pub struct SchemaPartition {
-    pub number: Option<u8>,
+    /// Name of the partition, for GPT.
     pub name: Option<String>,
+    /// Size of the partition, or the remaining space if absent.
     #[serde(default, deserialize_with = "crate::deserialize_size")]
     pub size: Option<NumBytes>,
+    /// Type of the partition, or a Linux partition if absent.
     #[serde(rename = "type")]
     pub ty: Option<PartitionType>,
 }
@@ -196,214 +199,4 @@ fn check_new_table(
         }
     }
     Ok(())
-}
-
-pub fn generic_mbr_partition_schema(system_size: NumBytes) -> PartitionSchema {
-    PartitionSchema {
-        ty: PartitionTableType::Mbr,
-        partitions: vec![
-            SchemaPartition {
-                number: None,
-                name: None,
-                size: Some(parse_size("256M").unwrap()),
-                ty: Some(mbr_types::FAT32_LBA),
-            },
-            SchemaPartition {
-                number: None,
-                name: None,
-                size: Some(parse_size("128M").unwrap()),
-                ty: Some(mbr_types::FAT32_LBA),
-            },
-            SchemaPartition {
-                number: None,
-                name: None,
-                size: Some(parse_size("128M").unwrap()),
-                ty: Some(mbr_types::FAT32_LBA),
-            },
-            SchemaPartition {
-                number: None,
-                name: None,
-                size: None,
-                ty: Some(mbr_types::EXTENDED),
-            },
-            SchemaPartition {
-                number: None,
-                name: None,
-                size: Some(system_size),
-                ty: Some(mbr_types::LINUX),
-            },
-            SchemaPartition {
-                number: None,
-                name: None,
-                size: Some(system_size),
-                ty: Some(mbr_types::LINUX),
-            },
-            SchemaPartition {
-                number: None,
-                name: None,
-                size: None,
-                ty: Some(mbr_types::LINUX),
-            },
-        ],
-    }
-}
-
-pub fn generic_efi_partition_schema(system_size: NumBytes) -> PartitionSchema {
-    PartitionSchema {
-        ty: PartitionTableType::Gpt,
-        partitions: vec![
-            SchemaPartition {
-                number: None,
-                name: None,
-                size: Some(parse_size("256M").unwrap()),
-                ty: Some(gpt_types::EFI),
-            },
-            SchemaPartition {
-                number: None,
-                name: None,
-                size: Some(parse_size("256M").unwrap()),
-                ty: Some(gpt_types::LINUX),
-            },
-            SchemaPartition {
-                number: None,
-                name: None,
-                size: Some(parse_size("256M").unwrap()),
-                ty: Some(gpt_types::LINUX),
-            },
-            SchemaPartition {
-                number: None,
-                name: None,
-                size: Some(system_size),
-                ty: Some(gpt_types::LINUX),
-            },
-            SchemaPartition {
-                number: None,
-                name: None,
-                size: Some(system_size),
-                ty: Some(gpt_types::LINUX),
-            },
-            SchemaPartition {
-                number: None,
-                name: None,
-                size: None,
-                ty: Some(gpt_types::LINUX),
-            },
-        ],
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::generic_efi_partition_schema;
-    use super::generic_mbr_partition_schema;
-    use super::repart;
-    use crate::DiskId;
-    use crate::Partition;
-    use crate::PartitionTable;
-    use crate::gpt::Guid;
-    use crate::gpt::gpt_types;
-    use crate::mbr::MbrId;
-    use crate::mbr::mbr_types;
-    use crate::parse_size;
-    use byte_calc::NumBlocks;
-
-    #[test]
-    fn test_repart_mbr() {
-        let mut old_table = PartitionTable::new(
-            DiskId::Mbr(MbrId::new(0x123456)),
-            NumBlocks::new(6 * 1024 * 1024 * 1024),
-        );
-        for (number, (start, size)) in [(2048, 524288), (526336, 262144), (788480, 26144)]
-            .into_iter()
-            .enumerate()
-        {
-            old_table.partitions.push(Partition {
-                number: (1 + number).try_into().unwrap(),
-                start: NumBlocks::new(start),
-                size: NumBlocks::new(size),
-                ty: mbr_types::FAT32_LBA,
-                name: None,
-                gpt_id: None,
-                gpt_attrs: None,
-                bootable: false,
-            })
-        }
-        old_table.partitions.push(Partition {
-            number: 4,
-            start: NumBlocks::new(1050624),
-            size: old_table.disk_size - NumBlocks::new(1050624),
-            ty: mbr_types::EXTENDED,
-            name: None,
-            gpt_id: None,
-            gpt_attrs: None,
-            bootable: false,
-        });
-        old_table.partitions.push(Partition {
-            number: 5,
-            start: NumBlocks::new(1052672),
-            size: NumBlocks::new(2016836),
-            ty: mbr_types::LINUX,
-            name: None,
-            gpt_id: None,
-            gpt_attrs: None,
-            bootable: false,
-        });
-        old_table.validate().unwrap();
-        repart(
-            &old_table,
-            &generic_mbr_partition_schema(parse_size("4G").unwrap()),
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn test_repart_gpt() {
-        let mut old_table = PartitionTable::new(
-            DiskId::Gpt(Guid::from_random_bytes([0x42; 16])),
-            NumBlocks::new(6 * 1024 * 1024 * 1024),
-        );
-        for (number, (start, size)) in [(2048, 524288), (526336, 262144), (788480, 26144)]
-            .into_iter()
-            .enumerate()
-        {
-            old_table.partitions.push(Partition {
-                number: (1 + number).try_into().unwrap(),
-                start: NumBlocks::new(start),
-                size: NumBlocks::new(size),
-                ty: if number == 0 {
-                    gpt_types::EFI
-                } else {
-                    gpt_types::LINUX
-                },
-                name: None,
-                gpt_id: None,
-                gpt_attrs: None,
-                bootable: false,
-            })
-        }
-        old_table.partitions.push(Partition {
-            number: 4,
-            start: NumBlocks::new(1050624),
-            size: NumBlocks::new(2016836),
-            ty: gpt_types::LINUX,
-            name: None,
-            gpt_id: None,
-            gpt_attrs: None,
-            bootable: false,
-        });
-        old_table.partitions[0].gpt_attrs = Some("GUID:63".to_owned());
-        old_table.partitions[0].bootable = true;
-        old_table.validate().unwrap();
-        let mut schema = generic_efi_partition_schema(parse_size("4G").unwrap());
-        schema.partitions[0].name = Some("efi-system".to_owned());
-        schema.partitions[4].name = Some("system-b".to_owned());
-        let new_table = repart(&old_table, &schema).unwrap().unwrap();
-        assert_eq!(new_table.partitions[0].name.as_deref(), Some("efi-system"));
-        assert_eq!(new_table.partitions[4].name.as_deref(), Some("system-b"));
-        assert_eq!(
-            new_table.partitions[0].gpt_attrs.as_deref(),
-            Some("GUID:63")
-        );
-        assert!(new_table.partitions[0].bootable);
-    }
 }

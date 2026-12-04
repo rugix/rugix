@@ -20,6 +20,8 @@
 //! [`bundle_hash`], [`signed_metadata`], and [`add_bundle_signature`] support external
 //! signing workflows.
 
+#![warn(missing_docs)]
+
 use std::io::BufReader;
 use std::io::BufWriter;
 use std::io::Write;
@@ -32,7 +34,7 @@ use reader::expect_start;
 use reader::read_into_vec;
 use reportify::Report;
 use reportify::ResultExt;
-use rugix_fs::fsutils::atomic_file;
+use rugix_fs::durable::atomic_file;
 use si_crypto_hashes::HashDigest;
 
 use crate::format::Bytes;

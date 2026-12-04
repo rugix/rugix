@@ -68,7 +68,7 @@ impl Journal {
     pub fn save(&self, path: &Path) -> CtrlResult<()> {
         let bytes =
             serde_json::to_vec_pretty(self).whatever("unable to encode bootstrap journal")?;
-        rugix_fs::fsutils::atomic_write(path, &bytes)
+        rugix_fs::durable::atomic_write(path, &bytes)
             .whatever("unable to persist bootstrap journal")
     }
 

@@ -10,7 +10,6 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use reportify::ResultExt;
-use rugix_disk::mkfs::mkfs_ext4;
 use tracing::info;
 use tracing::warn;
 use xscript::ParentEnv;
@@ -25,6 +24,7 @@ use crate::schema::system::Luks2PassphraseDriverConfig;
 use crate::schema::system::Luks2Tpm2DriverConfig;
 use crate::schema::system::PartitionConfig;
 use crate::schema::system::PlaintextExt4DriverConfig;
+use crate::system::mkfs::mkfs_ext4;
 
 const DEFAULT_LABEL: &str = "data";
 const DEFAULT_MAPPER_NAME: &str = "rugix-data";

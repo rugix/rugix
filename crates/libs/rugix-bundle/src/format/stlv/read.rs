@@ -64,6 +64,7 @@ pub struct SeekReader<R> {
 }
 
 impl<R: io::Read + io::Seek> SeekReader<R> {
+    /// Wrap a seekable reader, starting at its current position.
     pub fn new(mut reader: R) -> BundleResult<Self> {
         let position = reader
             .stream_position()

@@ -21,20 +21,21 @@ use crate::format;
 use crate::format::encode::Encode;
 use crate::manifest::BlockEncoding;
 
-pub struct RawBlockIndex<'hashes> {
+/// Block hashes of a payload, borrowed from its header.
+pub(crate) struct RawBlockIndex<'hashes> {
     hashes: Cow<'hashes, [u8]>,
     hash_algorithm: HashAlgorithm,
 }
 
 impl<'hashes> RawBlockIndex<'hashes> {
-    pub fn new(hashes: &'hashes [u8], hash_algorithm: HashAlgorithm) -> Self {
+    pub(crate) fn new(hashes: &'hashes [u8], hash_algorithm: HashAlgorithm) -> Self {
         Self {
             hashes: Cow::Borrowed(hashes),
             hash_algorithm,
         }
     }
 
-    pub fn block_hash(&self, block: BlockId) -> &[u8] {
+    pub(crate) fn block_hash(&self, block: BlockId) -> &[u8] {
         let start = block.raw * self.hash_algorithm.hash_size();
         let end = (block.raw + 1) * self.hash_algorithm.hash_size();
         &self.hashes[start..end]
@@ -57,6 +58,7 @@ pub fn index_for_block_encoding(
     compute_block_index(index_config, payload_file)
 }
 
+/// Compute the block index of a payload file with the given configuration.
 pub fn compute_block_index(
     index_config: BlockIndexConfig,
     payload_file: &Path,

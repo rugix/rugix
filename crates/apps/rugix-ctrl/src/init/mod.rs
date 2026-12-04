@@ -396,7 +396,7 @@ fn write_data_mount_diagnostic(system: &System, diagnostic: &str) {
     let path = config_partition.path().join(".rugix/data-mount-error.log");
     log_ignored_error(
         config_partition
-            .ensure_writable(|| rugix_fs::fsutils::atomic_write(&path, diagnostic.as_bytes())),
+            .ensure_writable(|| rugix_fs::durable::atomic_write(&path, diagnostic.as_bytes())),
         "unable to make config partition writable for data mount diagnostic",
     )
     .and_then(|result| log_ignored_error(result, "unable to persist data mount diagnostic"));

@@ -32,6 +32,7 @@ pub mod config;
 pub mod data_partition;
 pub mod flags;
 pub mod info;
+pub mod mkfs;
 pub mod partitions;
 pub mod paths;
 pub mod payload_db;

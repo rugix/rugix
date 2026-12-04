@@ -12,6 +12,7 @@ impl MbrId {
         Self { id }
     }
 
+    /// Raw disk id.
     pub const fn into_raw(self) -> u32 {
         self.id
     }
@@ -38,6 +39,7 @@ pub mod mbr_types {
     /// Extended partition with LBA addressing.
     pub const EXTENDED_LBA: PartitionType = PartitionType::Mbr(0x0F);
 
+    /// Extended partition, as Rugix creates it.
     pub const EXTENDED: PartitionType = EXTENDED_CHS;
 
     /// FAT32 partition with LBA addressing.

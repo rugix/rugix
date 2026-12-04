@@ -14,13 +14,7 @@ use reportify::ResultExt;
 use reportify::bail;
 use reportify::ensure;
 use rugix_disk::PartitionTable;
-use rugix_disk::PartitionTableType;
 use rugix_disk::blkpg::update_kernel_partitions;
-use rugix_disk::mkfs::mkfs_ext4;
-use rugix_disk::repart::PartitionSchema;
-use rugix_disk::repart::SchemaPartition;
-use rugix_disk::repart::generic_efi_partition_schema;
-use rugix_disk::repart::generic_mbr_partition_schema;
 use rugix_disk::repart::repart;
 use sha2::Digest;
 use tracing::info;
@@ -29,6 +23,7 @@ use xscript::Run;
 use xscript::Vars;
 use xscript::run;
 
+use self::layout::partition_schema;
 use crate::error::CtrlResult;
 use crate::hooks::HooksLoader;
 use crate::hooks::RunOptions;
@@ -42,11 +37,13 @@ use crate::system::config::SYSTEM_CONFIG_PATH;
 use crate::system::data_partition::DriverContext;
 use crate::system::data_partition::resolve_driver;
 use crate::system::flags::clear_flag;
+use crate::system::mkfs::mkfs_ext4;
 use crate::system::paths::MOUNT_POINT_CONFIG;
 use crate::system::paths::MOUNT_POINT_DATA;
 use crate::system::root::SystemRoot;
 
 mod journal;
+mod layout;
 
 const CONFIG_PATH: &str = "/etc/rugix/bootstrapping.toml";
 
@@ -257,35 +254,6 @@ fn format_partition(
         filesystem.additional_options.as_deref().unwrap_or_default(),
     )
     .whatever("unable to create bootstrap filesystem")
-}
-
-/// Translate a layout for the existing table type, or skip layouts of type `none`.
-fn partition_schema(
-    layout: &SystemLayoutConfig,
-    ty: PartitionTableType,
-) -> Option<PartitionSchema> {
-    match layout {
-        SystemLayoutConfig::Mbr(layout) | SystemLayoutConfig::Gpt(layout) => {
-            Some(PartitionSchema {
-                ty,
-                partitions: layout
-                    .partitions
-                    .iter()
-                    .map(|partition| SchemaPartition {
-                        number: None,
-                        name: partition.name.clone().map(Into::into),
-                        size: partition.size.map(|size| *size),
-                        ty: partition.ty.map(|value| value.0),
-                    })
-                    .collect(),
-            })
-        }
-        SystemLayoutConfig::Default(layout) => Some(match ty {
-            PartitionTableType::Gpt => generic_efi_partition_schema(*layout.system_size),
-            PartitionTableType::Mbr => generic_mbr_partition_schema(*layout.system_size),
-        }),
-        SystemLayoutConfig::None => None,
-    }
 }
 
 /// Distinguish an absent file from an empty file and hash exactly the supplied bytes.
