@@ -33,7 +33,6 @@
         inherit (self.packages.${final.stdenv.hostPlatform.system})
           rugix-ctrl
           rugix-bundler
-          rugix-util
           ;
       };
     }
@@ -127,7 +126,6 @@
         packages = {
           rugix-ctrl = wrapWithXdelta (buildRugixPackage "rugix-ctrl");
           rugix-bundler = wrapWithXdelta (buildRugixPackage "rugix-bundler");
-          rugix-util = buildRugixPackage "rugix-util";
           default = self.packages.${system}.rugix-ctrl;
         };
 
@@ -142,11 +140,6 @@
             program = "${self.packages.${system}.rugix-bundler}/bin/rugix-bundler";
             meta.description = "Run Rugix Bundler";
           };
-          rugix-util = {
-            type = "app";
-            program = "${self.packages.${system}.rugix-util}/bin/rugix-util";
-            meta.description = "Run Rugix Util";
-          };
           default = self.apps.${system}.rugix-ctrl;
         };
 
@@ -154,7 +147,6 @@
           inherit (self.packages.${system})
             rugix-ctrl
             rugix-bundler
-            rugix-util
             ;
         }
         // pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {

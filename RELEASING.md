@@ -58,7 +58,7 @@ tag; no Cargo package version bump is needed.
 Watch the Build workflow until Publish Release succeeds. Check the notes and
 downloaded assets before announcing the release. Binary archive names remain
 unchanged, including the stable names used by download URLs. Linux archives
-include SBOMs. The `rugix-util` Debian packages are excluded from releases.
+include SBOMs.
 The Debian source package contains packaging metadata and dependency information;
 it is not a buildable copy of the Rugix sources.
 

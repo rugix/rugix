@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Packaging
+
+- Rugix Util moved to Rugix Bakery, its only user. Rugix's binary archives and Nix
+  flake no longer include it.
+
 ### Signed Updates
 
 - `rugix-bundler signatures verify` applies the same check as Rugix Ctrl. It

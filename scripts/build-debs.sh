@@ -50,7 +50,6 @@ description_for() {
     case "$1" in
         rugix-ctrl)    echo "Rugix system management tool" ;;
         rugix-bundler) echo "Rugix bundle creation tool" ;;
-        rugix-util)    echo "Rugix system utility" ;;
         rugix-bakery)  echo "Rugix image builder" ;;
         rugix-isolate) echo "Rugix isolation utility" ;;
         *)             echo "Rugix component" ;;

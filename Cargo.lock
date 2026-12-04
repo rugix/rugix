@@ -1768,19 +1768,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rugix-util"
-version = "0.1.0"
-dependencies = [
- "clap",
- "reportify",
- "rugix-boot",
- "rugix-disk",
- "serde_json",
- "xscript",
- "xz2",
-]
-
-[[package]]
 name = "rugix-version"
 version = "0.1.0"
 

@@ -75,9 +75,9 @@ def preview(root: Path, tag: str) -> None:
         f"GitHub status: {'prerelease' if release.prerelease else 'latest stable release'}"
     )
     print(
-        "Assets: Linux binaries and SBOMs, macOS Rugix Bundler archives, Debian packages"
+        "Assets: Linux binaries and SBOMs, macOS Rugix Bundler archives, Debian packages,"
     )
-    print("        (excluding rugix-util), Debian source-package metadata, SHA256SUMS")
+    print("        Debian source-package metadata, SHA256SUMS")
     print(f"\n{release.notes}\n")
     try:
         print(generated_notes(release))
@@ -189,9 +189,7 @@ def release_assets(root: Path) -> list[Path]:
     assets = []
     for directory in ("binaries", "debs", "source"):
         files = sorted(
-            path
-            for path in (root / "build" / directory).iterdir()
-            if path.is_file() and not path.name.startswith("rugix-util-")
+            path for path in (root / "build" / directory).iterdir() if path.is_file()
         )
         if not files:
             raise ValueError(f"No release assets in build/{directory}")
