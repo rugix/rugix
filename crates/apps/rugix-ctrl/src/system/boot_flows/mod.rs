@@ -687,8 +687,8 @@ impl BootFlow for GrubEfi {
 
 #[cfg(test)]
 mod tests {
+    use byte_calc::NumBlocks;
     use rugix_disk::DiskId;
-    use rugix_disk::NumBlocks;
     use rugix_disk::Partition;
     use rugix_disk::PartitionTable;
     use rugix_disk::PartitionType;
@@ -806,15 +806,13 @@ mod tests {
 
     #[test]
     fn missing_gpt_root_partition_metadata_returns_errors() {
-        let mut table = PartitionTable::new(
-            DiskId::Gpt(Guid::from_bytes([0; 16])),
-            NumBlocks::from_raw(1024),
-        );
+        let mut table =
+            PartitionTable::new(DiskId::Gpt(Guid::from_bytes([0; 16])), NumBlocks::new(1024));
         assert!(require_gpt_partition_uuid(&table, 3).is_err());
         table.partitions.push(Partition {
             number: 1,
-            start: NumBlocks::from_raw(1),
-            size: NumBlocks::from_raw(1),
+            start: NumBlocks::new(1),
+            size: NumBlocks::new(1),
             ty: PartitionType::Gpt(Guid::from_bytes([0; 16])),
             name: None,
             gpt_id: None,

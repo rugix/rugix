@@ -138,8 +138,8 @@ impl Geometry {
     /// Compare all recorded properties with a recomputed target partition.
     fn matches(&self, partition: &Partition) -> bool {
         self.number == partition.number
-            && self.start == partition.start.into_raw()
-            && self.size == partition.size.into_raw()
+            && self.start == partition.start.get()
+            && self.size == partition.size.get()
             && self.ty == partition.ty
             && self.name == partition.name
     }
@@ -150,8 +150,8 @@ impl From<&Partition> for Geometry {
     fn from(partition: &Partition) -> Self {
         Self {
             number: partition.number,
-            start: partition.start.into_raw(),
-            size: partition.size.into_raw(),
+            start: partition.start.get(),
+            size: partition.size.get(),
             ty: partition.ty,
             name: partition.name.clone(),
         }

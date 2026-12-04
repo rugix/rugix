@@ -16,7 +16,6 @@ use xscript::read_str;
 use xscript::run;
 
 use super::DiskId;
-use super::NumBlocks;
 use super::Partition;
 use super::PartitionTable;
 use super::PartitionType;
@@ -24,6 +23,7 @@ use super::blkdev::BlockDevice;
 use super::gpt::Guid;
 use super::mbr;
 use crate::DiskError;
+use byte_calc::NumBlocks;
 use byte_calc::NumBytes;
 
 pub(crate) fn sfdisk_read(dev: &Path) -> Result<PartitionTable, Report<DiskError>> {
@@ -35,7 +35,7 @@ pub(crate) fn sfdisk_read(dev: &Path) -> Result<PartitionTable, Report<DiskError
     .partition_table;
     let metadata = dev.metadata().whatever("unable to read device metadata")?;
     let size = if metadata.file_type().is_block_device() {
-        NumBlocks::from_raw(
+        NumBlocks::new(
             BlockDevice::new(dev)
                 .whatever("device is not a block device")?
                 .size()
@@ -43,7 +43,7 @@ pub(crate) fn sfdisk_read(dev: &Path) -> Result<PartitionTable, Report<DiskError
                 / json_table.sector_size,
         )
     } else {
-        NumBlocks::from_raw(metadata.size() / json_table.sector_size)
+        NumBlocks::new(metadata.size() / json_table.sector_size)
     };
     let id = match json_table.label {
         SfdiskJsonLabel::Dos => DiskId::Mbr(
@@ -115,8 +115,8 @@ pub(crate) fn sfdisk_read(dev: &Path) -> Result<PartitionTable, Report<DiskError
                 .transpose()?;
             Ok(Partition {
                 number,
-                start: NumBlocks::from_raw(partition.start),
-                size: NumBlocks::from_raw(partition.size),
+                start: NumBlocks::new(partition.start),
+                size: NumBlocks::new(partition.size),
                 ty,
                 name: partition.name,
                 gpt_id,
@@ -130,7 +130,7 @@ pub(crate) fn sfdisk_read(dev: &Path) -> Result<PartitionTable, Report<DiskError
         disk_id: id,
         disk_size: size,
         block_size: NumBytes::new(json_table.sector_size),
-        gpt_first_usable: json_table.first_lba.map(NumBlocks::from_raw),
+        gpt_first_usable: json_table.first_lba.map(NumBlocks::new),
         gpt_table_length,
         partitions,
     })
@@ -157,7 +157,7 @@ fn sfdisk_script(table: &PartitionTable) -> String {
     writeln!(&mut script, "sector-size: {}", table.block_size.get()).unwrap();
     if table.is_gpt() {
         if let Some(first_usable) = table.gpt_first_usable {
-            writeln!(&mut script, "first-lba: {}", first_usable.into_raw()).unwrap();
+            writeln!(&mut script, "first-lba: {}", first_usable.get()).unwrap();
         }
         // Do not copy `last-lba` from `sfdisk --dump`. It still describes the
         // original image after the backing device has been enlarged. Omitting
@@ -171,8 +171,8 @@ fn sfdisk_script(table: &PartitionTable) -> String {
         write!(
             &mut script,
             "start={},size={},type={}",
-            partition.start.into_raw(),
-            partition.size.into_raw(),
+            partition.start.get(),
+            partition.size.get(),
             partition.ty
         )
         .unwrap();
@@ -315,15 +315,15 @@ mod tests {
     fn write_gpt_partition_name() {
         let mut table = PartitionTable::new(
             DiskId::Gpt(Guid::from_random_bytes([0; 16])),
-            NumBlocks::from_raw(8192),
+            NumBlocks::new(8192),
         );
         table.block_size = NumBytes::new(4096);
-        table.gpt_first_usable = Some(NumBlocks::from_raw(64));
+        table.gpt_first_usable = Some(NumBlocks::new(64));
         table.gpt_table_length = Some(256);
         table.partitions.push(Partition {
             number: 1,
-            start: NumBlocks::from_raw(2048),
-            size: NumBlocks::from_raw(4096),
+            start: NumBlocks::new(2048),
+            size: NumBlocks::new(4096),
             ty: gpt_types::LINUX,
             name: Some("boot A `$` é".to_owned()),
             gpt_id: None,
@@ -344,14 +344,12 @@ mod tests {
 
     #[test]
     fn write_mbr_bootable_flag() {
-        let mut table = PartitionTable::new(
-            DiskId::Mbr(MbrId::new(0x12345678)),
-            NumBlocks::from_raw(8192),
-        );
+        let mut table =
+            PartitionTable::new(DiskId::Mbr(MbrId::new(0x12345678)), NumBlocks::new(8192));
         table.partitions.push(Partition {
             number: 1,
-            start: NumBlocks::from_raw(2048),
-            size: NumBlocks::from_raw(4096),
+            start: NumBlocks::new(2048),
+            size: NumBlocks::new(4096),
             ty: mbr_types::FAT32_LBA,
             name: None,
             gpt_id: None,

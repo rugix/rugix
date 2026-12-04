@@ -4,15 +4,15 @@ use std::ops::Deref;
 
 use thiserror::Error;
 
-use super::NumBlocks;
 pub use crate::ascii_numbers::Case;
 use crate::ascii_numbers::byte_to_ascii_hex;
 use crate::ascii_numbers::parse_ascii_hex_byte;
 use crate::ascii_numbers::{self};
 use crate::const_helpers::const_for;
+use byte_calc::NumBlocks;
 
 /// Number of blocks used by a GPT partition table.
-pub const GPT_TABLE_BLOCKS: NumBlocks = NumBlocks::from_raw(33);
+pub const GPT_TABLE_BLOCKS: NumBlocks = NumBlocks::new(33);
 
 /// Default number of entries in a GPT partition-entry array.
 pub const GPT_DEFAULT_TABLE_LENGTH: u64 = 128;

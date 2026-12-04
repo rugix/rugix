@@ -19,6 +19,7 @@ use thiserror::Error;
 use xscript::Run;
 use xscript::read_str;
 
+use byte_calc::NumBlocks;
 use byte_calc::NumBytes;
 
 use self::gpt::GUID_STRING_LENGTH;
@@ -122,7 +123,7 @@ impl PartitionTable {
 
     /// The size of the disk in bytes.
     pub fn size(&self) -> NumBytes {
-        NumBytes::new(self.block_size.get() * self.disk_size.into_raw())
+        NumBytes::new(self.block_size.get() * self.disk_size.get())
     }
 
     /// The type of the partition table.
@@ -145,21 +146,21 @@ impl PartitionTable {
 
     /// Convert blocks to bytes.
     pub fn blocks_to_bytes(&self, blocks: NumBlocks) -> NumBytes {
-        NumBytes::new(blocks.into_raw() * self.block_size.get())
+        NumBytes::new(blocks.get() * self.block_size.get())
     }
 
     /// Convert bytes to blocks.
     pub fn bytes_to_blocks(&self, bytes: NumBytes) -> NumBlocks {
-        NumBlocks::from_raw(bytes.get().div_ceil(self.block_size.get()))
+        NumBlocks::new(bytes.get().div_ceil(self.block_size.get()))
     }
 
     /// The first usable block.
     pub fn first_usable_block(&self) -> NumBlocks {
         match self.disk_id {
-            DiskId::Mbr(_) => gpt::GPT_TABLE_BLOCKS + NumBlocks::ONE,
+            DiskId::Mbr(_) => gpt::GPT_TABLE_BLOCKS + NumBlocks::new(1),
             DiskId::Gpt(_) => self
                 .gpt_first_usable
-                .unwrap_or(self.gpt_table_blocks() + NumBlocks::ONE),
+                .unwrap_or(self.gpt_table_blocks() + NumBlocks::new(1)),
         }
     }
 
@@ -170,9 +171,9 @@ impl PartitionTable {
     pub fn last_usable_block(&self) -> NumBlocks {
         match self.disk_id {
             DiskId::Mbr(_) => {
-                (self.disk_size - NumBlocks::ONE).min(NumBlocks::from_raw(u32::MAX.into()))
+                (self.disk_size - NumBlocks::new(1)).min(NumBlocks::new(u32::MAX.into()))
             }
-            DiskId::Gpt(_) => self.disk_size - self.gpt_table_blocks() - NumBlocks::ONE,
+            DiskId::Gpt(_) => self.disk_size - self.gpt_table_blocks() - NumBlocks::new(1),
         }
     }
 
@@ -186,7 +187,7 @@ impl PartitionTable {
         if block_size == 0 {
             return gpt::GPT_TABLE_BLOCKS;
         }
-        NumBlocks::from_raw(table_bytes.div_ceil(block_size).saturating_add(1))
+        NumBlocks::new(table_bytes.div_ceil(block_size).saturating_add(1))
     }
 
     /// Write the partition table to a device or image.
@@ -211,7 +212,7 @@ impl PartitionTable {
         for partition in &self.partitions {
             if in_extended {
                 // We need space for the EBR.
-                next_free += NumBlocks::ONE;
+                next_free += NumBlocks::new(1);
             }
             if partition.start < next_free {
                 bail!(
@@ -240,7 +241,7 @@ impl PartitionTable {
                     )
                 }
                 next_number = 5;
-                next_free = partition.start + NumBlocks::from_raw(63);
+                next_free = partition.start + NumBlocks::new(63);
                 last_usable = partition.start + partition.size;
                 in_extended = true;
             } else {
@@ -248,7 +249,7 @@ impl PartitionTable {
                 next_free = partition.start + partition.size;
             }
         }
-        if next_free - NumBlocks::from_raw(1) > last_usable {
+        if next_free - NumBlocks::new(1) > last_usable {
             bail!("partitions extend beyond usable range ({next_free} > {last_usable})");
         }
         Ok(())
@@ -371,37 +372,6 @@ impl std::fmt::Debug for PartitionType {
     }
 }
 
-/// Number of blocks of a disk.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct NumBlocks(u64);
-
-impl NumBlocks {
-    /// One block.
-    pub const ONE: NumBlocks = NumBlocks::from_raw(1);
-
-    /// Construct the number of blocks from a raw value.
-    pub const fn from_raw(raw: u64) -> Self {
-        Self(raw)
-    }
-
-    /// Convert the number of blocks to a raw value.
-    pub const fn into_raw(self) -> u64 {
-        self.0
-    }
-
-    /// Align the block number rounding downward.
-    #[must_use]
-    pub fn floor_align_to(self, align: Self) -> Self {
-        Self::from_raw(align.into_raw() * (self / align))
-    }
-
-    /// Align the block number rounding upward.
-    #[must_use]
-    pub fn ceil_align_to(self, align: Self) -> Self {
-        Self::from_raw(align.into_raw() * (self.into_raw().div_ceil(align.into_raw())))
-    }
-}
-
 /// Read the disk ID of the provided image or device.
 pub fn get_disk_id(path: impl AsRef<Path>) -> Result<String, Report<DiskError>> {
     fn _disk_id(path: &Path) -> Result<String, Report<DiskError>> {
@@ -502,56 +472,6 @@ where
     })
 }
 
-impl From<u64> for NumBlocks {
-    fn from(value: u64) -> Self {
-        Self(value)
-    }
-}
-
-impl std::fmt::Display for NumBlocks {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} blocks", self.0)
-    }
-}
-
-impl std::ops::Add for NumBlocks {
-    type Output = NumBlocks;
-
-    fn add(self, rhs: Self) -> Self::Output {
-        Self(self.0 + rhs.0)
-    }
-}
-
-impl std::ops::AddAssign for NumBlocks {
-    fn add_assign(&mut self, rhs: Self) {
-        self.0 += rhs.0;
-    }
-}
-
-impl std::ops::Sub for NumBlocks {
-    type Output = NumBlocks;
-
-    fn sub(self, rhs: Self) -> Self::Output {
-        Self(self.0 - rhs.0)
-    }
-}
-
-impl std::ops::Mul<u64> for NumBlocks {
-    type Output = NumBlocks;
-
-    fn mul(self, rhs: u64) -> Self::Output {
-        Self(self.0 * rhs)
-    }
-}
-
-impl std::ops::Div for NumBlocks {
-    type Output = u64;
-
-    fn div(self, rhs: Self) -> Self::Output {
-        self.0 / rhs.0
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -562,37 +482,17 @@ mod tests {
     }
 
     #[test]
-    pub fn test_block_alignment() {
-        assert_eq!(
-            NumBlocks::from_raw(2048).ceil_align_to(NumBlocks::from_raw(2048)),
-            NumBlocks::from_raw(2048)
-        );
-        assert_eq!(
-            NumBlocks::from_raw(2048).floor_align_to(NumBlocks::from_raw(2048)),
-            NumBlocks::from_raw(2048)
-        );
-        assert_eq!(
-            NumBlocks::from_raw(2049).ceil_align_to(NumBlocks::from_raw(2048)),
-            NumBlocks::from_raw(4096)
-        );
-        assert_eq!(
-            NumBlocks::from_raw(2049).floor_align_to(NumBlocks::from_raw(2048)),
-            NumBlocks::from_raw(2048)
-        )
-    }
-
-    #[test]
     fn gpt_last_usable_tracks_disk_size() {
         let mut table = PartitionTable::new(
             DiskId::Gpt(Guid::from_random_bytes([0; 16])),
-            NumBlocks::from_raw(8192),
+            NumBlocks::new(8192),
         );
         table.block_size = NumBytes::new(4096);
         table.gpt_table_length = Some(256);
 
-        assert_eq!(table.last_usable_block(), NumBlocks::from_raw(8182));
+        assert_eq!(table.last_usable_block(), NumBlocks::new(8182));
 
-        table.disk_size = NumBlocks::from_raw(16384);
-        assert_eq!(table.last_usable_block(), NumBlocks::from_raw(16374));
+        table.disk_size = NumBlocks::new(16384);
+        assert_eq!(table.last_usable_block(), NumBlocks::new(16374));
     }
 }

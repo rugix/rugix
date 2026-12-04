@@ -9,11 +9,11 @@ use super::PartitionTable;
 use super::PartitionTableType;
 use super::parse_size;
 use crate::DiskError;
-use crate::NumBlocks;
 use crate::Partition;
 use crate::PartitionType;
 use crate::gpt::gpt_types;
 use crate::mbr::mbr_types;
+use byte_calc::NumBlocks;
 use byte_calc::NumBytes;
 
 /// Partition schema.
@@ -54,9 +54,9 @@ pub fn repart(
         PartitionTableType::Gpt => gpt_types::LINUX,
         PartitionTableType::Mbr => mbr_types::LINUX,
     };
-    let align = NumBlocks::from_raw(2048);
+    let align = NumBlocks::new(2048);
     let mut new_table = old_table.clone();
-    let mut next_start = old_table.first_usable_block().ceil_align_to(align);
+    let mut next_start = old_table.first_usable_block().align_ceil(align);
     let mut last_usable = old_table.last_usable_block();
     let mut in_extended = false;
     let mut has_changed = false;
@@ -64,7 +64,7 @@ pub fn repart(
         debug!(partition = idx + 1, %next_start, %last_usable, "placing partition");
         if in_extended {
             // We need to leave some space for the EBR.
-            next_start += NumBlocks::from_raw(63);
+            next_start += NumBlocks::new(63);
         }
         let mut start = next_start;
         let mut size = partition.size.map(|size| old_table.bytes_to_blocks(size));
@@ -84,16 +84,16 @@ pub fn repart(
             size = size.map(|size| size.max(old.size));
         } else {
             // If we are not using the old offset, align partition.
-            start = start.ceil_align_to(align);
+            start = start.align_ceil(align);
         }
         // Compute available space.
         let available = if ty.is_extended() {
             // We need to add one block as the last block is still usable.
-            last_usable - start + NumBlocks::ONE
+            last_usable - start + NumBlocks::new(1)
         } else if let Some(old_next) = old_next {
             if in_extended {
                 // We need to account for the EBR.
-                (old_next.start - start - NumBlocks::from_raw(63)).floor_align_to(align)
+                (old_next.start - start - NumBlocks::new(63)).align_floor(align)
             } else {
                 old_next.start - start
             }
@@ -102,7 +102,7 @@ pub fn repart(
                 bail!("insufficient space, cannot add partition {}", idx + 1);
             }
             // We need to add one block as the last block is still usable.
-            last_usable - start + NumBlocks::ONE
+            last_usable - start + NumBlocks::new(1)
         };
         let mut size = size.unwrap_or(available).min(available);
         debug!(%start, %available, %size, "placed partition");
@@ -137,7 +137,7 @@ pub fn repart(
             })
         }
         if ty.is_extended() {
-            last_usable = start + size - NumBlocks::ONE;
+            last_usable = start + size - NumBlocks::new(1);
             in_extended = true;
             next_start = start;
         } else {
@@ -298,7 +298,6 @@ mod tests {
     use super::generic_mbr_partition_schema;
     use super::repart;
     use crate::DiskId;
-    use crate::NumBlocks;
     use crate::Partition;
     use crate::PartitionTable;
     use crate::gpt::Guid;
@@ -306,12 +305,13 @@ mod tests {
     use crate::mbr::MbrId;
     use crate::mbr::mbr_types;
     use crate::parse_size;
+    use byte_calc::NumBlocks;
 
     #[test]
     fn test_repart_mbr() {
         let mut old_table = PartitionTable::new(
             DiskId::Mbr(MbrId::new(0x123456)),
-            NumBlocks::from_raw(6 * 1024 * 1024 * 1024),
+            NumBlocks::new(6 * 1024 * 1024 * 1024),
         );
         for (number, (start, size)) in [(2048, 524288), (526336, 262144), (788480, 26144)]
             .into_iter()
@@ -319,8 +319,8 @@ mod tests {
         {
             old_table.partitions.push(Partition {
                 number: (1 + number).try_into().unwrap(),
-                start: start.into(),
-                size: size.into(),
+                start: NumBlocks::new(start),
+                size: NumBlocks::new(size),
                 ty: mbr_types::FAT32_LBA,
                 name: None,
                 gpt_id: None,
@@ -330,8 +330,8 @@ mod tests {
         }
         old_table.partitions.push(Partition {
             number: 4,
-            start: 1050624.into(),
-            size: old_table.disk_size - NumBlocks::from_raw(1050624),
+            start: NumBlocks::new(1050624),
+            size: old_table.disk_size - NumBlocks::new(1050624),
             ty: mbr_types::EXTENDED,
             name: None,
             gpt_id: None,
@@ -340,8 +340,8 @@ mod tests {
         });
         old_table.partitions.push(Partition {
             number: 5,
-            start: 1052672.into(),
-            size: 2016836.into(),
+            start: NumBlocks::new(1052672),
+            size: NumBlocks::new(2016836),
             ty: mbr_types::LINUX,
             name: None,
             gpt_id: None,
@@ -360,7 +360,7 @@ mod tests {
     fn test_repart_gpt() {
         let mut old_table = PartitionTable::new(
             DiskId::Gpt(Guid::from_random_bytes([0x42; 16])),
-            NumBlocks::from_raw(6 * 1024 * 1024 * 1024),
+            NumBlocks::new(6 * 1024 * 1024 * 1024),
         );
         for (number, (start, size)) in [(2048, 524288), (526336, 262144), (788480, 26144)]
             .into_iter()
@@ -368,8 +368,8 @@ mod tests {
         {
             old_table.partitions.push(Partition {
                 number: (1 + number).try_into().unwrap(),
-                start: start.into(),
-                size: size.into(),
+                start: NumBlocks::new(start),
+                size: NumBlocks::new(size),
                 ty: if number == 0 {
                     gpt_types::EFI
                 } else {
@@ -383,8 +383,8 @@ mod tests {
         }
         old_table.partitions.push(Partition {
             number: 4,
-            start: 1050624.into(),
-            size: 2016836.into(),
+            start: NumBlocks::new(1050624),
+            size: NumBlocks::new(2016836),
             ty: gpt_types::LINUX,
             name: None,
             gpt_id: None,
