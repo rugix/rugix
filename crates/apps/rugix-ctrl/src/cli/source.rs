@@ -8,12 +8,12 @@ use std::time::Duration;
 
 use reportify::ResultExt;
 
+use crate::bundle::source::BundleInput;
+use crate::bundle::source::InstallSource;
 use crate::cli::args::HttpOptions;
 use crate::error::SystemResult;
 use crate::http_source::HttpFetchConfig;
 use crate::http_source::RetryConfig;
-use crate::operations::install::BundleInput;
-use crate::operations::install::InstallSource;
 
 /// Resolve file, stdin, or HTTP input using the shared CLI source controls.
 pub(crate) fn resolve_cli_bundle_source(

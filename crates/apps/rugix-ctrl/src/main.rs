@@ -11,7 +11,6 @@ mod config;
 mod daemon;
 mod error;
 mod hooks;
-mod http;
 mod http_source;
 mod init;
 mod operations;
@@ -19,7 +18,7 @@ mod state;
 mod system;
 
 fn main() {
-    http::setup();
+    http_source::setup_tls();
     let result = if system::process::is_init_process() {
         init::main()
     } else {

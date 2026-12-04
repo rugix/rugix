@@ -12,6 +12,7 @@ use serde::Deserialize;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::bundle::source::BundleInput;
 use crate::error::SystemResult;
 use crate::operations::Operation;
 use crate::operations::apps::ActivateApp;
@@ -27,7 +28,6 @@ use crate::operations::apps::RollbackApp;
 use crate::operations::apps::SetAppConfiguration;
 use crate::operations::apps::StartApp;
 use crate::operations::apps::StopApp;
-use crate::operations::install::BundleInput;
 use crate::operations::install::InstallBundle;
 use crate::operations::state::FactoryReset;
 use crate::operations::system::CheckComponents;
@@ -314,6 +314,7 @@ mod tests {
     use std::os::unix::net::UnixStream;
 
     use crate::apps::logs::LogQuery;
+    use crate::bundle::source::InstallSource;
     use crate::operations::apps::ActivateApp;
     use crate::operations::apps::DeactivateApp;
     use crate::operations::apps::GarbageCollectApps;
@@ -329,7 +330,6 @@ mod tests {
     use crate::operations::apps::StopApp;
     use crate::operations::install::BundleInstallOptions;
     use crate::operations::install::InstallBundle;
-    use crate::operations::install::InstallSource;
     use crate::operations::install::InstallTarget;
     use crate::operations::install::SystemRebootMode;
     use crate::operations::state::FactoryReset;

@@ -22,17 +22,6 @@ use tracing::error;
 use tracing::info;
 use tracing::warn;
 
-use crate::config::config::Config;
-use crate::config::daemon::DaemonInfo;
-use crate::config::load_ctrl_config;
-use crate::error::SystemError;
-use crate::error::SystemResult;
-use crate::operations::EventSink;
-use crate::operations::Operation;
-use crate::operations::install::BundleInput;
-use crate::operations::install::InstallSource;
-use crate::operations::local::LocalExecutor;
-
 use super::config::DaemonSettings;
 use super::policy::AdmissionPolicy;
 use super::protocol::ErrorKind;
@@ -41,6 +30,16 @@ use super::protocol::read_request;
 use super::protocol::write_error;
 use super::protocol::write_event;
 use super::protocol::write_output;
+use crate::bundle::source::BundleInput;
+use crate::bundle::source::InstallSource;
+use crate::config::config::Config;
+use crate::config::daemon::DaemonInfo;
+use crate::config::load_ctrl_config;
+use crate::error::SystemError;
+use crate::error::SystemResult;
+use crate::operations::EventSink;
+use crate::operations::Operation;
+use crate::operations::local::LocalExecutor;
 
 /// Connections handled at the same time. Further clients are turned away.
 const MAX_CONNECTIONS: usize = 16;

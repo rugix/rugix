@@ -9,6 +9,9 @@ use si_crypto_hashes::HashAlgorithm;
 use si_crypto_hashes::HashDigest;
 use tracing::warn;
 
+use crate::bundle::source::BundleInput;
+use crate::bundle::source::InstallSource;
+use crate::bundle::source::with_bundle_source;
 use crate::components::bundle_component_declarations;
 use crate::components::component_output;
 use crate::config::bundle::BundleAppArchiveDeliveryOutput;
@@ -25,9 +28,6 @@ use crate::config::bundle::BundleSignatureOutput;
 use crate::config::bundle::BundleSlotDeliveryOutput;
 use crate::config::bundle::BundleUpdateTypeOutput;
 use crate::error::SystemResult;
-use crate::operations::install::BundleInput;
-use crate::operations::install::InstallSource;
-use crate::operations::install::with_bundle_source;
 
 /// Inspect metadata without consulting device configuration or verifying signatures.
 #[tracing::instrument(level = "debug", skip_all)]

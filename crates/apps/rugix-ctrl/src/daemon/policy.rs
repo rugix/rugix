@@ -2,14 +2,13 @@
 
 use reportify::bail;
 
+use super::config::DaemonFeatureSettings;
+use super::config::DaemonSettings;
+use super::protocol::Request;
 use crate::error::SystemResult;
 use crate::operations::install::BundleInstallOptions;
 use crate::operations::install::InstallTarget;
 use crate::operations::install::SystemRebootMode;
-
-use super::config::DaemonFeatureSettings;
-use super::config::DaemonSettings;
-use super::protocol::Request;
 
 #[derive(Debug, Clone)]
 pub(crate) struct AdmissionPolicy {
@@ -154,6 +153,7 @@ mod tests {
     use si_crypto_hashes::HashDigest;
 
     use super::AdmissionPolicy;
+    use crate::bundle::source::InstallSource;
     use crate::daemon::config::DaemonFeatureSettings;
     use crate::daemon::config::DaemonSettings;
     use crate::daemon::protocol::Request;
@@ -164,7 +164,6 @@ mod tests {
     use crate::operations::apps::StartApp;
     use crate::operations::install::BundleInstallOptions;
     use crate::operations::install::InstallBundle;
-    use crate::operations::install::InstallSource;
     use crate::operations::install::InstallTarget;
     use crate::operations::install::SystemRebootMode;
     use crate::operations::state::FactoryReset;
