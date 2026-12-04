@@ -239,7 +239,7 @@ impl BundleReader {
             return Err(BundleError::Integrity.report("invalid header hash"));
         }
         let header = decode_slice::<format::BundleHeader>(&bundle_header)?;
-        let signatures = read_optional_metadata(&mut source)?;
+        let signatures = read_optional_metadata(&mut source, None)?;
         // At this point, we are in the payloads section.
         Ok(Self {
             cursor: source,
@@ -348,8 +348,11 @@ pub struct BundleProgress {
 }
 
 /// Read optional bundle metadata advancing the source to the payload section.
+///
+/// Appends the unknown optional atoms to `unknown` if given, instead of skipping them.
 pub(crate) fn read_optional_metadata(
     source: &mut dyn StlvRead,
+    mut unknown: Option<&mut Vec<u8>>,
 ) -> BundleResult<Option<Signatures>> {
     let mut signatures = None;
     loop {
@@ -366,10 +369,7 @@ pub(crate) fn read_optional_metadata(
                 crate::signature::validate_signatures(&decoded)?;
                 signatures = Some(decoded);
             }
-            _ if tags::is_required(head.tag()) => {
-                bail!("found unexpected required tag {}", head.tag());
-            }
-            _ => skip(source, head)?,
+            _ => skip_optional(source, head, unknown.as_deref_mut())?,
         }
     }
     Ok(signatures)
@@ -398,6 +398,30 @@ impl PayloadReader<'_> {
     /// Verified payload metadata describing its block encoding.
     pub fn header(&self) -> &format::PayloadHeader {
         &self.header
+    }
+
+    /// Whether decoding the payload reads earlier blocks back from its target.
+    ///
+    /// This is the case for deduplicated payloads with repeated blocks. They need a
+    /// target that implements [`PayloadTarget::read_block`]. Check this before starting
+    /// a target that acts on its input as it arrives, such as an update handler.
+    ///
+    /// Decompresses the block hashes of the payload, which decoding does again.
+    pub fn reads_back_blocks(&self) -> BundleResult<bool> {
+        let Some(encoding) = &self.header.block_encoding else {
+            return Ok(false);
+        };
+        if !encoding.deduplicated {
+            return Ok(false);
+        }
+        let hashes = match encoding.compression {
+            Some(compression) => uncompress_bytes(compression, &encoding.block_hashes.raw)?,
+            None => encoding.block_hashes.raw.clone(),
+        };
+        let mut seen = std::collections::HashSet::new();
+        Ok(!hashes
+            .chunks(encoding.hash_algorithm.hash_size())
+            .all(|hash| seen.insert(hash)))
     }
 
     /// Delivery metadata and decoded payload hash from the bundle index.
@@ -620,7 +644,9 @@ impl PayloadTarget for File {
     }
 }
 
-/// Read next segment or value into vector.
+/// Read the segment or value starting with `head` into `output`.
+///
+/// Fails if `output` would grow beyond `limit` bytes.
 pub(crate) fn read_into_vec(
     source: &mut dyn StlvRead,
     output: &mut Vec<u8>,
@@ -643,10 +669,10 @@ fn read_into_vec_at_depth(
             BundleError::Limit.report(format!("STLV nesting depth exceeds {MAX_NESTING_DEPTH}"))
         );
     }
-    write_atom_head(output, head).whatever("unable to buffer STLV atom")?;
+    write_buffered_atom_head(output, head, limit)?;
     match head {
         AtomHead::Value { length, .. } => {
-            if output.byte_len() + length < limit {
+            if output.byte_len() + length <= limit {
                 let offset = output.len();
                 let length = usize::try_from(length.get())
                     .whatever("STLV value length does not fit into memory")?;
@@ -665,7 +691,7 @@ fn read_into_vec_at_depth(
             let inner = expect_atom_head(source)?;
             match inner {
                 atom @ AtomHead::End { tag } if tag == start_tag => {
-                    write_atom_head(output, atom).whatever("unable to buffer STLV atom")?;
+                    write_buffered_atom_head(output, atom, limit)?;
                     break;
                 }
                 atom => {
@@ -680,18 +706,57 @@ fn read_into_vec_at_depth(
     Ok(())
 }
 
+/// Append an atom head to `output`, which must not grow beyond `limit`.
+fn write_buffered_atom_head(
+    output: &mut Vec<u8>,
+    head: AtomHead,
+    limit: NumBytes,
+) -> BundleResult<()> {
+    write_atom_head(output, head).whatever("unable to buffer STLV atom")?;
+    if output.byte_len() > limit {
+        return Err(BundleError::Limit.report(format!("STLV atoms exceed the {limit} limit")));
+    }
+    Ok(())
+}
+
 /// Skip atoms until reaching a segment start with the given tag.
 #[track_caller]
 pub(crate) fn skip_until_start(source: &mut dyn StlvRead, tag: Tag) -> BundleResult<AtomHead> {
+    read_until_start(source, tag, None)
+}
+
+/// Read atoms until reaching a segment start with the given tag.
+///
+/// Appends the optional atoms before it to `unknown` if given, instead of skipping them.
+pub(crate) fn read_until_start(
+    source: &mut dyn StlvRead,
+    tag: Tag,
+    mut unknown: Option<&mut Vec<u8>>,
+) -> BundleResult<AtomHead> {
     loop {
         let head = expect_atom_head(source)?;
         if head.is_start() && head.tag() == tag {
             break Ok(head);
         }
-        if tags::is_required(head.tag()) {
-            bail!("found unexpected required tag {}", head.tag());
-        }
-        skip(source, head)?;
+        skip_optional(source, head, unknown.as_deref_mut())?;
+    }
+}
+
+/// Skip an optional atom, or append it to `unknown` if given.
+///
+/// Fails for a required atom, and if `unknown` would grow beyond the size limit of a
+/// bundle header.
+fn skip_optional(
+    source: &mut dyn StlvRead,
+    head: AtomHead,
+    unknown: Option<&mut Vec<u8>>,
+) -> BundleResult<()> {
+    if tags::is_required(head.tag()) {
+        bail!("found unexpected required tag {}", head.tag());
+    }
+    match unknown {
+        Some(unknown) => read_into_vec(source, unknown, head, BUNDLE_HEADER_SIZE_LIMIT),
+        None => skip(source, head),
     }
 }
 
@@ -809,6 +874,7 @@ mod tests {
     use super::BundleReader;
     use super::BundleSource;
     use super::CompressionFormat;
+    use super::read_into_vec;
     use super::uncompress_bytes;
     use super::uncompress_bytes_with_limit;
     use super::validate_block_metadata_lengths;
@@ -828,6 +894,28 @@ mod tests {
     }
 
     /// Resource limits apply while reading signature metadata, before CMS decoding.
+    /// Verifies that buffered segments count towards the limit with every atom, so that
+    /// empty segments cannot grow the buffer without bound.
+    #[test]
+    fn buffered_segments_are_bounded_by_their_atoms() {
+        let mut flood = Vec::new();
+        for _ in 0..10_000 {
+            write_segment_start(&mut flood, tags::BUNDLE_HEADER).unwrap();
+            write_segment_end(&mut flood, tags::BUNDLE_HEADER).unwrap();
+        }
+        write_segment_end(&mut flood, tags::BUNDLE).unwrap();
+        let mut output = Vec::new();
+        let error = read_into_vec(
+            &mut flood.as_slice(),
+            &mut output,
+            AtomHead::Start { tag: tags::BUNDLE },
+            NumBytes::kibibytes(1),
+        )
+        .unwrap_err();
+        assert!(matches!(error.error(), BundleError::Limit), "{error:?}");
+        assert!(output.len() <= 1024 + 16);
+    }
+
     #[test]
     fn signature_metadata_resource_limits() {
         for (count, size, accepted) in [

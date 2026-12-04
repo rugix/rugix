@@ -1,7 +1,7 @@
 //! Bundle manifest types, Compose image contracts, and manifest validation.
 //!
 //! Reexports the generated manifest types and [`compose`] image options and metadata.
-//! [`validate_manifest_paths`] checks manifest paths and app names before use.
+//! [`validate_manifest`] checks manifest paths, app names, and app deliveries before use.
 
 use crate::BundleResult;
 use reportify::ResultExt;
@@ -100,7 +100,7 @@ pub fn validate_app_name(name: &str) -> BundleResult<()> {
 /// App payloads must all name the same app. Rugix Ctrl installs an app bundle as one
 /// generation of one app, so a manifest naming several apps has no valid installation.
 /// Stored app files cannot carry a file mode.
-pub fn validate_manifest_paths(manifest: &BundleManifest) -> BundleResult<()> {
+pub fn validate_manifest(manifest: &BundleManifest) -> BundleResult<()> {
     let mut declared_app: Option<&str> = None;
     for (payload_idx, payload) in manifest.payloads.iter().enumerate() {
         ValidatedRelativePath::new(payload.filename.clone())
@@ -146,7 +146,7 @@ mod tests {
     use super::Payload;
     use super::SlotDeliveryConfig;
     use super::UpdateType;
-    use super::validate_manifest_paths;
+    use super::validate_manifest;
 
     fn slot_payload(filename: &str) -> Payload {
         Payload::new(
@@ -158,12 +158,12 @@ mod tests {
     #[test]
     fn manifest_payload_paths_are_confined() {
         let valid = BundleManifest::new(UpdateType::Full, vec![slot_payload("system.img")].into());
-        assert!(validate_manifest_paths(&valid).is_ok());
+        assert!(validate_manifest(&valid).is_ok());
 
         for filename in ["../outside", "/absolute", "directory/./file", "C:\\file"] {
             let manifest =
                 BundleManifest::new(UpdateType::Full, vec![slot_payload(filename)].into());
-            assert!(validate_manifest_paths(&manifest).is_err(), "{filename:?}");
+            assert!(validate_manifest(&manifest).is_err(), "{filename:?}");
         }
 
         let app_file = Payload::new(
@@ -174,7 +174,7 @@ mod tests {
             "payload".to_owned(),
         );
         assert!(
-            validate_manifest_paths(&BundleManifest::new(
+            validate_manifest(&BundleManifest::new(
                 UpdateType::Full,
                 vec![app_file].into()
             ))
@@ -196,13 +196,13 @@ mod tests {
             UpdateType::Full,
             vec![archive("example"), archive("example")].into(),
         );
-        assert!(validate_manifest_paths(&single).is_ok());
+        assert!(validate_manifest(&single).is_ok());
 
         let several = BundleManifest::new(
             UpdateType::Full,
             vec![archive("first"), archive("second")].into(),
         );
-        let error = validate_manifest_paths(&several).unwrap_err();
+        let error = validate_manifest(&several).unwrap_err();
         assert!(format!("{error:?}").contains("more than one app"));
 
         // Slot payloads alongside an app payload are rejected on the device rather
@@ -211,6 +211,6 @@ mod tests {
             UpdateType::Full,
             vec![slot_payload("system.img"), archive("example")].into(),
         );
-        assert!(validate_manifest_paths(&mixed).is_ok());
+        assert!(validate_manifest(&mixed).is_ok());
     }
 }

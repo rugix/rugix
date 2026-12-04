@@ -110,7 +110,7 @@ pub type BundleResult<T> = Result<T, Report<BundleError>>;
 
 pub(crate) const BUNDLE_HEADER_SIZE_LIMIT: NumBytes = NumBytes::kibibytes(128);
 // We need a large limit here as the payload header may contain a block index.
-const PAYLOAD_HEADER_SIZE_LIMIT: NumBytes = NumBytes::mebibytes(32);
+pub(crate) const PAYLOAD_HEADER_SIZE_LIMIT: NumBytes = NumBytes::mebibytes(32);
 
 /// Smallest limit for the size of an encoded or decoded payload block.
 ///
@@ -139,7 +139,7 @@ pub fn bundle_hash(bundle: &Path) -> BundleResult<HashDigest> {
     let mut source = SeekReader::new(bundle_file)?;
     let _ = expect_start(&mut source, format::tags::BUNDLE)?;
     let mut header_bytes = Vec::new();
-    let start = expect_start(&mut source, format::tags::BUNDLE_HEADER)?;
+    let start = reader::skip_until_start(&mut source, format::tags::BUNDLE_HEADER)?;
     read_into_vec(
         &mut source,
         &mut header_bytes,

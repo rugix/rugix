@@ -37,6 +37,7 @@ use super::BundleKind;
 use super::HashWriter;
 use super::enforce_bundle_component_policy;
 use super::require_compatible_components;
+use super::require_streamable;
 use super::run_compatibility_check;
 use crate::apps::files::GenerationFiles;
 use crate::apps::manager::AppManager;
@@ -456,6 +457,7 @@ fn apply_xdelta<W: Write + Send>(
     output: &mut W,
     block_provider: Option<&dyn StoredBlockProvider>,
 ) -> CtrlResult<()> {
+    require_streamable(&payload)?;
     let (mut patch_reader, patch_writer) =
         std::io::pipe().whatever("unable to create pipe for delta payload")?;
     let mut progress = |_source: &_| {};

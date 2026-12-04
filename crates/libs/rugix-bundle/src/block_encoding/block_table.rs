@@ -38,27 +38,25 @@ impl BlockTable {
 
     /// Insert a block of `index`, returning whether a block with its hash was absent.
     pub fn insert_raw(&mut self, index: &RawBlockIndex, block: BlockId) -> bool {
-        let block_hash = self.hasher.hash_one(index.block_hash(block));
-        match self.table.entry(
-            block_hash,
-            |other| index.block_hash(block) == index.block_hash(*other),
-            |other| self.hasher.hash_one(index.block_hash(*other)),
-        ) {
-            hash_table::Entry::Occupied(_) => false,
-            hash_table::Entry::Vacant(entry) => {
-                entry.insert(block);
-                true
-            }
-        }
+        self.insert_with(block, |block| index.block_hash(block))
     }
 
-    /// Insert a block into the table.
+    /// Insert a block of `index`, returning whether a block with its hash was absent.
     pub fn insert(&mut self, index: &BlockIndex, block: BlockId) -> bool {
-        let block_hash = self.hasher.hash_one(index.block_hash(block));
+        self.insert_with(block, |block| index.block_hash(block))
+    }
+
+    /// Insert a block whose hash `block_hash` returns.
+    fn insert_with<'i>(
+        &mut self,
+        block: BlockId,
+        block_hash: impl Fn(BlockId) -> &'i [u8],
+    ) -> bool {
+        let hash = self.hasher.hash_one(block_hash(block));
         match self.table.entry(
-            block_hash,
-            |other| index.block_hash(block) == index.block_hash(*other),
-            |other| self.hasher.hash_one(index.block_hash(*other)),
+            hash,
+            |other| block_hash(block) == block_hash(*other),
+            |other| self.hasher.hash_one(block_hash(*other)),
         ) {
             hash_table::Entry::Occupied(_) => false,
             hash_table::Entry::Vacant(entry) => {

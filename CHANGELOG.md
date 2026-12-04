@@ -41,6 +41,20 @@
   remaining ref names a missing object. Previously, it deleted the chunks of that
   ref.
 
+- Rugix Bundler rejects deduplication for `execute` deliveries and delta-encoded
+  payloads, which devices stream into a handler or a patch decoder. Rugix Ctrl refuses
+  such a payload with repeated blocks before it starts the handler or the decoder.
+  Previously, the update failed once the first repeated block arrived.
+
+- Rugix Bundler refuses to create bundles whose payload metadata exceeds what Rugix
+  Ctrl reads, and fails if a payload file changes while it is packed. Previously, it
+  created bundles that devices reject.
+
+- `rugix-bundler signatures add` keeps bundle metadata that it does not know.
+
+- Rugix Ctrl reports a corrupt block index as an error instead of aborting, and
+  rejects bundles with malformed length fields.
+
 - Sizes in configuration files parse exactly. Previously, `1.05MiB` was read as
   1.5 MiB, and `0` and sizes below one unit, such as `0.5MiB`, were rejected.
 

@@ -17,9 +17,11 @@ use super::stlv::read_atom_head;
 ///
 /// To prevent streams with excessively large values or structures from leading to
 /// out-of-memory issues or overflowing the stack, each decoder has limits for the depth
-/// of data structures and the maximal number of bytes it is willing to decode. If you
-/// decode multiple data structures with the same decoder, the size limit is _not_ reset,
-/// i.e., all structures count towards the same limit.
+/// of data structures and the maximal number of bytes it is willing to decode. Every
+/// atom counts towards the size limit with its head and value when its head is read, so
+/// skipped values count as well. If you decode multiple data structures with the same
+/// decoder, the size limit is _not_ reset, i.e., all structures count towards the same
+/// limit.
 ///
 /// This could probably be improved to get better compile-time guarantees.
 pub struct Decoder<S> {
@@ -42,13 +44,6 @@ impl<S: StlvRead> Decoder<S> {
             remaining_bytes: max_size,
             value_length: None,
         }
-    }
-
-    /// Construct a new decoder from the provided source with default limits.
-    ///
-    /// The default depth limit is `32` and the default size limit is `64KiB`.
-    pub fn with_default_limits(source: S) -> Self {
-        Self::new(source, 32, NumBytes::kibibytes(64))
     }
 
     /// Convert back into source.
@@ -95,13 +90,13 @@ impl<S: StlvRead> Decoder<S> {
             .value_length
             .take()
             .ok_or_else(|| reportify::whatever!("no current value to read"))?;
-        self.check_and_subtract_size(length)?;
-        let mut buffer = vec![
-            0;
-            usize::try_from(length.get()).map_err(|_| reportify::whatever!(
-                "value length does not fit into memory"
-            ))?
-        ];
+        let length = usize::try_from(length.get())
+            .map_err(|_| reportify::whatever!("value length does not fit into memory"))?;
+        let mut buffer = Vec::new();
+        buffer
+            .try_reserve_exact(length)
+            .map_err(|_| reportify::whatever!("unable to allocate {length} bytes for value"))?;
+        buffer.resize(length, 0);
         self.source.read_exact(&mut buffer)?;
         Ok(buffer)
     }
@@ -112,7 +107,6 @@ impl<S: StlvRead> Decoder<S> {
             .value_length
             .take()
             .ok_or_else(|| reportify::whatever!("no current value to read"))?;
-        self.check_and_subtract_size(length)?;
         if N as u64 != length.get() {
             bail!("invalid value length, expected {N}");
         }
@@ -171,8 +165,7 @@ impl<S: StlvRead> Decoder<S> {
 
 /// Decode a value of the bundle format from bytes.
 pub fn decode_slice<T: Decode>(slice: &[u8]) -> BundleResult<T> {
-    let source = slice;
-    let mut decoder = Decoder::new(source, 32, NumBytes::new(u64::MAX));
+    let mut decoder = Decoder::new(slice, 32, NumBytes::new(slice.len() as u64));
     decoder.decode()
 }
 

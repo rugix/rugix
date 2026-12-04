@@ -1,7 +1,7 @@
 [bundle]
 name = "rugix_bundle"
 version = "1"
-description = "Sidex schema for Rugix Ctrl."
+description = "Sidex schemas of Rugix bundles."
 authors = ["Silitics GmbH <info@silitics.com>"]
 
 [backend.json-schema]

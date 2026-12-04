@@ -11,6 +11,7 @@ use reportify::bail;
 use reportify::whatever;
 use rugix_bundle::reader::BundleReader;
 use rugix_bundle::reader::BundleSource;
+use rugix_bundle::reader::PayloadReader;
 use rugix_bundle::reader::PayloadTarget;
 use rugix_bundle::reader::ReaderOptions;
 use rugix_bundle::signature::SignatureCheck;
@@ -402,6 +403,25 @@ impl<W: Write> Write for HashWriter<W> {
     fn flush(&mut self) -> io::Result<()> {
         self.writer.flush()
     }
+}
+
+/// Fail if the payload needs a target that reads earlier blocks back.
+///
+/// Handlers and patch decoders act on their input as it arrives and cannot provide
+/// earlier blocks again. Checking before starting them keeps them from acting on part of
+/// a payload.
+fn require_streamable(payload: &PayloadReader<'_>) -> CtrlResult<()> {
+    if payload
+        .reads_back_blocks()
+        .whatever("unable to read block metadata of payload")?
+    {
+        bail!(
+            "payload {} repeats deduplicated blocks, which cannot be streamed into a handler \
+            or a delta update",
+            payload.idx()
+        );
+    }
+    Ok(())
 }
 
 #[derive(Debug)]

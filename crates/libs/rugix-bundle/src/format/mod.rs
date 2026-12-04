@@ -163,14 +163,14 @@ impl Encode for HashDigest {
 }
 
 define_struct! {
-    /// Header of a payload.
+    /// Slot payload type: content installed into a slot.
     pub struct SlotPayloadType {
         pub slot[PAYLOAD_TYPE_SLOT_SLOT]: String,
     }
 }
 
 define_struct! {
-    /// Header of a payload.
+    /// Execute payload type: content streamed into an update handler.
     pub struct ExecutePayloadType {
         pub handler[PAYLOAD_TYPE_EXECUTE_HANDLER]: Vec<String>,
     }
@@ -241,10 +241,6 @@ define_struct! {
         pub block_hashes[BLOCK_INDEX_BLOCK_HASHES]: Bytes,
         pub block_sizes[BLOCK_INDEX_BLOCK_SIZES]: Bytes,
     }
-}
-
-define_struct! {
-    pub struct XzCompression {}
 }
 
 define_struct! {

@@ -30,7 +30,7 @@ pub fn unpack(src: &Path, dst: &Path) -> BundleResult<()> {
     };
     let manifest = serde_json::from_str::<BundleManifest>(manifest)
         .whatever("unable to parse embedded bundle manifest")?;
-    rugix_bundle::manifest::validate_manifest_paths(&manifest)?;
+    rugix_bundle::manifest::validate_manifest(&manifest)?;
     std::fs::write(
         dst.join("rugix-bundle.toml"),
         toml::to_string_pretty(&manifest).whatever("unable to serialize bundle manifest")?,

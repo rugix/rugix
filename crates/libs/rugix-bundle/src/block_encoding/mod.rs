@@ -13,11 +13,14 @@ use byte_calc::ByteLen;
 use byte_calc::NumBytes;
 use reportify::ResultExt;
 use reportify::bail;
+use si_crypto_hashes::HashAlgorithm;
+use si_crypto_hashes::HashDigest;
 use tracing::debug;
 use tracing::trace;
 
 use crate::BundleError;
 use crate::BundleResult;
+use crate::PAYLOAD_HEADER_SIZE_LIMIT;
 use crate::block_size_limit;
 use crate::format;
 use crate::format::Bytes;
@@ -27,22 +30,35 @@ use crate::manifest::{self};
 pub mod block_index;
 pub(crate) mod block_table;
 
-/// Encode a payload file.
+/// Encode a payload file into `payload_data`.
+///
+/// Returns the block encoding and the hash of the payload with `hash_algorithm`. Fails if
+/// the payload file changes while it is encoded, so that the hash always matches the
+/// encoded blocks.
 pub fn encode_payload_file(
     block_encoding: &BlockEncoding,
     payload_file: &Path,
     payload_data: &Path,
-) -> BundleResult<format::BlockEncoding> {
-    encode_payload_file_with(block_encoding, payload_file, payload_data, || Ok(()))
+    hash_algorithm: HashAlgorithm,
+) -> BundleResult<(format::BlockEncoding, HashDigest)> {
+    encode_payload_file_with(
+        block_encoding,
+        payload_file,
+        payload_data,
+        hash_algorithm,
+        || Ok(()),
+    )
 }
 
 fn encode_payload_file_with(
     block_encoding: &BlockEncoding,
     payload_file: &Path,
     payload_data: &Path,
+    hash_algorithm: HashAlgorithm,
     before_encoding: impl FnOnce() -> BundleResult<()>,
-) -> BundleResult<format::BlockEncoding> {
-    let block_index = index_for_block_encoding(block_encoding, payload_file)?;
+) -> BundleResult<(format::BlockEncoding, HashDigest)> {
+    let (block_index, payload_hash) =
+        index_for_block_encoding(block_encoding, payload_file, hash_algorithm)?;
     before_encoding()?;
     let mut block_table = BlockTable::new();
     let mut block_sizes = Vec::new();
@@ -92,6 +108,15 @@ fn encode_payload_file_with(
                         payload_file
                             .read_exact(&mut block_data)
                             .whatever("unable to read payload block")?;
+                        if block_index
+                            .config()
+                            .hash_algorithm
+                            .hash(&block_data)
+                            .as_bytes()
+                            != entry.hash
+                        {
+                            bail!("payload file changed while it was encoded");
+                        }
                         let encoded = match &block_encoding.compression {
                             Some(manifest::Compression::Xz(compression)) => {
                                 crate::compression::compress(
@@ -176,7 +201,7 @@ fn encode_payload_file_with(
     let is_fixed_size_chunker = block_index.config().chunker.is_fixed();
     let is_compressed = block_encoding.compression.is_some();
     let include_sizes = !is_fixed_size_chunker || is_compressed;
-    Ok(format::BlockEncoding {
+    let encoding = format::BlockEncoding {
         hash_algorithm: block_index.config().hash_algorithm,
         deduplicated: deduplicate,
         compression: block_encoding
@@ -204,10 +229,20 @@ fn encode_payload_file_with(
         } else {
             None
         },
-    })
+    };
+    Ok((encoding, payload_hash))
 }
 
+/// Compress block metadata, which readers accept up to [`PAYLOAD_HEADER_SIZE_LIMIT`]
+/// both compressed and uncompressed.
 fn compress_bytes(block_encoding: &BlockEncoding, bytes: &[u8]) -> BundleResult<Vec<u8>> {
+    if bytes.len() as u64 > PAYLOAD_HEADER_SIZE_LIMIT.get() {
+        return Err(BundleError::Limit.report(format!(
+            "block metadata of {} bytes exceeds the {PAYLOAD_HEADER_SIZE_LIMIT} limit, use \
+            larger blocks",
+            bytes.len()
+        )));
+    }
     match &block_encoding.compression {
         Some(manifest::Compression::Xz(compression)) => {
             crate::compression::compress(compression.level.unwrap_or(6), bytes)
@@ -219,9 +254,32 @@ fn compress_bytes(block_encoding: &BlockEncoding, bytes: &[u8]) -> BundleResult<
 
 #[cfg(test)]
 mod tests {
+    use super::compress_bytes;
     use super::encode_payload_file_with;
+    use crate::PAYLOAD_HEADER_SIZE_LIMIT;
     use crate::manifest::BlockEncoding;
     use rugix_chunker::ChunkerAlgorithm;
+    use si_crypto_hashes::HashAlgorithm;
+
+    const SHA256: HashAlgorithm = HashAlgorithm::Sha256;
+
+    /// Verifies that a payload changed between indexing and encoding is rejected, so
+    /// that a bundle never contains blocks that disagree with its payload hash.
+    #[test]
+    fn payload_changes_during_encoding_are_rejected() {
+        let tempdir = tempfile::tempdir().unwrap();
+        let payload = tempdir.path().join("payload");
+        let encoded = tempdir.path().join("encoded");
+        std::fs::write(&payload, vec![0x5a; 8192]).unwrap();
+        let encoding = BlockEncoding::new(ChunkerAlgorithm::Fixed { block_size_kib: 4 });
+
+        let result = encode_payload_file_with(&encoding, &payload, &encoded, SHA256, || {
+            std::fs::write(&payload, vec![0xa5; 8192]).unwrap();
+            Ok(())
+        });
+
+        assert!(result.is_err());
+    }
 
     #[test]
     fn payload_truncation_during_parallel_encoding_returns_an_error() {
@@ -231,7 +289,7 @@ mod tests {
         std::fs::write(&payload, vec![0x5a; 8192]).unwrap();
         let encoding = BlockEncoding::new(ChunkerAlgorithm::Fixed { block_size_kib: 4 });
 
-        let result = encode_payload_file_with(&encoding, &payload, &encoded, || {
+        let result = encode_payload_file_with(&encoding, &payload, &encoded, SHA256, || {
             std::fs::OpenOptions::new()
                 .write(true)
                 .open(&payload)
@@ -242,5 +300,14 @@ mod tests {
         });
 
         assert!(result.is_err());
+    }
+
+    /// Verifies that packing rejects block metadata that readers would reject.
+    #[test]
+    fn block_metadata_above_the_reader_limit_is_rejected() {
+        let encoding = BlockEncoding::new(ChunkerAlgorithm::Fixed { block_size_kib: 4 });
+        let limit = PAYLOAD_HEADER_SIZE_LIMIT.get() as usize;
+        assert!(compress_bytes(&encoding, &vec![0; limit]).is_ok());
+        assert!(compress_bytes(&encoding, &vec![0; limit + 1]).is_err());
     }
 }

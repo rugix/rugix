@@ -34,6 +34,7 @@ use super::SystemRebootMode;
 use super::enforce_bundle_component_policy;
 use super::report_compatibility_skip;
 use super::require_compatible_components;
+use super::require_streamable;
 use super::run_compatibility_check;
 use crate::error::CtrlResult;
 use crate::hooks::HooksLoader;
@@ -179,6 +180,7 @@ pub(crate) fn install_payloads(
                     bail!("execute delivery disappeared after preflight");
                 };
                 info!("executing update payload {}", payload.idx());
+                require_streamable(&payload)?;
                 let target = CustomTarget::new(
                     type_execute
                         .handler
@@ -290,6 +292,7 @@ fn decode_full_payload<F: FnMut(&BundleProgress)>(
             payload.decode_into(open_slot_target(slot)?, provider, progress)
         }
         SlotKind::Custom { handler } => {
+            require_streamable(&payload)?;
             let target = CustomTarget::new(handler.iter().map(|argument| argument.as_str()))?;
             payload.decode_into(target, provider, progress)
         }
@@ -309,6 +312,7 @@ fn decode_delta_payload<F: FnMut(&BundleProgress)>(
     if delta_encoding.inputs.len() != 1 {
         bail!("unsupported number of delta encoding inputs");
     }
+    require_streamable(&payload)?;
     let source = find_delta_source(system, &delta_encoding.inputs[0])?;
     match delta_encoding.format {
         rugix_bundle::manifest::DeltaEncodingFormat::Xdelta => {}
