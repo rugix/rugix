@@ -98,21 +98,31 @@ impl BlockProvider {
         indices: &[StoredBlockIndex],
         data_file: PathBuf,
     ) -> CtrlResult<()> {
-        for index in indices {
-            if index.hash_algorithm != self.hash_algorithm {
+        for stored in indices {
+            if stored.hash_algorithm != self.hash_algorithm {
                 continue;
             }
-            if index.chunker_algorithm != self.chunker_algorithm {
+            if stored.chunker_algorithm != self.chunker_algorithm {
                 continue;
             }
-            let bytes = std::fs::read(&index.index_file).whatever("unable to read index file")?;
+            let bytes = std::fs::read(&stored.index_file).whatever("unable to read index file")?;
             let index = match BlockIndex::decode(&bytes) {
                 Ok(index) => index,
                 Err(error) => {
-                    warn!(path = ?index.index_file, "ignoring invalid block index: {error:#}");
+                    warn!(path = ?stored.index_file, "ignoring invalid block index: {error:#}");
                     continue;
                 }
             };
+            let config = index.config();
+            if config.hash_algorithm != self.hash_algorithm
+                || config.chunker != self.chunker_algorithm
+            {
+                warn!(
+                    path = ?stored.index_file,
+                    "ignoring block index whose algorithms do not match its file name",
+                );
+                continue;
+            }
             let file_idx = self.files.len();
             self.files.push(data_file);
             let first_block_idx = self.dimensions.len();
@@ -431,12 +441,52 @@ mod tests {
     use rugix_bundle::block_encoding::block_index::BlockIndex;
     use rugix_bundle::block_encoding::block_index::BlockIndexConfig;
     use rugix_bundle::manifest::ChunkerAlgorithm;
+    use rugix_bundle::reader::StoredBlockProvider;
     use si_crypto_hashes::HashAlgorithm;
 
+    use super::BlockProvider;
+    use super::StoredBlockIndex;
     use super::compute_block_index;
     use super::ensure_index_in;
     use super::index_path;
     use super::store_index_in;
+
+    /// Verifies that only indices whose content matches their file name offer blocks.
+    #[test]
+    fn indices_with_other_algorithms_are_skipped() {
+        let tempdir = tempfile::tempdir().unwrap();
+        let data_file = tempdir.path().join("data.img");
+        std::fs::write(&data_file, vec![0x5a; 4096]).unwrap();
+        let chunker = ChunkerAlgorithm::Fixed { block_size_kib: 4 };
+        let write_index = |name: &str, hash_algorithm| {
+            let config = BlockIndexConfig {
+                chunker: chunker.clone(),
+                hash_algorithm,
+            };
+            let index_file = tempdir.path().join(name);
+            let index = compute_block_index(config, &data_file).unwrap();
+            std::fs::write(&index_file, index.encode()).unwrap();
+            StoredBlockIndex {
+                chunker_algorithm: chunker.clone(),
+                hash_algorithm: HashAlgorithm::Sha256,
+                index_file,
+            }
+        };
+        let mislabeled = write_index("mislabeled", HashAlgorithm::Sha512);
+        let matching = write_index("matching", HashAlgorithm::Sha256);
+        let block_hash = HashAlgorithm::Sha256.hash(&[0x5a; 4096]);
+
+        let mut provider = BlockProvider::new(chunker.clone(), HashAlgorithm::Sha256);
+        provider
+            .add_indices(std::slice::from_ref(&mislabeled), data_file.clone())
+            .unwrap();
+        assert!(provider.query(block_hash.as_bytes()).is_none());
+
+        provider
+            .add_indices(&[mislabeled, matching], data_file)
+            .unwrap();
+        assert!(provider.query(block_hash.as_bytes()).is_some());
+    }
 
     /// Verifies that an index delivered with a payload is stored without recomputation.
     #[test]

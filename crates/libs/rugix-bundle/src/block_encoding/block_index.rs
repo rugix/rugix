@@ -18,6 +18,8 @@ use si_crypto_hashes::Hasher;
 
 use crate::BundleResult;
 use crate::format;
+use crate::format::decode::Decode;
+use crate::format::decode::Decoder;
 use crate::format::encode::Encode;
 use crate::manifest::BlockEncoding;
 
@@ -174,10 +176,18 @@ impl BlockIndex {
     ///
     /// # Errors
     ///
-    /// Fails if `bytes` is not an encoded block index or the index does not have exactly
-    /// one hash and one size per block.
-    pub fn decode(bytes: &[u8]) -> BundleResult<Self> {
-        let raw: format::BlockIndex = format::decode::decode_slice(bytes)?;
+    /// Fails if `bytes` is not exactly one encoded block index or the index does not
+    /// have exactly one hash and one size per block.
+    pub fn decode(mut bytes: &[u8]) -> BundleResult<Self> {
+        let mut decoder = Decoder::new(&mut bytes, 32, NumBytes::new(u64::MAX));
+        let atom = decoder.next_atom_head()?;
+        if !atom.is_start() || atom.tag() != format::tags::BLOCK_INDEX {
+            bail!("expected a block index, found {atom:?}");
+        }
+        let raw = format::BlockIndex::decode(&mut decoder, atom)?;
+        if !bytes.is_empty() {
+            bail!("block index is followed by trailing bytes");
+        }
         let (sizes, rest) = raw.block_sizes.raw.as_chunks::<4>();
         if !rest.is_empty() {
             bail!("block index sizes must be 4 bytes each");
@@ -382,7 +392,10 @@ mod tests {
     use si_crypto_hashes::HashAlgorithm;
 
     use super::BlockIndex;
+    use super::BlockIndexBuilder;
     use super::BlockIndexConfig;
+    use crate::format;
+    use crate::format::encode::Encode;
 
     fn config() -> BlockIndexConfig {
         BlockIndexConfig {
@@ -411,6 +424,45 @@ mod tests {
         assert_eq!(last.hash, HashAlgorithm::Sha256.hash(b"b").as_bytes());
         assert!(decoded.get(2).is_none());
         assert_eq!(decoded.encode(), index.encode());
+    }
+
+    /// Index of 4196 bytes, `i % 251` for byte `i`, as encoded by Rugix before
+    /// [`BlockIndex::decode`] existed. Stores derive object IDs from these bytes, so the
+    /// encoding must not change.
+    const LEGACY_INDEX: &str = "1ae50c8e405cdf21b08766697865642d341d92a0808673686132353655e547d8\
+        c0d67c656e01756650d77717b0839985a056ec28ffe174601d690fc407a2ceffca188b48ae5fbe3bbaff\
+        d24c1b769740ee4747c7584d885788bd1cedd3dc0e98d54668c5ba8800001000000000641ae50c8e00";
+
+    fn legacy_index() -> Vec<u8> {
+        (0..LEGACY_INDEX.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&LEGACY_INDEX[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    /// Verifies that indices are encoded and decoded as by earlier Rugix versions.
+    #[test]
+    fn indices_keep_their_encoding() {
+        let payload: Vec<u8> = (0..4196u32).map(|i| (i % 251) as u8).collect();
+        let mut builder = BlockIndexBuilder::new(config()).unwrap();
+        builder.process(&payload);
+        assert_eq!(builder.finalize().encode(), legacy_index());
+        let decoded = BlockIndex::decode(&legacy_index()).unwrap();
+        assert_eq!(decoded.num_blocks(), 2);
+        assert_eq!(decoded.size(), NumBytes::new(4196));
+    }
+
+    /// Verifies that anything other than exactly one block index is rejected.
+    #[test]
+    fn other_segments_are_rejected() {
+        let raw: format::BlockIndex = format::decode::decode_slice(&legacy_index()).unwrap();
+        let mut other_tag = Vec::new();
+        raw.encode(&mut other_tag, format::tags::BUNDLE_HEADER)
+            .unwrap();
+        assert!(BlockIndex::decode(&other_tag).is_err());
+        let mut trailing = legacy_index();
+        trailing.push(0);
+        assert!(BlockIndex::decode(&trailing).is_err());
     }
 
     /// Verifies that indices without exactly one hash per size are rejected.
