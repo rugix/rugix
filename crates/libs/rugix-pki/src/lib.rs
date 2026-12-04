@@ -61,6 +61,7 @@ mod verify;
 pub use inspect::CmsInspection;
 pub use inspect::inspect_cms;
 pub use key_algorithm::KeyAlgorithm;
+pub use key_algorithm::UnknownKeyAlgorithmError;
 pub use sign::CmsSigner;
 pub use sign::CmsSignerBuilder;
 pub use sign::RsaHashAlgorithm;
@@ -73,6 +74,7 @@ use thiserror::Error;
 
 /// Errors that can occur during PKI operations.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum PkiError {
     /// Failed to parse PEM-encoded data.
     #[error("failed to parse PEM data: {0}")]
@@ -140,6 +142,7 @@ pub type PkiResult<T> = Result<T, PkiError>;
 
 /// Supported signature algorithms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SignatureAlgorithm {
     /// ECDSA with P-256 and SHA-256.
     EcdsaP256Sha256,

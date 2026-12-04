@@ -12,6 +12,7 @@ publish = false
 byte-calc.workspace = true
 serde.workspace = true
 sidex.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
 clap.workspace = true

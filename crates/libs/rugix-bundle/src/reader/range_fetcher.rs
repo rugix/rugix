@@ -50,10 +50,7 @@ impl RangeFetcher {
     pub(crate) fn read(&mut self, range: Range<u64>) -> BundleResult<Vec<u8>> {
         let mut output = Vec::new();
         output
-            .try_reserve_exact(
-                usize::try_from(range.end - range.start)
-                    .whatever("encoded block does not fit into memory")?,
-            )
+            .try_reserve_exact(super::encoded_block_size(&range)?)
             .whatever("unable to allocate encoded block")?;
         let mut position = range.start;
         while position < range.end {

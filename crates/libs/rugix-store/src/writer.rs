@@ -39,6 +39,9 @@ use crate::object::Object;
 /// stream is split with the writer's chunker. [`ObjectWriter::commit`] makes the
 /// file durable and names it with a ref. Dropping the writer without committing
 /// discards staged data.
+///
+/// After a failed write, the writer no longer knows which part of the content it
+/// holds. It then rejects further writes and refuses to commit.
 pub struct ObjectWriter {
     layout: Layout,
     staging: TempDir,
@@ -54,6 +57,8 @@ pub struct ObjectWriter {
     size: u64,
     /// Chunks staged by this writer, by hash.
     staged: HashMap<Vec<u8>, StagedChunk>,
+    /// Whether a write has failed.
+    failed: bool,
     // Fields are dropped in order, so the lock is released only after the staging
     // directory is removed, which garbage collection would otherwise race.
     _lock: StoreLock,
@@ -93,6 +98,7 @@ impl ObjectWriter {
             offsets: Vec::new(),
             size: 0,
             staged: HashMap::new(),
+            failed: false,
             _lock: lock,
         })
     }
@@ -102,6 +108,9 @@ impl ObjectWriter {
     /// Replaces an existing ref of the same name.
     #[tracing::instrument(level = "debug", skip(self), fields(name = %name))]
     pub fn commit(mut self, name: &RefName) -> StoreResult<ObjectId> {
+        if self.failed {
+            bail!("unable to commit object after a failed write");
+        }
         if !self.pending.is_empty() {
             self.add_pending_chunk()?;
         }
@@ -129,6 +138,16 @@ impl ObjectWriter {
         Ok(id)
     }
 
+    /// Run a write operation and remember whether it failed.
+    fn track_failure<T>(&mut self, op: impl FnOnce(&mut Self) -> StoreResult<T>) -> StoreResult<T> {
+        if self.failed {
+            bail!("unable to write to store after a failed write");
+        }
+        let result = op(self);
+        self.failed = result.is_err();
+        result
+    }
+
     /// Record the pending bytes of the stream as a chunk.
     fn add_pending_chunk(&mut self) -> StoreResult<()> {
         let data = std::mem::take(&mut self.pending);
@@ -144,14 +163,24 @@ impl ObjectWriter {
         compressed: Option<(CompressionFormat, &[u8])>,
     ) -> StoreResult<()> {
         let size = u32::try_from(data.len()).whatever("chunk is larger than 4 GiB")?;
+        if !self.staged.contains_key(hash) && self.layout.find_chunk(self.algorithm, hash).is_none()
+        {
+            self.stage_chunk(hash, data, compressed)?;
+        }
         self.hashes.extend_from_slice(hash);
         self.sizes.push(size);
         self.offsets.push(self.size);
         self.size += u64::from(size);
-        if self.staged.contains_key(hash) || self.layout.find_chunk(self.algorithm, hash).is_some()
-        {
-            return Ok(());
-        }
+        Ok(())
+    }
+
+    /// Write a chunk to the staging directory.
+    fn stage_chunk(
+        &mut self,
+        hash: &[u8],
+        data: &[u8],
+        compressed: Option<(CompressionFormat, &[u8])>,
+    ) -> StoreResult<()> {
         let (bytes, compression) = match compressed {
             Some((format, bytes))
                 if CHUNK_COMPRESSIONS.contains(&Some(format)) && bytes.len() < data.len() =>
@@ -190,6 +219,11 @@ impl ObjectWriter {
 
 impl Write for ObjectWriter {
     fn write(&mut self, mut bytes: &[u8]) -> io::Result<usize> {
+        if self.failed {
+            return Err(io::Error::other(
+                "unable to write to store after a failed write",
+            ));
+        }
         let written = bytes.len();
         while !bytes.is_empty() {
             let boundary = self.chunker.scan(bytes);
@@ -197,7 +231,7 @@ impl Write for ObjectWriter {
             self.pending.extend_from_slice(&bytes[..end]);
             bytes = &bytes[end..];
             if boundary.is_some() {
-                self.add_pending_chunk()
+                self.track_failure(Self::add_pending_chunk)
                     .map_err(|error| io::Error::other(format!("{error:?}")))?;
             }
         }
@@ -215,13 +249,15 @@ impl PayloadTarget for &mut ObjectWriter {
     }
 
     fn write_block(&mut self, block: &VerifiedBlock<'_>) -> BundleResult<()> {
-        self.add_chunk(
-            block.hash,
-            block.data,
-            block
-                .compressed
-                .map(|compressed| (compressed.format, compressed.bytes)),
-        )
+        self.track_failure(|writer| {
+            writer.add_chunk(
+                block.hash,
+                block.data,
+                block
+                    .compressed
+                    .map(|compressed| (compressed.format, compressed.bytes)),
+            )
+        })
         .whatever("unable to write block to store")
     }
 

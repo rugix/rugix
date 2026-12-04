@@ -382,4 +382,28 @@ mod tests {
         let mut data = Vec::new();
         assert!(store.open(&object).unwrap().read_to_end(&mut data).is_err());
     }
+
+    /// Verifies that a writer whose chunk could not be staged rejects further writes
+    /// and cannot publish an object missing that chunk.
+    #[test]
+    fn failed_writes_prevent_commit() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::new(directory.path().join("store"));
+        let mut writer = store
+            .writer(DEFAULT_CHUNKER, DEFAULT_HASH_ALGORITHM)
+            .unwrap();
+        let staging = fs::read_dir(directory.path().join("store/tmp"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        fs::remove_dir(&staging).unwrap();
+        assert!(writer.write_all(&random_bytes(5, 1024 * 1024)).is_err());
+        fs::create_dir(&staging).unwrap();
+
+        assert!(writer.write_all(b"more").is_err());
+        assert!(writer.commit(&name("file")).is_err());
+        assert!(store.resolve(&name("file")).unwrap().is_none());
+    }
 }

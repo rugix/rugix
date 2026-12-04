@@ -8,17 +8,10 @@ use crate::Chunker;
 pub mod errors {
     //! Error types.
 
-    /// Invalid hash digest.
-    #[derive(Debug)]
+    /// Error indicating invalid chunker options.
+    #[derive(Debug, thiserror::Error)]
+    #[error("{0}")]
     pub struct InvalidChunkerOptionsError(pub(crate) &'static str);
-
-    impl std::fmt::Display for InvalidChunkerOptionsError {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str(self.0)
-        }
-    }
-
-    impl std::error::Error for InvalidChunkerOptionsError {}
 }
 
 /// Default average chunk size (`64KiB`).
