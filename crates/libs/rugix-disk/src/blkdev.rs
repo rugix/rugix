@@ -13,6 +13,7 @@ use std::os::unix::fs::FileTypeExt;
 use std::path::Path;
 use std::path::PathBuf;
 
+use byte_calc::NumBytes;
 use nix::libc::dev_t;
 
 /// Block device.
@@ -86,15 +87,24 @@ impl BlockDevice {
     pub fn is_partition(&self) -> io::Result<Option<u32>> {
         let partition = self.sysfs_path()?.join("partition");
         if partition.exists() {
-            Ok(Some(
-                fs::read_to_string(&partition)?
-                    .trim()
-                    .parse()
-                    .expect("partition attribute must be a number"),
-            ))
+            Ok(Some(read_sysfs_number(&partition)?))
         } else {
             Ok(None)
         }
+    }
+
+    /// Start of the partition on its disk, if the device is a partition.
+    pub fn partition_start(&self) -> io::Result<Option<NumBytes>> {
+        let start = self.sysfs_path()?.join("start");
+        if !start.exists() {
+            return Ok(None);
+        }
+        // Sysfs reports partition offsets in 512-byte sectors, whatever the block size.
+        let sectors: u64 = read_sysfs_number(&start)?;
+        sectors
+            .checked_mul(512)
+            .map(|bytes| Some(NumBytes::new(bytes)))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "partition start overflows"))
     }
 
     /// Check whether the device is a whole disk, i.e., not a partition.
@@ -243,10 +253,10 @@ impl From<BlockDevice> for PathBuf {
 /// If the path does not exist, [`false`] is returned.
 pub fn is_block_device<P: AsRef<Path>>(path: P) -> io::Result<bool> {
     fn inner(path: &Path) -> io::Result<bool> {
-        if path.exists() {
-            Ok(path.metadata()?.file_type().is_block_device())
-        } else {
-            Ok(false)
+        match path.metadata() {
+            Ok(metadata) => Ok(metadata.file_type().is_block_device()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
         }
     }
     inner(path.as_ref())
@@ -296,11 +306,24 @@ fn sysfs_path_to_dev_path(path: &Path) -> io::Result<PathBuf> {
 
 /// Extract the Sysfs device name of a device from its path in `/sys`.
 fn sysfs_path_to_name(path: &Path) -> io::Result<String> {
-    Ok(path
-        .canonicalize()?
+    path.canonicalize()?
         .file_name()
-        .expect("there should be a filename according to the Sysfs specification")
-        .to_str()
-        .expect("device name should be valid UTF-8")
-        .to_owned())
+        .and_then(OsStr::to_str)
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{path:?} does not name a device with a UTF-8 name"),
+            )
+        })
+}
+
+/// Read a number from a sysfs attribute.
+fn read_sysfs_number<T: std::str::FromStr>(path: &Path) -> io::Result<T> {
+    fs::read_to_string(path)?.trim().parse().map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{path:?} does not contain a number"),
+        )
+    })
 }

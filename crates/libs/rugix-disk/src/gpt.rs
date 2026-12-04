@@ -11,7 +11,7 @@ use crate::ascii_numbers::{self};
 use crate::const_helpers::const_for;
 use byte_calc::NumBlocks;
 
-/// Number of blocks used by a GPT partition table.
+/// Number of 512-byte blocks used by a GPT header and the default partition-entry array.
 pub const GPT_TABLE_BLOCKS: NumBlocks = NumBlocks::new(33);
 
 /// Default number of entries in a GPT partition-entry array.
@@ -37,15 +37,17 @@ impl Guid {
 
     /// Create a random (version 4) GUID from random bytes.
     pub const fn from_random_bytes(mut bytes: [u8; 16]) -> Self {
-        // https://datatracker.ietf.org/doc/html/rfc4122#section-4.4
+        // https://datatracker.ietf.org/doc/html/rfc4122#section-4.4. The version is in the
+        // high nibble of `time_hi_and_version`, which is stored little-endian in bytes 6
+        // and 7.
         bytes[7] &= 0b0000_1111;
-        bytes[7] |= 0b0100_1111;
+        bytes[7] |= 0b0100_0000;
         bytes[8] &= 0b1011_1111;
         bytes[8] |= 0b1000_0000;
         Self { bytes }
     }
 
-    /// Create a GUID from the given bytes.
+    /// Create a GUID from its bytes in the mixed-endian order in which GPT stores it.
     pub const fn from_bytes(bytes: [u8; 16]) -> Self {
         Self { bytes }
     }
@@ -127,7 +129,7 @@ impl<'de> serde::Deserialize<'de> for Guid {
         Guid::from_hex_str(&string).map_err(|_| {
             <D::Error as serde::de::Error>::invalid_value(
                 serde::de::Unexpected::Str(&string),
-                &"a size",
+                &"a GUID",
             )
         })
     }
@@ -204,6 +206,15 @@ mod tests {
 
     use crate::ascii_numbers;
     use crate::gpt::Guid;
+
+    /// Verifies that random GUIDs set the version and variant and keep all other bits.
+    #[test]
+    fn random_guids_are_version_4() {
+        let ones = Guid::from_random_bytes([0xFF; 16]).to_hex_str(ascii_numbers::Case::Upper);
+        assert_eq!(ones.deref(), "FFFFFFFF-FFFF-4FFF-BFFF-FFFFFFFFFFFF");
+        let zeros = Guid::from_random_bytes([0; 16]).to_hex_str(ascii_numbers::Case::Upper);
+        assert_eq!(zeros.deref(), "00000000-0000-4000-8000-000000000000");
+    }
 
     #[test]
     fn test_guid_roundtrip() {

@@ -4,7 +4,7 @@ use std::fs::File;
 use std::io::Read;
 use std::io::Seek;
 use std::io::SeekFrom;
-use std::io::Write;
+use std::io::{self};
 use std::path::Path;
 
 use reportify::Report;
@@ -48,7 +48,6 @@ impl FsType {
         match ty {
             "vfat" | "fat" | "fat12" | "fat16" | "fat32" | "msdos" => FsType::Fat,
             "ext2" | "ext3" | "ext4" => FsType::Ext,
-            "" => FsType::Unknown("empty or unformatted".to_owned()),
             other => FsType::Unknown(other.to_owned()),
         }
     }
@@ -61,40 +60,31 @@ impl FsType {
 
 /// Extract a partition from a disk image to a separate file.
 ///
-/// This function reads the raw partition data from the disk image at the correct offset
-/// and writes it to the destination file.
+/// Fails if the image ends before the end of the partition.
 pub fn extract_partition(
     image_path: &Path,
     partition: &Partition,
     block_size: NumBytes,
     dst_path: &Path,
 ) -> Result<(), Report<DiskError>> {
-    let start_bytes = partition.start.get() * block_size.get();
-    let size_bytes = partition.size.get() * block_size.get();
-
+    let (Some(start), Some(size)) = (
+        partition.start.get().checked_mul(block_size.get()),
+        partition.size.get().checked_mul(block_size.get()),
+    ) else {
+        bail!("partition does not fit into a 64-bit byte offset");
+    };
     let mut src = File::open(image_path).whatever("unable to open disk image")?;
-    let mut dst = File::create(dst_path).whatever("unable to create partition file")?;
-
-    src.seek(SeekFrom::Start(start_bytes))
+    src.seek(SeekFrom::Start(start))
         .whatever("unable to seek in disk image")?;
-
-    const CHUNK_SIZE: usize = 4 * 1024 * 1024;
-    let mut buffer = vec![0u8; CHUNK_SIZE];
-    let mut remaining = size_bytes as usize;
-
-    while remaining > 0 {
-        let to_read = remaining.min(CHUNK_SIZE);
-        let bytes_read = src
-            .read(&mut buffer[..to_read])
-            .whatever("unable to read from disk image")?;
-        if bytes_read == 0 {
-            break;
-        }
-        dst.write_all(&buffer[..bytes_read])
-            .whatever("unable to write to partition file")?;
-        remaining -= bytes_read;
+    let mut dst = File::create(dst_path).whatever("unable to create partition file")?;
+    let copied = io::copy(&mut src.take(size), &mut dst)
+        .whatever("unable to copy partition from disk image")?;
+    if copied != size {
+        bail!(
+            "disk image ends {} bytes before the end of the partition",
+            size - copied
+        );
     }
-
     Ok(())
 }
 
@@ -147,27 +137,18 @@ pub fn extract_image_partitions(
             .ok_or_else(|| reportify::whatever!("partition {} not found in image", part_num))?;
 
         let part_image_path = temp_dir.join(format!("partition-{}.img", part_num));
-        extract_partition(image_path, partition, table.block_size, &part_image_path)?;
-
-        let fs_type = FsType::probe(&part_image_path)?;
-        if !fs_type.is_supported() {
-            // Clean up before bailing
-            std::fs::remove_file(&part_image_path).ok();
-            bail!(
-                "partition {} has unsupported filesystem type: {:?}",
-                part_num,
-                fs_type
-            );
-        }
-
-        extract_filesystem(&part_image_path, dst_dir, &fs_type)?;
-
-        info!(
-            "extracted partition {} ({:?}) to {:?}",
-            part_num, fs_type, dst_dir
-        );
-
+        let result = (|| {
+            extract_partition(image_path, partition, table.block_size, &part_image_path)?;
+            let fs_type = FsType::probe(&part_image_path)?;
+            if !fs_type.is_supported() {
+                bail!("partition {part_num} has an unsupported filesystem: {fs_type:?}");
+            }
+            extract_filesystem(&part_image_path, dst_dir, &fs_type)?;
+            info!("extracted partition {part_num} ({fs_type:?}) to {dst_dir:?}");
+            Ok(())
+        })();
         std::fs::remove_file(&part_image_path).ok();
+        result?;
     }
 
     Ok(table)

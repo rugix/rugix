@@ -35,14 +35,6 @@ impl InvalidDigit {
     }
 }
 
-/// Parse a decimal ASCII digit.
-pub const fn parse_ascii_decimal_digit(digit: u8, pos: usize) -> Result<u8, InvalidDigit> {
-    match digit {
-        b'0'..=b'9' => Ok(digit - b'0'),
-        _ => Err(InvalidDigit::InvalidByte { pos }),
-    }
-}
-
 /// Parse a hexadecimal ASCII digit.
 pub const fn parse_ascii_hex_digit(
     hex: u8,

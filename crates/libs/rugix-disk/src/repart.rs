@@ -4,6 +4,7 @@ use byte_calc::NumBlocks;
 use byte_calc::NumBytes;
 use reportify::Report;
 use reportify::bail;
+use reportify::whatever;
 use serde::Deserialize;
 use tracing::debug;
 
@@ -40,8 +41,9 @@ pub struct SchemaPartition {
 
 /// Repartition the given table based on the provided schema.
 ///
-/// Currently, the algorithm is very simple and matches up partitions based on their
-/// index in the schema and partition table.
+/// Matches up partitions by their index in the schema and the table. Existing partitions
+/// keep their start and type and only grow, and missing partitions are added at the end.
+/// Returns the new table, or `None` if the table already matches the schema.
 pub fn repart(
     old_table: &PartitionTable,
     schema: &PartitionSchema,
@@ -90,15 +92,24 @@ pub fn repart(
             start = start.align_ceil(align);
         }
         // Compute available space.
-        let available = if ty.is_extended() {
-            // We need to add one block as the last block is still usable.
-            last_usable - start + NumBlocks::new(1)
-        } else if let Some(old_next) = old_next {
-            if in_extended {
-                // We need to account for the EBR.
-                (old_next.start - start - NumBlocks::new(63)).align_floor(align)
+        let available = if let Some(old_next) = old_next.filter(|_| !ty.is_extended()) {
+            // We need to account for the EBR in extended partitions.
+            let reserved = if in_extended {
+                NumBlocks::new(63)
             } else {
-                old_next.start - start
+                NumBlocks::ZERO
+            };
+            let Some(available) = old_next
+                .start
+                .checked_sub(start)
+                .and_then(|available| available.checked_sub(reserved))
+            else {
+                bail!("partition {} overlaps the next partition", idx + 1);
+            };
+            if in_extended {
+                available.align_floor(align)
+            } else {
+                available
             }
         } else {
             if start >= last_usable {
@@ -125,7 +136,8 @@ pub fn repart(
         } else {
             has_changed = true;
             new_table.partitions.push(Partition {
-                number: (idx + 1) as u8,
+                number: u8::try_from(idx + 1)
+                    .map_err(|_| whatever!("schema has more than 255 partitions"))?,
                 start,
                 size,
                 ty,
@@ -157,12 +169,9 @@ pub fn repart(
 
 /// Perform a sanity check of the new partition table.
 ///
-/// The conditions checked here should always be ensured by the repartitioning algorithm.
-/// Nevertheless, we check it them here explicitly to catch bugs that otherwise would mess
-/// up the partition table leading to potential data loss.
-///
-/// Arguably the checks here should panic as they correspond to internal invariants. We
-/// return errors instead such that they are handled gracefully.
+/// The repartitioning algorithm should always ensure these conditions. Checking them
+/// catches bugs before they corrupt the partition table and lose data. Violations are
+/// errors rather than panics, so that callers can handle them gracefully.
 fn check_new_table(
     old_table: &PartitionTable,
     new_table: &PartitionTable,
@@ -170,32 +179,32 @@ fn check_new_table(
     // We first validate the new table ensuring that no partitions overlap.
     new_table.validate()?;
     if old_table.disk_id != new_table.disk_id {
-        bail!("BUG: Partition table id must not be changed.");
+        bail!("bug in repartitioning: partition table id must not be changed");
     }
     if old_table.ty() != new_table.ty() {
-        bail!("BUG: Types of old and new partition table must be the same.");
+        bail!("bug in repartitioning: types of old and new partition table must be the same");
     }
     if old_table.partitions.len() > new_table.partitions.len() {
-        bail!("BUG: Partitions must not be deleted.");
+        bail!("bug in repartitioning: partitions must not be deleted");
     }
     for (old, new) in old_table.partitions.iter().zip(new_table.partitions.iter()) {
         if old.ty != new.ty {
-            bail!("BUG: Types of old and new partition must be the same.");
+            bail!("bug in repartitioning: types of old and new partition must be the same");
         }
         if old.start != new.start {
-            bail!("BUG: Old and new partition must start at the same offset.");
+            bail!("bug in repartitioning: old and new partition must start at the same offset");
         }
         if old.size > new.size {
-            bail!("BUG: New partition must not be smaller than old partition.");
+            bail!("bug in repartitioning: new partition must not be smaller than old partition");
         }
         if old.gpt_id != new.gpt_id {
-            bail!("BUG: GPT UUID of partition must not be changed.");
+            bail!("bug in repartitioning: GPT UUID of partition must not be changed");
         }
         if old.gpt_attrs != new.gpt_attrs {
-            bail!("BUG: GPT attributes of partition must not be changed.");
+            bail!("bug in repartitioning: GPT attributes of partition must not be changed");
         }
         if old.bootable != new.bootable {
-            bail!("BUG: Bootable flag of partition must not be changed.");
+            bail!("bug in repartitioning: bootable flag of partition must not be changed");
         }
     }
     Ok(())

@@ -143,7 +143,8 @@ mod tests {
     fn test_repart_mbr() {
         let mut old_table = PartitionTable::new(
             DiskId::Mbr(MbrId::new(0x123456)),
-            NumBlocks::new(6 * 1024 * 1024 * 1024),
+            // 16 GiB in 512-byte blocks, within the 2 TiB that MBR can address.
+            NumBlocks::new(32 * 1024 * 1024),
         );
         for (number, (start, size)) in [(2048, 524288), (526336, 262144), (788480, 26144)]
             .into_iter()

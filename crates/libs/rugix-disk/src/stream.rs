@@ -21,6 +21,10 @@ const BUFFER_SIZE: usize = 16 * SECTOR_SIZE;
 const BUFFER_SIZE_U64: u64 = BUFFER_SIZE as u64;
 
 /// An image which is being streamed.
+///
+/// Supports MBR partition tables, including logical partitions, and GPT partition tables
+/// with at most 128 entries of 128 bytes, assuming 512-byte sectors. Partitions are read
+/// in the order of their start sectors.
 pub struct ImgStream<R> {
     /// The inner reader.
     reader: R,
@@ -59,7 +63,7 @@ impl<R: Read> ImgStream<R> {
             }
             this.pending.push_back(entry);
         }
-        // If there is just one partition
+        // A GPT disk has a single protective MBR entry.
         if this.pending.len() == 1 && this.pending[0].is_gpt_protective_mbr() {
             this.pending.clear();
             this.read_next_sector()?;
@@ -73,6 +77,14 @@ impl<R: Read> ImgStream<R> {
             let entry_size = u32::from_le_bytes(this.buffer[84..84 + 4].try_into().unwrap());
             if entry_size != 128 {
                 return Err(ImgStreamError::Invalid("invalid GPT entry size"));
+            }
+            // The header is at LBA 1, so the reader is at LBA 2 now.
+            let entries_lba = u64::from_le_bytes(this.buffer[72..72 + 8].try_into().unwrap());
+            if entries_lba < 2 {
+                return Err(ImgStreamError::Invalid("invalid GPT partition entry LBA"));
+            }
+            for _ in 2..entries_lba {
+                this.read_next_sector()?;
             }
             let num_sectors = num_partitions.div_ceil(4);
             let mut entries = Vec::new();
@@ -205,6 +217,12 @@ impl<R: Read> Read for PartitionStream<'_, R> {
             buf = &mut buf[..self.remaining as usize];
         }
         let size = self.stream.reader.read(buf)?;
+        if size == 0 && !buf.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "image ends before the end of the partition",
+            ));
+        }
         self.remaining -= size as u64;
         self.stream.position += size as u64;
         Ok(size)
@@ -334,7 +352,8 @@ impl PartitionEntry {
 
     /// Indicates whether the partition entry is a protective MBR entry.
     fn is_gpt_protective_mbr(&self) -> bool {
-        matches!(self.ty, PartitionType::Mbr(0xEE) | PartitionType::Mbr(0xEF))
+        // 0xEF is the MBR type of an EFI system partition, which is not protective.
+        self.ty == PartitionType::Mbr(0xEE)
     }
 
     /// The type of the partition.
@@ -371,6 +390,11 @@ mod tests {
 
     /// Build a GPT image with one partition spanning the given inclusive sector range.
     fn gpt_image(start: u64, last: u64) -> Vec<u8> {
+        gpt_image_with_entries_at(2, start, last)
+    }
+
+    /// Build a GPT image whose partition entries start at sector `entries_lba`.
+    fn gpt_image_with_entries_at(entries_lba: u64, start: u64, last: u64) -> Vec<u8> {
         let mut image = vec![0; 8 * SECTOR_SIZE];
         // Protective MBR entry.
         image[446 + 4] = 0xEE;
@@ -379,9 +403,11 @@ mod tests {
         image[510..512].copy_from_slice(&[0x55, 0xAA]);
         let header = &mut image[SECTOR_SIZE..2 * SECTOR_SIZE];
         header[..8].copy_from_slice(b"EFI PART");
+        header[72..80].copy_from_slice(&entries_lba.to_le_bytes());
         header[80..84].copy_from_slice(&1u32.to_le_bytes());
         header[84..88].copy_from_slice(&128u32.to_le_bytes());
-        let entry = &mut image[2 * SECTOR_SIZE..2 * SECTOR_SIZE + 128];
+        let entries = entries_lba as usize * SECTOR_SIZE;
+        let entry = &mut image[entries..entries + 128];
         entry[..16].fill(0xAB);
         entry[32..40].copy_from_slice(&start.to_le_bytes());
         entry[40..48].copy_from_slice(&last.to_le_bytes());
@@ -399,6 +425,43 @@ mod tests {
         partition.read_to_end(&mut content).unwrap();
         assert_eq!(content, vec![0x42; 2 * SECTOR_SIZE]);
         assert!(stream.next_partition().unwrap().is_none());
+    }
+
+    /// Verifies that the entries are read where the GPT header places them.
+    #[test]
+    fn gpt_entries_are_read_at_their_recorded_sector() {
+        let image = gpt_image_with_entries_at(3, 4, 5);
+        let mut stream = ImgStream::new(&image[..]).unwrap();
+        let partition = stream.next_partition().unwrap().unwrap();
+        assert_eq!(partition.remaining(), 2 * SECTOR_SIZE as u64);
+    }
+
+    /// Verifies that an image ending inside a partition is an error, not a short read.
+    #[test]
+    fn truncated_partitions_are_errors() {
+        let image = gpt_image(4, 5);
+        let truncated = &image[..5 * SECTOR_SIZE];
+        let mut stream = ImgStream::new(truncated).unwrap();
+        let mut partition = stream.next_partition().unwrap().unwrap();
+        let error = partition.read_to_end(&mut Vec::new()).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::UnexpectedEof);
+    }
+
+    /// Verifies that an MBR whose only partition is an EFI system partition is read as
+    /// an MBR, not as a protective MBR.
+    #[test]
+    fn mbr_efi_system_partitions_are_not_protective() {
+        let mut image = vec![0x42; 8 * SECTOR_SIZE];
+        image[..SECTOR_SIZE].fill(0);
+        image[446 + 4] = 0xEF;
+        image[446 + 8..446 + 12].copy_from_slice(&4u32.to_le_bytes());
+        image[446 + 12..446 + 16].copy_from_slice(&2u32.to_le_bytes());
+        image[510..512].copy_from_slice(&[0x55, 0xAA]);
+        let mut stream = ImgStream::new(&image[..]).unwrap();
+        let mut partition = stream.next_partition().unwrap().unwrap();
+        let mut content = Vec::new();
+        partition.read_to_end(&mut content).unwrap();
+        assert_eq!(content, vec![0x42; 2 * SECTOR_SIZE]);
     }
 
     /// Verifies that malformed GPT entries are rejected instead of panicking.

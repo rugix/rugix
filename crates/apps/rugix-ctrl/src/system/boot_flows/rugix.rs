@@ -5,8 +5,8 @@ use reportify::Report;
 use reportify::ResultExt;
 use reportify::bail;
 use rugix_boot::rpi::patch_boot;
+use rugix_disk::DiskId;
 use rugix_disk::PartitionTable;
-use rugix_disk::get_disk_id;
 use rugix_fs::mount::Mounted;
 use tempfile::tempdir;
 use xscript::Run;
@@ -164,8 +164,8 @@ pub(crate) fn tryboot_uboot_post_install(
     let Some(table) = &root.table else {
         bail!("no partition table");
     };
-    let root = if table.is_mbr() {
-        let disk_id = get_disk_id(&root.device).whatever("unable to get root device disk id")?;
+    let root = if let DiskId::Mbr(disk_id) = table.disk_id {
+        let disk_id = format!("{:08x}", disk_id.into_raw());
         match group {
             RugixGroup::A => format!("PARTUUID={disk_id}-05"),
             RugixGroup::B => format!("PARTUUID={disk_id}-06"),
