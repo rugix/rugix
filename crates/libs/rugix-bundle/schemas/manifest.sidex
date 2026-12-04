@@ -106,9 +106,12 @@ record AppArchiveDeliveryConfig {
 #[json(rename_all="kebab-case")]
 record BlockEncoding{
     chunker: ChunkerAlgorithm,
-    /// Indicates whether to add a block index for the payload.
+    /// Hash algorithm of the blocks. Defaults to `sha512-256`.
     hash_algorithm?: HashAlgorithm,
     /// Enable or disable block deduplication.
+    ///
+    /// Not allowed for execute deliveries and delta-encoded payloads, which devices
+    /// stream into a handler or a patch decoder.
     deduplicate?: bool,
     compression?: Compression,
 }

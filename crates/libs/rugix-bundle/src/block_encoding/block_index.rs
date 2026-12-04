@@ -14,6 +14,7 @@ use rugix_chunker::AnyChunker;
 use rugix_chunker::Chunker;
 use rugix_chunker::ChunkerAlgorithm;
 use si_crypto_hashes::HashAlgorithm;
+use si_crypto_hashes::HashDigest;
 use si_crypto_hashes::Hasher;
 
 use crate::BundleResult;
@@ -44,11 +45,12 @@ impl<'hashes> RawBlockIndex<'hashes> {
     }
 }
 
-/// Build a block index for the provided payload file.
-pub fn index_for_block_encoding(
+/// Build a block index for the provided payload file and hash its content.
+pub(crate) fn index_for_block_encoding(
     block_encoding: &BlockEncoding,
     payload_file: &Path,
-) -> BundleResult<BlockIndex> {
+    hash_algorithm: HashAlgorithm,
+) -> BundleResult<(BlockIndex, HashDigest)> {
     let index_config = BlockIndexConfig {
         hash_algorithm: block_encoding
             .hash_algorithm
@@ -57,7 +59,7 @@ pub fn index_for_block_encoding(
             }),
         chunker: block_encoding.chunker.clone(),
     };
-    compute_block_index(index_config, payload_file)
+    compute_block_index_and_hash(index_config, payload_file, hash_algorithm)
 }
 
 /// Compute the block index of a payload file with the given configuration.
@@ -66,19 +68,38 @@ pub fn compute_block_index(
     payload_file: &Path,
 ) -> BundleResult<BlockIndex> {
     let mut index_builder = BlockIndexBuilder::new(index_config.clone())?;
-    let mut payload_file =
-        BufReader::new(std::fs::File::open(payload_file).whatever("unable to open payload file")?);
-    Ok(loop {
-        let buffer = payload_file
-            .fill_buf()
-            .whatever("unable to read payload file")?;
+    read_file(payload_file, |bytes| index_builder.process(bytes))?;
+    Ok(index_builder.finalize())
+}
+
+/// Compute the block index of a payload file and the hash of its content in one pass.
+pub(crate) fn compute_block_index_and_hash(
+    index_config: BlockIndexConfig,
+    payload_file: &Path,
+    hash_algorithm: HashAlgorithm,
+) -> BundleResult<(BlockIndex, HashDigest)> {
+    let mut index_builder = BlockIndexBuilder::new(index_config.clone())?;
+    let mut hasher = hash_algorithm.hasher();
+    read_file(payload_file, |bytes| {
+        index_builder.process(bytes);
+        hasher.update(bytes);
+    })?;
+    Ok((index_builder.finalize(), hasher.finalize()))
+}
+
+/// Pass the content of a file to `process` piece by piece.
+fn read_file(path: &Path, mut process: impl FnMut(&[u8])) -> BundleResult<()> {
+    let mut file =
+        BufReader::new(std::fs::File::open(path).whatever("unable to open payload file")?);
+    loop {
+        let buffer = file.fill_buf().whatever("unable to read payload file")?;
         if buffer.is_empty() {
-            break index_builder.finalize();
+            return Ok(());
         }
-        index_builder.process(buffer);
+        process(buffer);
         let consumed = buffer.len();
-        payload_file.consume(consumed);
-    })
+        file.consume(consumed);
+    }
 }
 
 /// Id of a block in a [`BlockIndex`].
@@ -179,7 +200,9 @@ impl BlockIndex {
     /// Fails if `bytes` is not exactly one encoded block index or the index does not
     /// have exactly one hash and one size per block.
     pub fn decode(mut bytes: &[u8]) -> BundleResult<Self> {
-        let mut decoder = Decoder::new(&mut bytes, 32, NumBytes::new(u64::MAX));
+        // Atoms cannot claim more bytes than there are, which bounds allocations.
+        let limit = NumBytes::new(bytes.len() as u64);
+        let mut decoder = Decoder::new(&mut bytes, 32, limit);
         let atom = decoder.next_atom_head()?;
         if !atom.is_start() || atom.tag() != format::tags::BLOCK_INDEX {
             bail!("expected a block index, found {atom:?}");
@@ -362,7 +385,7 @@ impl BlockIndexBuilder {
         }
     }
 
-    /// Finalize the and return the index.
+    /// Finalize and return the index.
     pub fn finalize(mut self) -> BlockIndex {
         if !self.pending_block_size.is_zero() {
             self.finalize_block();
@@ -463,6 +486,27 @@ mod tests {
         let mut trailing = legacy_index();
         trailing.push(0);
         assert!(BlockIndex::decode(&trailing).is_err());
+    }
+
+    /// Verifies that an index whose value claims more bytes than it has is rejected
+    /// before anything is allocated for the value.
+    #[test]
+    fn truncated_indices_are_rejected() {
+        let mut truncated = Vec::new();
+        format::stlv::write_segment_start(&mut truncated, format::tags::BLOCK_INDEX).unwrap();
+        format::stlv::write_atom_head(
+            &mut truncated,
+            format::stlv::AtomHead::Value {
+                tag: format::tags::BLOCK_INDEX_BLOCK_HASHES,
+                length: NumBytes::new(1 << 60),
+            },
+        )
+        .unwrap();
+        assert!(BlockIndex::decode(&truncated).is_err());
+        let legacy = legacy_index();
+        for length in 0..legacy.len() {
+            assert!(BlockIndex::decode(&legacy[..length]).is_err());
+        }
     }
 
     /// Verifies that indices without exactly one hash per size are rejected.

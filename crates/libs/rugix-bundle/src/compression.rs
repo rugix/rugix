@@ -80,15 +80,21 @@ pub fn decompress(format: CompressionFormat, data: &[u8], limit: usize) -> io::R
         CompressionFormat::Xz => {
             let stream = xz2::stream::Stream::new_stream_decoder(XZ_DECODER_MEMORY_LIMIT, 0)
                 .map_err(io::Error::other)?;
-            let decoder = xz2::read::XzDecoder::new_stream(data, stream);
+            let mut decoder = xz2::bufread::XzDecoder::new_stream(data, stream);
             let mut output = Vec::new();
-            decoder
+            (&mut decoder)
                 .take(u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1))
                 .read_to_end(&mut output)?;
             if output.len() > limit {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!("decompressed data exceeds {limit} bytes"),
+                ));
+            }
+            if !decoder.into_inner().is_empty() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "compressed data continues after the end of the stream",
                 ));
             }
             Ok(output)
@@ -122,5 +128,7 @@ mod tests {
         let compressed = compress(1, b"data").unwrap();
         let truncated = &compressed[..compressed.len() - 1];
         assert!(decompress(CompressionFormat::Xz, truncated, 1024).is_err());
+        let trailing = [compressed.as_slice(), &[0]].concat();
+        assert!(decompress(CompressionFormat::Xz, &trailing, 1024).is_err());
     }
 }

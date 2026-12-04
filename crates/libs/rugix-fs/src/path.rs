@@ -49,7 +49,8 @@ impl std::fmt::Display for ValidatedRelativePath {
 /// Ensure that no existing component beneath `root` is a symbolic link.
 ///
 /// Missing components are allowed so callers can validate immediately before creating
-/// them.
+/// them. The check inspects the tree once, so it only protects paths in trees that
+/// nobody else changes between the check and their use.
 pub fn ensure_no_symlink_components(
     root: &Path,
     relative: &ValidatedRelativePath,

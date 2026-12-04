@@ -446,24 +446,19 @@ fn read_varint(source: &mut dyn StlvRead) -> BundleResult<u64> {
     let mut integer = 0u64;
     loop {
         let byte = read_byte(source)?;
-        match integer.checked_shl(7) {
-            Some(shifted) => {
-                integer = shifted | u64::from(byte & 0b0111_1111);
-                if byte & 0b1000_0000 == 0 {
-                    if integer > u64::MAX / 2 {
-                        // This guarantees that the integer also fits into `i64`.
-                        bail!("variable-length integer exceeds 63 bits");
-                    } else {
-                        break Ok(integer);
-                    }
-                }
-                if integer == 0 {
-                    bail!("invalid zero digit in variable-length integer");
-                }
+        if integer > u64::MAX >> 7 {
+            bail!("variable-length integer exceeds 64 bits");
+        }
+        integer = (integer << 7) | u64::from(byte & 0b0111_1111);
+        if byte & 0b1000_0000 == 0 {
+            if integer > u64::MAX / 2 {
+                // This guarantees that the integer also fits into `i64`.
+                bail!("variable-length integer exceeds 63 bits");
             }
-            None => {
-                bail!("variable-length integer exceeds 64 bits")
-            }
+            break Ok(integer);
+        }
+        if integer == 0 {
+            bail!("invalid zero digit in variable-length integer");
         }
     }
 }
@@ -531,6 +526,10 @@ mod tests {
         assert!(read_varint(&mut Cursor::new(&[128, 0])).is_err());
         // Overflow.
         assert!(read_varint(&mut Cursor::new(&[0xff; 10])).is_err());
+        let mut overlong = vec![0x81];
+        overlong.extend([0x80; 9]);
+        overlong.push(0x05);
+        assert!(read_varint(&mut Cursor::new(&overlong)).is_err());
     }
 
     #[test]

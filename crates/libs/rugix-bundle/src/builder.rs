@@ -5,6 +5,7 @@
 
 use std::io::BufRead;
 use std::io::BufReader;
+use std::io::Read;
 use std::path::Component as PathComponent;
 use std::path::Path;
 use std::path::PathBuf;
@@ -20,6 +21,7 @@ use sidex::serde::Serde;
 
 use crate::BUNDLE_HEADER_SIZE_LIMIT;
 use crate::BundleResult;
+use crate::PAYLOAD_HEADER_SIZE_LIMIT;
 use crate::atomic_output;
 use crate::block_encoding::encode_payload_file;
 use crate::format::BundleComponentFile;
@@ -49,7 +51,7 @@ pub fn pack(path: &Path, dst: &Path) -> BundleResult<HashDigest> {
             .whatever("unable to read bundle manifest")?,
     )
     .whatever("unable to parse bundle manifest")?;
-    manifest::validate_manifest_paths(&manifest)?;
+    manifest::validate_manifest(&manifest)?;
     let hash_algorithm = manifest.hash_algorithm.map_or(
         si_crypto_hashes::HashAlgorithm::Sha512_256,
         Serde::into_inner,
@@ -66,28 +68,61 @@ pub fn pack(path: &Path, dst: &Path) -> BundleResult<HashDigest> {
     let mut prepared_payloads = Vec::new();
     let mut prepared_tempfiles = Vec::new();
     for payload in &manifest.payloads {
+        let deduplicate = payload
+            .block_encoding
+            .as_ref()
+            .is_some_and(|encoding| encoding.deduplicate == Some(true));
+        // Devices stream these payloads into a handler or a patch decoder, which cannot
+        // provide earlier blocks again.
+        if deduplicate && matches!(payload.delivery, manifest::DeliveryConfig::Execute(_)) {
+            bail!(
+                "payload {:?} with execute delivery must not be deduplicated",
+                payload.filename
+            );
+        }
+        if deduplicate && payload.delta_encoding.is_some() {
+            bail!(
+                "delta-encoded payload {:?} must not be deduplicated",
+                payload.filename
+            );
+        }
         let payload_file = path.join("payloads").join(&payload.filename);
         if paths_refer_to_same_file(&payload_file, dst)? {
             bail!("bundle output must not overwrite an input payload");
         }
-        let payload_file_hash =
-            hash_file(hash_algorithm, &payload_file).whatever("unable to hash payload file")?;
-        let mut payload_data = payload_file.clone();
-        let mut payload_header = PayloadHeader {
-            block_encoding: None,
-        };
-        if let Some(block_encoding) = &payload.block_encoding {
-            let temporary = tempfile::NamedTempFile::new()
-                .whatever("unable to create temporary encoded payload file")?;
-            payload_data = temporary.path().to_owned();
-            payload_header.block_encoding = Some(encode_payload_file(
-                block_encoding,
-                &payload_file,
-                &payload_data,
-            )?);
-            prepared_tempfiles.push(temporary);
-        }
+        // The payload hash is computed from the same bytes that end up in the bundle.
+        let (payload_header, payload_data, payload_file_hash, unencoded_hash) =
+            if let Some(block_encoding) = &payload.block_encoding {
+                let temporary = tempfile::NamedTempFile::new()
+                    .whatever("unable to create temporary encoded payload file")?;
+                let payload_data = temporary.path().to_owned();
+                let (encoding, hash) = encode_payload_file(
+                    block_encoding,
+                    &payload_file,
+                    &payload_data,
+                    hash_algorithm,
+                )?;
+                prepared_tempfiles.push(temporary);
+                let header = PayloadHeader {
+                    block_encoding: Some(encoding),
+                };
+                (header, payload_data, hash, None)
+            } else {
+                let hash = hash_file(hash_algorithm, &payload_file)
+                    .whatever("unable to hash payload file")?;
+                let header = PayloadHeader {
+                    block_encoding: None,
+                };
+                (header, payload_file.clone(), hash, Some(hash))
+            };
         let payload_header = format::encode::to_vec(&payload_header, format::tags::PAYLOAD_HEADER);
+        if payload_header.len() as u64 > PAYLOAD_HEADER_SIZE_LIMIT.get() {
+            bail!(
+                "header of payload {:?} exceeds the {PAYLOAD_HEADER_SIZE_LIMIT} limit, use larger \
+                blocks",
+                payload.filename
+            );
+        }
         bundle_header.payload_index.push(PayloadEntry {
             type_slot: if let manifest::DeliveryConfig::Slot(slot_config) = &payload.delivery {
                 Some(format::SlotPayloadType {
@@ -152,6 +187,7 @@ pub fn pack(path: &Path, dst: &Path) -> BundleResult<HashDigest> {
         prepared_payloads.push(PreparedPayload {
             payload_header,
             payload_data,
+            unencoded_hash,
         })
     }
     let bundle_header = format::encode::to_vec(&bundle_header, format::tags::BUNDLE_HEADER);
@@ -188,10 +224,14 @@ pub fn pack(path: &Path, dst: &Path) -> BundleResult<HashDigest> {
                 },
             )
             .whatever("unable to write payload data header")?;
-            let mut payload_data = std::fs::File::open(&prepared.payload_data)
+            let payload_data = std::fs::File::open(&prepared.payload_data)
                 .whatever("unable to open prepared payload")?;
-            std::io::copy(&mut payload_data, bundle_file)
-                .whatever("unable to write payload data")?;
+            copy_payload_data(
+                payload_data,
+                data_size,
+                prepared.unencoded_hash,
+                bundle_file,
+            )?;
             write_segment_end(bundle_file, format::tags::PAYLOAD)
                 .whatever("unable to finish payload segment")?;
         }
@@ -205,6 +245,8 @@ pub fn pack(path: &Path, dst: &Path) -> BundleResult<HashDigest> {
 struct PreparedPayload {
     payload_header: Vec<u8>,
     payload_data: PathBuf,
+    /// Hash of a payload without block encoding, which is checked while copying it.
+    unencoded_hash: Option<HashDigest>,
 }
 
 fn load_bundle_components(path: &Path) -> BundleResult<Option<format::BundleComponents>> {
@@ -277,6 +319,39 @@ fn collect_bundle_component_files(
             );
         }
         files.push(BundleComponentFile::new(relative_path, data));
+    }
+    Ok(())
+}
+
+/// Copy exactly `size` bytes of payload data, checking them against `hash` if given.
+///
+/// Fails if the payload changed since it was hashed or measured.
+fn copy_payload_data(
+    data: std::fs::File,
+    size: u64,
+    hash: Option<HashDigest>,
+    output: &mut dyn std::io::Write,
+) -> BundleResult<()> {
+    let mut data = BufReader::new(data.take(size));
+    let mut hasher = hash.map(|hash| hash.algorithm().hasher());
+    let mut copied = 0u64;
+    loop {
+        let buffer = data.fill_buf().whatever("unable to read payload data")?;
+        if buffer.is_empty() {
+            break;
+        }
+        output
+            .write_all(buffer)
+            .whatever("unable to write payload data")?;
+        if let Some(hasher) = &mut hasher {
+            hasher.update(buffer);
+        }
+        copied += buffer.len() as u64;
+        let consumed = buffer.len();
+        data.consume(consumed);
+    }
+    if copied != size || hasher.is_some_and(|hasher| Some(hasher.finalize()) != hash) {
+        bail!("payload file changed while the bundle was written");
     }
     Ok(())
 }
@@ -368,6 +443,34 @@ payloads = []
         assert_eq!(components.files[0].data.raw, br#"{"id": "component.a"}"#);
         assert_eq!(components.files[1].path, "z.toml");
         assert_eq!(components.files[1].data.raw, b"id = \"component.z\"\n");
+    }
+
+    /// Verifies that payloads streamed into a handler or patch decoder cannot be
+    /// deduplicated.
+    #[test]
+    fn streamed_payloads_must_not_be_deduplicated() {
+        let tempdir = tempfile::tempdir().unwrap();
+        let bundle_dir = tempdir.path().join("bundle");
+        std::fs::create_dir_all(bundle_dir.join("payloads")).unwrap();
+        std::fs::write(bundle_dir.join("payloads/update.bin"), [0; 1024]).unwrap();
+        for delivery in [
+            r#"delivery = { type = "execute", handler = ["true"] }"#,
+            r#"delivery = { type = "slot", slot = "system" }
+delta-encoding = { inputs = [], format = "xdelta", original-hash = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" }"#,
+        ] {
+            std::fs::write(
+                bundle_dir.join("rugix-bundle.toml"),
+                format!(
+                    "update-type = \"full\"\n[[payloads]]\nfilename = \"update.bin\"\n{delivery}\nblock-encoding = {{ chunker = \"fixed-4\", deduplicate = true }}\n"
+                ),
+            )
+            .unwrap();
+            let error = pack(&bundle_dir, &tempdir.path().join("bundle.rugixb")).unwrap_err();
+            assert!(
+                format!("{error:?}").contains("must not be deduplicated"),
+                "{error:?}"
+            );
+        }
     }
 
     /// Verifies that decoding exposes the verified index of the installed payload data.

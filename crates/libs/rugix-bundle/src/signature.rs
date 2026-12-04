@@ -37,6 +37,7 @@ use crate::reader::BundleReader;
 use crate::reader::expect_start;
 use crate::reader::read_into_vec;
 use crate::reader::read_optional_metadata;
+use crate::reader::read_until_start;
 
 /// Outcome of checking a bundle's signatures.
 #[derive(Debug)]
@@ -142,9 +143,9 @@ pub fn check_matches_bundle(bundle: &Path, signature: &[u8]) -> BundleResult<()>
 
 /// Append an externally produced CMS signature and atomically write a bundle copy.
 ///
-/// The input and output must refer to different files. Existing signatures and
-/// encoded payloads are preserved; this function stores the supplied signature without
-/// checking it. See [`check_matches_bundle`].
+/// The input and output must refer to different files. Existing signatures, optional
+/// metadata unknown to this version, and encoded payloads are preserved; this function
+/// stores the supplied signature without checking it. See [`check_matches_bundle`].
 pub fn add_signature(bundle: &Path, signature: Vec<u8>, out: &Path) -> BundleResult<()> {
     if paths_refer_to_same_file(bundle, out)? {
         reportify::bail!("input and output bundle must be different files");
@@ -153,17 +154,23 @@ pub fn add_signature(bundle: &Path, signature: Vec<u8>, out: &Path) -> BundleRes
         BufReader::new(std::fs::File::open(bundle).whatever("unable to open bundle file")?);
     let mut source = SeekReader::new(bundle_file)?;
     let _ = expect_start(&mut source, format::tags::BUNDLE)?;
-    // Copy the header as is.
+    // Copy the header and unknown optional metadata as is.
+    let mut leading_metadata = Vec::new();
+    let start = read_until_start(
+        &mut source,
+        format::tags::BUNDLE_HEADER,
+        Some(&mut leading_metadata),
+    )?;
     let mut header_bytes = Vec::new();
-    let start = expect_start(&mut source, format::tags::BUNDLE_HEADER)?;
     read_into_vec(
         &mut source,
         &mut header_bytes,
         start,
         BUNDLE_HEADER_SIZE_LIMIT,
     )?;
-    // Read existing signatures.
-    let mut signatures = read_optional_metadata(&mut source)?.unwrap_or_default();
+    let mut trailing_metadata = Vec::new();
+    let mut signatures =
+        read_optional_metadata(&mut source, Some(&mut trailing_metadata))?.unwrap_or_default();
     signatures.cms_signatures.push(Bytes { raw: signature });
     validate_signatures(&signatures)?;
     let signature_bytes = format::encode::to_vec(&signatures, format::tags::SIGNATURES);
@@ -174,11 +181,17 @@ pub fn add_signature(bundle: &Path, signature: Vec<u8>, out: &Path) -> BundleRes
         write_segment_start(bundle_file, format::tags::BUNDLE)
             .whatever("unable to write bundle root")?;
         bundle_file
+            .write_all(&leading_metadata)
+            .whatever("unable to write bundle metadata")?;
+        bundle_file
             .write_all(&header_bytes)
             .whatever("unable to write bundle header")?;
         bundle_file
             .write_all(&signature_bytes)
             .whatever("unable to write signatures")?;
+        bundle_file
+            .write_all(&trailing_metadata)
+            .whatever("unable to write bundle metadata")?;
         // At this point, we are in the payloads section in the source file.
         write_segment_start(bundle_file, format::tags::PAYLOADS)
             .whatever("unable to write payload section")?;
@@ -304,5 +317,65 @@ mod tests {
             check(&unsigned, &[root()]),
             SignatureCheck::Unsigned
         ));
+    }
+
+    /// Verifies that adding a signature keeps optional metadata unknown to this version.
+    #[test]
+    fn signing_keeps_unknown_optional_metadata() {
+        use crate::BUNDLE_HEADER_SIZE_LIMIT;
+        use crate::format::stlv::Tag;
+        use crate::format::stlv::write_segment_start;
+        use crate::format::stlv::write_value;
+        use crate::format::tags;
+        use crate::reader::read_into_vec;
+
+        let directory = tempfile::tempdir().unwrap();
+        let bundle_dir = directory.path().join("bundle");
+        fs::create_dir_all(bundle_dir.join("payloads")).unwrap();
+        fs::write(bundle_dir.join("payloads/file"), b"payload").unwrap();
+        fs::write(
+            bundle_dir.join("rugix-bundle.toml"),
+            "update-type = \"full\"\n[[payloads]]\nfilename = \"file\"\n\
+             delivery = { type = \"app-file\", app = \"example\", path = \"file\" }\n",
+        )
+        .unwrap();
+        let packed = directory.path().join("packed.rugixb");
+        crate::builder::pack(&bundle_dir, &packed).unwrap();
+        let bytes = fs::read(&packed).unwrap();
+        let mut root = Vec::new();
+        write_segment_start(&mut root, tags::BUNDLE).unwrap();
+        let mut rest = &bytes[root.len()..];
+        let mut header = Vec::new();
+        let head = crate::reader::expect_start(&mut rest, tags::BUNDLE_HEADER).unwrap();
+        read_into_vec(&mut rest, &mut header, head, BUNDLE_HEADER_SIZE_LIMIT).unwrap();
+        let mut leading = Vec::new();
+        write_value(&mut leading, Tag::from_bytes([0x80, 0, 0, 1]), b"leading").unwrap();
+        let mut trailing = Vec::new();
+        write_value(&mut trailing, Tag::from_bytes([0x80, 0, 0, 2]), b"trailing").unwrap();
+        let extended = directory.path().join("extended.rugixb");
+        fs::write(
+            &extended,
+            [&root, &leading, &header, &trailing, rest].concat(),
+        )
+        .unwrap();
+
+        let (_, signer) = pki();
+        let signature = CmsSigner::new(&signer.cert, &signer.key)
+            .unwrap()
+            .sign(&super::signed_metadata(&extended).unwrap())
+            .unwrap();
+        let signed = directory.path().join("signed.rugixb");
+        super::add_signature(&extended, signature, &signed).unwrap();
+        let signed_bytes = fs::read(&signed).unwrap();
+        for atom in [&leading, &trailing] {
+            assert!(
+                signed_bytes
+                    .windows(atom.len())
+                    .any(|window| window == &atom[..])
+            );
+        }
+        let source = BundleSource::from_seekable(File::open(&signed).unwrap()).unwrap();
+        let reader = BundleReader::start(source, None).unwrap();
+        assert_eq!(reader.signatures().unwrap().cms_signatures.len(), 1);
     }
 }

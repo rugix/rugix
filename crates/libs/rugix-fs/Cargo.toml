@@ -12,6 +12,7 @@ publish = false
 [dependencies]
 nix.workspace = true
 reportify.workspace = true
+rustix.workspace = true
 si-fs.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

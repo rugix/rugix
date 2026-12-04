@@ -673,6 +673,19 @@ mod tests {
         }
     }
 
+    /// Verifies that only deduplicated payloads with repeated blocks read blocks back.
+    #[test]
+    fn repeated_blocks_are_reported_before_decoding() {
+        for (deduplicated, compressed) in [(false, false), (true, false), (true, true)] {
+            let fixture = Fixture::new("fixed-64", compressed, deduplicated, 1, 1);
+            let source =
+                BundleSource::StreamSource(Box::new(io::Cursor::new(fixture.bytes.to_vec())));
+            let mut reader = BundleReader::start(source, None).unwrap();
+            let payload = reader.next_payload().unwrap().unwrap();
+            assert_eq!(payload.reads_back_blocks().unwrap(), deduplicated);
+        }
+    }
+
     /// Several ranges finish out of order while writes reconstruct the exact payload.
     #[test]
     fn concurrent_coalesced_ranges_preserve_order() {
