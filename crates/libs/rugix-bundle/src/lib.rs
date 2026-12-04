@@ -32,7 +32,7 @@ use reader::expect_start;
 use reader::read_into_vec;
 use reportify::Report;
 use reportify::ResultExt;
-use rugix_fs::fsutils::AtomicFile;
+use rugix_fs::fsutils::atomic_file;
 use si_crypto_hashes::HashDigest;
 
 use crate::format::Bytes;
@@ -221,7 +221,7 @@ pub(crate) fn atomic_output<T>(
     dst: &Path,
     write: impl FnOnce(&mut dyn Write) -> BundleResult<T>,
 ) -> BundleResult<T> {
-    let mut file = AtomicFile::create(dst).whatever("unable to create temporary bundle file")?;
+    let mut file = atomic_file(dst).whatever("unable to create temporary bundle file")?;
     let result = {
         let mut writer = BufWriter::new(&mut file);
         let result = write(&mut writer)?;

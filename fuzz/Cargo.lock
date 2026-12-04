@@ -1012,7 +1012,7 @@ version = "0.1.0"
 dependencies = [
  "nix",
  "reportify",
- "tempfile",
+ "si-fs",
  "thiserror 2.0.21",
  "tracing",
  "xscript",
@@ -1208,6 +1208,15 @@ dependencies = [
  "hex",
  "serde",
  "sha2",
+]
+
+[[package]]
+name = "si-fs"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "456d39134fd0ea69a54c0e8c6760a67c33914e4d57bfc5b9144ac98c1746545c"
+dependencies = [
+ "tempfile",
 ]
 
 [[package]]

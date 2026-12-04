@@ -23,7 +23,7 @@ use std::path::Path;
 use reportify::Report;
 use reportify::ResultExt;
 use reportify::bail;
-use rugix_fs::fsutils::AtomicFile;
+use rugix_fs::fsutils::atomic_file;
 use rugix_fs::fsutils::atomic_write;
 use sha1::Digest;
 use sha1::Sha1;
@@ -133,7 +133,7 @@ pub fn write_with_hash(
     abs_path: &str,
 ) -> Result<(), Report<GrubEnvError>> {
     let encoded = grub_envblk_encode(values).whatever("unable to encode Grub environment")?;
-    let mut environment = AtomicFile::create(path).whatever("unable to create new environment")?;
+    let mut environment = atomic_file(path).whatever("unable to create new environment")?;
     environment
         .write_all(encoded.as_bytes())
         .whatever("unable to write new environment")?;

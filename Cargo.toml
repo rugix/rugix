@@ -78,6 +78,7 @@ anyver = "0.3.0"
 byte-calc = { version = "0.4.0", features = ["serde"] }
 reportify = "0.4.0"
 si-crypto-hashes = { version = "0.2.0", features = ["serde", "legacy"] }
+si-fs = "0.2.0"
 si-observability = { version = "0.2.0", features = ["clap4"] }
 sidex = { version = "0.6.2", features = ["serde-1"] }
 sidex-build-rs = "0.6.2"
