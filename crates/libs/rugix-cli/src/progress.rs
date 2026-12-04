@@ -16,7 +16,9 @@ pub struct ProgressBarSegment {
 
 impl ProgressBarSegment {
     /// Add a progress bar with the given number of steps to the status area.
-    pub fn new(total_steps: u64) -> StatusSegmentRef<Self> {
+    ///
+    /// The bar disappears when the returned reference is dropped.
+    pub fn add(total_steps: u64) -> StatusSegmentRef<Self> {
         crate::add_status(Self {
             state: Mutex::new(ProgressBarState {
                 current_step: 0,

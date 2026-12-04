@@ -30,6 +30,10 @@
 
 ### Fixes
 
+- Rugix Ctrl prints JSON on a terminal with the fields in the same order as when its
+  output is piped, and without colors if the terminal does not support them or
+  `NO_COLOR` is set.
+
 - Sizes in configuration files parse exactly. Previously, `1.05MiB` was read as
   1.5 MiB, and `0` and sizes below one unit, such as `0.5MiB`, were rejected.
 

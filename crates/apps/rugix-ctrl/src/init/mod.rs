@@ -98,7 +98,7 @@ fn init() -> CtrlResult<()> {
         logging = logging.stderr_level(tracing::level_filters::LevelFilter::ERROR);
     }
     let _logging = logging.init();
-    rugix_cli::CliBuilder::new().init();
+    rugix_cli::init();
     if let Err(error) = quiet_result {
         warn!(error = ?error, "failed to read Rugix init options from kernel cmdline");
     }

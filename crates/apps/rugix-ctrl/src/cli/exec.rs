@@ -113,7 +113,7 @@ impl EventSink<BundleInstallEvent> for CliOperationEventSink {
                     update_state.bytes_read = *bytes_read;
                     update_state.bytes_total = *bytes_total;
                 }
-                if !rugix_cli::stdout_is_piped()
+                if rugix_cli::stdout_is_terminal()
                     || !self.progress_cursors.should_emit_json(*progress)
                 {
                     return;
@@ -121,7 +121,7 @@ impl EventSink<BundleInstallEvent> for CliOperationEventSink {
                 self.progress_cursors.mark_json_emitted(*progress);
             }
             BundleInstallEvent::CompatibilityCheckSkipped { .. } => {
-                if !rugix_cli::stdout_is_piped() {
+                if rugix_cli::stdout_is_terminal() {
                     return;
                 }
             }
@@ -156,7 +156,7 @@ impl EventSink<AppLifecycleEvent> for CliOperationEventSink {
                 generation,
                 outcome,
             } => {
-                if !rugix_cli::stdout_is_piped() {
+                if rugix_cli::stdout_is_terminal() {
                     return;
                 }
                 let event = Event::AppActivationResult(AppActivationResultEvent {
