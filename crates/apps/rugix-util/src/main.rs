@@ -15,8 +15,8 @@ use clap::Parser;
 use clap::Subcommand;
 use reportify::Report;
 use reportify::ResultExt;
-use rugix_boot::grub::grub_envblk_decode;
-use rugix_boot::grub::grub_envblk_encode;
+use rugix_boot::grub::envblk_decode;
+use rugix_boot::grub::envblk_encode;
 use rugix_disk::PartitionTable;
 use rugix_disk::blkdev::is_block_device;
 use rugix_disk::blkpg::update_kernel_partitions;
@@ -131,7 +131,7 @@ fn main() -> Result<(), Report<RugixUtilError>> {
             let data = std::fs::read_to_string(env_file)
                 .whatever("unable to read Grub environment file")?;
             let env_blk =
-                grub_envblk_decode(&data).whatever("unable to decode Grub environment file")?;
+                envblk_decode(&data).whatever("unable to decode Grub environment file")?;
 
             println!("{env_blk:?}");
         }
@@ -146,7 +146,7 @@ fn main() -> Result<(), Report<RugixUtilError>> {
             .whatever("unable to parse JSON")?;
             std::fs::write(
                 env_file,
-                grub_envblk_encode(&data).whatever("unable to encode Grub environment")?,
+                envblk_encode(&data).whatever("unable to encode Grub environment")?,
             )
             .whatever("unable to write Grub environment file")?;
         }

@@ -9,7 +9,7 @@ use rugix_boot::grub::DEFAULT_BOOTPART;
 use rugix_boot::grub::GrubEnvError;
 use rugix_boot::grub::RUGIX_BOOT_SPARE;
 use rugix_boot::grub::RUGIX_BOOTPART;
-use rugix_boot::grub::grub_envblk_encode;
+use rugix_boot::grub::envblk_encode;
 use rugix_boot::grub::load_redundant_env;
 use rugix_boot::grub::patch_boot_env;
 use rugix_boot::grub::save_redundant_env;
@@ -121,7 +121,7 @@ fn set_spare_flag(system: &System) -> Result<(), Report<GrubEnvError>> {
     info!("setting spare flag for Grub boot flow");
     let mut envblk = HashMap::new();
     envblk.insert(RUGIX_BOOT_SPARE.to_owned(), "true".to_owned());
-    let envblk = grub_envblk_encode(&envblk).whatever("unable to encode Grub environment")?;
+    let envblk = envblk_encode(&envblk).whatever("unable to encode Grub environment")?;
     let config_partition = system
         .require_config_partition()
         .whatever("unable to get config partition")?;
@@ -145,7 +145,7 @@ fn clear_spare_flag(system: &System) -> Result<(), Report<GrubEnvError>> {
     info!("clearing spare flag for Grub boot flow");
     let mut envblk = HashMap::new();
     envblk.insert(RUGIX_BOOT_SPARE.to_owned(), "false".to_owned());
-    let envblk = grub_envblk_encode(&envblk).whatever("unable to encode Grub environment")?;
+    let envblk = envblk_encode(&envblk).whatever("unable to encode Grub environment")?;
     let config_partition = system
         .require_config_partition()
         .whatever("unable to get config partition")?;
