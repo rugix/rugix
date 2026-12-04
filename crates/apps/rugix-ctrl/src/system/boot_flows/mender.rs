@@ -31,9 +31,9 @@ use std::str::FromStr;
 use hashbrown::HashMap;
 use reportify::ResultExt;
 use reportify::bail;
-use rugix_common::boot::grub::GrubEnv;
-use rugix_common::boot::grub::load_grub_env;
-use rugix_common::boot::grub::save_grub_env;
+use rugix_boot::grub::GrubEnv;
+use rugix_boot::grub::load_grub_env;
+use rugix_boot::grub::save_grub_env;
 use tracing::error;
 use tracing::warn;
 

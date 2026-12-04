@@ -4,9 +4,9 @@ use std::collections::HashMap;
 use std::fs;
 
 use byte_calc::NumBytes;
+use rugix_bundle::compression::CompressionFormat;
 use rugix_bundle::reader::StoredBlock;
 use rugix_bundle::reader::StoredBlockProvider;
-use rugix_compression::CompressionFormat;
 use si_crypto_hashes::HashAlgorithm;
 
 use crate::StoreResult;

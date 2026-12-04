@@ -18,7 +18,6 @@ use rugix_bundle::reader::BundleReader;
 use rugix_bundle::reader::BundleSource;
 use rugix_bundle::reader::PayloadTarget;
 use rugix_bundle::reader::ReaderOptions;
-use rugix_common::pipe::PipeWriter;
 use serde::Deserialize;
 use serde::Serialize;
 use si_crypto_hashes::HashAlgorithm;
@@ -446,11 +445,11 @@ impl<W: Write> Write for HashWriter<W> {
 
 #[derive(Debug)]
 struct BufferedPipeTarget {
-    writer: PipeWriter,
+    writer: std::io::PipeWriter,
 }
 
 impl BufferedPipeTarget {
-    fn new(writer: PipeWriter) -> Self {
+    fn new(writer: std::io::PipeWriter) -> Self {
         Self { writer }
     }
 }

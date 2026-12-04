@@ -132,7 +132,7 @@ impl AppManager {
             let format = AppDirectoryFormat::new(APP_DIRECTORY_FORMAT_VERSION);
             let content = serde_json::to_vec_pretty(&format)
                 .whatever("unable to serialize app directory format")?;
-            rugix_common::fsutils::atomic_write(&self.directory_format_path(app_name), &content)
+            rugix_fs::fsutils::atomic_write(&self.directory_format_path(app_name), &content)
                 .whatever("unable to write app directory format")?;
         }
         Ok(lock)
@@ -217,7 +217,7 @@ impl AppManager {
         let path = self.state_path(app_name);
         let content =
             serde_json::to_string_pretty(state).whatever("unable to serialize app state")?;
-        rugix_common::fsutils::atomic_write(&path, content.as_bytes())
+        rugix_fs::fsutils::atomic_write(&path, content.as_bytes())
             .whatever("unable to write app state")?;
         self.sync_current_generation(app_name, state)
     }
@@ -290,7 +290,7 @@ impl AppManager {
     ) -> AppsResult<()> {
         let content = serde_json::to_vec_pretty(state)
             .whatever("unable to serialize app configuration state")?;
-        rugix_common::fsutils::atomic_write(&self.configuration_state_path(app_name), &content)
+        rugix_fs::fsutils::atomic_write(&self.configuration_state_path(app_name), &content)
             .whatever("unable to write app configuration state")
     }
 
@@ -430,7 +430,7 @@ impl AppManager {
             .whatever("unable to create app configurations directory")?;
         fs::set_permissions(&configurations_dir, fs::Permissions::from_mode(0o700))
             .whatever("unable to protect app configurations directory")?;
-        rugix_common::fsutils::atomic_write(&self.configuration_path(app_name, revision), &content)
+        rugix_fs::fsutils::atomic_write(&self.configuration_path(app_name, revision), &content)
             .whatever("unable to write app configuration revision")?;
         Ok(revision)
     }
@@ -624,7 +624,7 @@ impl AppManager {
     ) -> AppsResult<()> {
         let metadata = serde_json::to_string_pretty(generation)
             .whatever("unable to serialize generation metadata")?;
-        rugix_common::fsutils::atomic_write(
+        rugix_fs::fsutils::atomic_write(
             &gen_dir.join(".rugix/generation.json"),
             metadata.as_bytes(),
         )
@@ -655,7 +655,7 @@ impl AppManager {
     pub fn finalize_generation(gen_dir: &Path) -> AppsResult<()> {
         finalize_generation_with(
             || {
-                rugix_common::fsutils::sync_tree(gen_dir)
+                rugix_fs::fsutils::sync_tree(gen_dir)
                     .whatever("unable to synchronize app generation")
             },
             || Self::mark_complete(gen_dir),
@@ -696,7 +696,7 @@ impl AppManager {
         fs::create_dir_all(path.parent().unwrap()).whatever("unable to create .rugix directory")?;
         let json =
             serde_json::to_string_pretty(states).whatever("unable to serialize payload states")?;
-        rugix_common::fsutils::atomic_write(&path, json.as_bytes())
+        rugix_fs::fsutils::atomic_write(&path, json.as_bytes())
             .whatever("unable to write payload states")?;
         Ok(())
     }
@@ -721,7 +721,7 @@ impl AppManager {
         generation.configuration_revision = configuration_revision;
         let updated = serde_json::to_string_pretty(&generation)
             .whatever("unable to serialize generation metadata")?;
-        rugix_common::fsutils::atomic_write(&meta_path, updated.as_bytes())
+        rugix_fs::fsutils::atomic_write(&meta_path, updated.as_bytes())
             .whatever("unable to write generation metadata")?;
         Ok(())
     }
@@ -1746,7 +1746,7 @@ mod tests {
 
     use crate::apps::files::GenerationFiles;
     use crate::config::apps::AppsConfig;
-    use rugix_common::path::ValidatedRelativePath;
+    use rugix_fs::path::ValidatedRelativePath;
     use rugix_store::DEFAULT_CHUNKER;
     use rugix_store::DEFAULT_HASH_ALGORITHM;
     use rugix_store::Store;

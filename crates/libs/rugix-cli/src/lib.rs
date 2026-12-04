@@ -1,9 +1,9 @@
 //! Common functionality for Rugix's various CLIs.
 
 use std::fmt;
+use std::fmt::Write as _;
 use std::io;
 use std::ops::Deref;
-use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::sync::LazyLock;
 use std::sync::Mutex;
@@ -12,11 +12,8 @@ use std::time::Duration;
 use std::time::Instant;
 
 use console::Term;
-use rugix_tasks::is_canceled_payload;
-use rugix_tasks::spawn_blocking;
 use style::Style;
 use style::Styled;
-use tracing::info;
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt::MakeWriter;
@@ -83,77 +80,14 @@ impl CliBuilder {
                 subscriber.init();
             }
         }
-        if self.start_drawing_thread {
+        // Without a terminal, the status area is never drawn, so there is nothing to redraw.
+        if self.start_drawing_thread && TERMINAL.is_attended() {
             std::thread::spawn(move || {
                 loop {
                     std::thread::sleep(self.drawing_period);
                     redraw();
                 }
             });
-        }
-    }
-
-    pub fn run<F, E>(self, closure: F) -> !
-    where
-        F: 'static + Send + FnOnce() -> Result<(), E>,
-        E: Send + fmt::Debug,
-    {
-        self.init();
-
-        #[derive(Debug)]
-        enum TerminationReason {
-            Success,
-            Failed,
-            Panicked,
-            Cancelled,
-        }
-
-        let (main_tx, main_rx) = flume::bounded(5);
-
-        let mut main_task = Some(spawn_blocking(move || {
-            match std::panic::catch_unwind(AssertUnwindSafe(closure)) {
-                Ok(Ok(_)) => {
-                    main_tx.send(TerminationReason::Success).ok();
-                }
-                Ok(Err(error)) => {
-                    cli_msg!("Error: {error:?}");
-                    main_tx.send(TerminationReason::Failed).ok();
-                }
-                Err(payload) => {
-                    if is_canceled_payload(&payload) {
-                        main_tx.send(TerminationReason::Cancelled).ok();
-                        return;
-                    }
-                    if let Some(msg) = payload.downcast_ref::<&str>() {
-                        cli_msg!("Panic: {msg}");
-                    } else if let Some(msg) = payload.downcast_ref::<String>() {
-                        cli_msg!("Panic: {msg}");
-                    } else {
-                        cli_msg!("Panic!");
-                    }
-                    main_tx.send(TerminationReason::Panicked).ok();
-                }
-            }
-        }));
-
-        ctrlc::set_handler(move || {
-            // Will abort the task by dropping it.
-            if main_task.take().is_some() {
-                info!("Shutting down...");
-            }
-        })
-        .unwrap();
-
-        let Ok(reason) = main_rx.recv() else {
-            panic!("main task terminated without sending a termination reason");
-        };
-        rugix_tasks::shutdown_blocking();
-        hide_status();
-        force_redraw();
-        if matches!(reason, TerminationReason::Success) {
-            std::process::exit(0)
-        } else {
-            std::process::exit(1)
         }
     }
 }
@@ -937,16 +871,15 @@ impl DrawCtx<'_> {
     /// Apply the given style.
     pub fn apply_style(&mut self, style: Style) {
         if self.supports_colors {
-            let _ = style.write_to(&mut self.buffer);
+            let _ = write!(self.buffer, "{}", style.render());
         }
-        self.current_style = self.current_style.combine(style);
+        self.current_style = style::combine(self.current_style, style);
     }
 
     /// Set the given style.
     pub fn set_style(&mut self, style: Style) {
         if self.supports_colors {
-            self.buffer.push_str(style::RESET_ALL);
-            let _ = style.write_to(&mut self.buffer);
+            let _ = write!(self.buffer, "{}{}", anstyle::Reset.render(), style.render());
         }
         self.current_style = style;
     }
@@ -954,7 +887,7 @@ impl DrawCtx<'_> {
     /// Reset the current style.
     pub fn reset_style(&mut self) {
         if self.supports_colors {
-            self.buffer.push_str(style::RESET_ALL);
+            let _ = write!(self.buffer, "{}", anstyle::Reset.render());
         }
         self.current_style = Style::new();
     }

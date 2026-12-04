@@ -1,3 +1,5 @@
+mod maybe_compressed;
+
 use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
@@ -5,18 +7,18 @@ use std::io::{self};
 use std::path::Path;
 use std::path::PathBuf;
 
+use crate::maybe_compressed::MaybeCompressed;
 use clap::Parser;
 use clap::Subcommand;
 use reportify::Report;
 use reportify::ResultExt;
-use rugix_common::boot::grub::grub_envblk_decode;
-use rugix_common::boot::grub::grub_envblk_encode;
-use rugix_common::disk::PartitionTable;
-use rugix_common::disk::blkdev::is_block_device;
-use rugix_common::disk::blkpg::update_kernel_partitions;
-use rugix_common::disk::repart;
-use rugix_common::disk::stream::ImgStream;
-use rugix_common::maybe_compressed::MaybeCompressed;
+use rugix_boot::grub::grub_envblk_decode;
+use rugix_boot::grub::grub_envblk_encode;
+use rugix_disk::PartitionTable;
+use rugix_disk::blkdev::is_block_device;
+use rugix_disk::blkpg::update_kernel_partitions;
+use rugix_disk::repart;
+use rugix_disk::stream::ImgStream;
 use xscript::Run;
 use xscript::run;
 

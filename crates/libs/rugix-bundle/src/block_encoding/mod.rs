@@ -1,7 +1,6 @@
 //! Implementation of the block encoding for Rugix's update bundles.
 
 use std::collections::BTreeMap;
-use std::io::BufRead;
 use std::io::BufReader;
 use std::io::Read;
 use std::io::Seek;
@@ -10,11 +9,9 @@ use std::path::Path;
 
 use block_index::index_for_block_encoding;
 use block_table::BlockTable;
-use byte_calc::ByteLen;
 use byte_calc::NumBytes;
 use reportify::ResultExt;
 use reportify::bail;
-use rugix_compression::ByteProcessor;
 use tracing::debug;
 use tracing::trace;
 
@@ -76,51 +73,24 @@ fn encode_payload_file_with(
                             .seek(std::io::SeekFrom::Start(entry.offset.raw))
                             .whatever("unable to seek in payload file")?;
 
+                        let mut block_data = vec![
+                            0u8;
+                            usize::try_from(entry.size.raw).whatever(
+                                "payload block size does not fit into memory"
+                            )?
+                        ];
+                        payload_file
+                            .read_exact(&mut block_data)
+                            .whatever("unable to read payload block")?;
                         match &block_encoding.compression {
                             Some(manifest::Compression::Xz(compression)) => {
-                                let mut block_data = std::io::Cursor::new(Vec::<u8>::new());
-                                let mut compressor = rugix_compression::XzEncoder::new(
+                                crate::compression::compress(
                                     compression.level.unwrap_or(6),
-                                );
-                                let mut remaining = entry.size;
-                                while remaining > 0 {
-                                    let buffer = payload_file
-                                        .fill_buf()
-                                        .whatever("unable to read payload block")?;
-                                    if buffer.is_empty() {
-                                        bail!("payload file was truncated during block encoding");
-                                    }
-                                    let chunk_len =
-                                        usize::try_from(remaining.min(buffer.byte_len()).raw)
-                                            .whatever(
-                                                "payload block size does not fit into memory",
-                                            )?;
-                                    let chunk = &buffer[..chunk_len];
-                                    let consumed = chunk.len();
-                                    let consumed_bytes = chunk.byte_len();
-                                    compressor
-                                        .process(chunk, &mut block_data)
-                                        .whatever("unable to compress payload block")?;
-                                    remaining -= consumed_bytes;
-                                    payload_file.consume(consumed);
-                                }
-                                compressor
-                                    .finalize(&mut block_data)
-                                    .whatever("unable to finalize payload block compression")?;
-                                Ok(block_data.into_inner())
+                                    &block_data,
+                                )
+                                .whatever("unable to compress payload block")
                             }
-                            None => {
-                                let mut block_data = vec![
-                                    0u8;
-                                    usize::try_from(entry.size.raw).whatever(
-                                        "payload block size does not fit into memory"
-                                    )?
-                                ];
-                                payload_file
-                                    .read_exact(&mut block_data)
-                                    .whatever("unable to read payload block")?;
-                                Ok(block_data)
-                            }
+                            None => Ok(block_data),
                         }
                     })();
 
@@ -192,7 +162,7 @@ fn encode_payload_file_with(
             .compression
             .as_ref()
             .map(|compression| match compression {
-                manifest::Compression::Xz(_) => rugix_compression::CompressionFormat::Xz,
+                manifest::Compression::Xz(_) => crate::compression::CompressionFormat::Xz,
             }),
         chunker: block_index.config().chunker.clone(),
         block_hashes: Bytes {
@@ -219,15 +189,8 @@ fn encode_payload_file_with(
 fn compress_bytes(block_encoding: &BlockEncoding, bytes: &[u8]) -> BundleResult<Vec<u8>> {
     match &block_encoding.compression {
         Some(manifest::Compression::Xz(compression)) => {
-            let mut compressor = rugix_compression::XzEncoder::new(compression.level.unwrap_or(6));
-            let mut output = Vec::new();
-            compressor
-                .process(bytes, &mut output)
-                .whatever("unable to compress block metadata")?;
-            compressor
-                .finalize(&mut output)
-                .whatever("unable to finalize block metadata compression")?;
-            Ok(output)
+            crate::compression::compress(compression.level.unwrap_or(6), bytes)
+                .whatever("unable to compress block metadata")
         }
         None => Ok(bytes.to_vec()),
     }

@@ -62,7 +62,7 @@ use byte_calc::NumBytes;
 use reportify::Report;
 use reportify::ResultExt;
 use rugix_chunker::ChunkerAlgorithm;
-use rugix_common::path::ValidatedRelativePath;
+use rugix_fs::path::ValidatedRelativePath;
 use si_crypto_hashes::HashAlgorithm;
 use si_crypto_hashes::HashDigest;
 
@@ -227,10 +227,10 @@ mod tests {
     use std::io::Read;
     use std::io::Write;
 
+    use rugix_bundle::compression::CompressionFormat;
     use rugix_bundle::reader::BundleReader;
     use rugix_bundle::reader::BundleSource;
     use rugix_bundle::reader::StoredBlockProvider;
-    use rugix_compression::CompressionFormat;
 
     use super::DEFAULT_CHUNKER;
     use super::DEFAULT_HASH_ALGORITHM;

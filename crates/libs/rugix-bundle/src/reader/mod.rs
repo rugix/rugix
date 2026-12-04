@@ -147,8 +147,6 @@ use byte_calc::NumBytes;
 use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
-use rugix_compression::ByteProcessor;
-use rugix_compression::CompressionFormat;
 use si_crypto_hashes::HashAlgorithm;
 use si_crypto_hashes::HashDigest;
 
@@ -156,6 +154,8 @@ use crate::BUNDLE_HEADER_SIZE_LIMIT;
 use crate::BundleResult;
 use crate::PAYLOAD_HEADER_SIZE_LIMIT;
 use crate::SIGNATURES_SIZE_LIMIT;
+use crate::compression;
+use crate::compression::CompressionFormat;
 use crate::format::Signatures;
 use crate::format::decode::decode_slice;
 use crate::format::stlv::AtomHead;
@@ -757,43 +757,7 @@ fn uncompress_bytes_with_limit(
     bytes: &[u8],
     limit: usize,
 ) -> BundleResult<Vec<u8>> {
-    struct BoundedVecWriter {
-        bytes: Vec<u8>,
-        limit: usize,
-    }
-
-    impl Write for BoundedVecWriter {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            if bytes.len() > self.limit.saturating_sub(self.bytes.len()) {
-                return Err(std::io::Error::other(
-                    "decompressed bundle metadata exceeds size limit",
-                ));
-            }
-            self.bytes.extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    match format {
-        CompressionFormat::Xz => {
-            let mut decoder = rugix_compression::XzDecoder::new();
-            let mut output = BoundedVecWriter {
-                bytes: Vec::new(),
-                limit,
-            };
-            decoder
-                .process(bytes, &mut output)
-                .whatever("unable to decompress bundle metadata")?;
-            decoder
-                .finalize(&mut output)
-                .whatever("unable to finalize bundle metadata decompression")?;
-            Ok(output.bytes)
-        }
-    }
+    compression::decompress(format, bytes, limit).whatever("unable to decompress bundle data")
 }
 
 #[cfg(test)]
@@ -810,6 +774,7 @@ mod tests {
 
     use super::BundleReader;
     use super::BundleSource;
+    use super::CompressionFormat;
     use super::uncompress_bytes;
     use super::uncompress_bytes_with_limit;
     use super::validate_block_metadata_lengths;
@@ -919,7 +884,7 @@ mod tests {
 
     #[test]
     fn malformed_compressed_metadata_returns_an_error() {
-        assert!(uncompress_bytes(rugix_compression::CompressionFormat::Xz, b"not xz").is_err());
+        assert!(uncompress_bytes(CompressionFormat::Xz, b"not xz").is_err());
     }
 
     #[test]
@@ -974,16 +939,8 @@ mod tests {
 
     #[test]
     fn decompressed_metadata_has_a_hard_size_limit() {
-        use rugix_compression::ByteProcessor;
-
-        let mut compressed = Vec::new();
-        let mut encoder = rugix_compression::XzEncoder::new(1);
-        encoder.process(&[0; 128], &mut compressed).unwrap();
-        encoder.finalize(&mut compressed).unwrap();
-        assert!(
-            uncompress_bytes_with_limit(rugix_compression::CompressionFormat::Xz, &compressed, 64,)
-                .is_err()
-        );
+        let compressed = crate::compression::compress(1, &[0; 128]).unwrap();
+        assert!(uncompress_bytes_with_limit(CompressionFormat::Xz, &compressed, 64).is_err());
     }
 
     #[test]

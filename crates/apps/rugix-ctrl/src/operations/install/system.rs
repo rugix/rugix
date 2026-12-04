@@ -7,6 +7,9 @@ use std::io::Write;
 use std::path::Path;
 use std::process::Child;
 
+use crate::hooks::HooksLoader;
+use crate::hooks::RunOptions;
+use crate::slot_state::SlotState;
 use reportify::ErrorExt;
 use reportify::ResultExt;
 use reportify::bail;
@@ -18,10 +21,6 @@ use rugix_bundle::reader::DecodedPayloadInfo;
 use rugix_bundle::reader::PayloadTarget;
 use rugix_bundle::reader::StoredBlockProvider;
 use rugix_bundle::xdelta::xdelta_decompress;
-use rugix_common::pipe::buffered_pipe;
-use rugix_common::slots::SlotState;
-use rugix_hooks::HooksLoader;
-use rugix_hooks::RunOptions;
 use tracing::info;
 use tracing::trace;
 use tracing::warn;
@@ -113,11 +112,7 @@ pub(crate) fn install_payloads(
             let hook_vars = vars! {
                 RUGIX_UPDATE_PROGRESS = format!("{current_progress:.2}")
             };
-            match hooks.run_hooks(
-                "progress",
-                hook_vars,
-                RunOptions::default().with_silent(true),
-            ) {
+            match hooks.run_hooks("progress", hook_vars, &RunOptions { silent: true }) {
                 Ok(()) => progress_cursors.mark_hook_emitted(current_progress),
                 Err(error) => {
                     warn!("error running 'update-install/progress' hooks: {error:?}");
@@ -273,7 +268,8 @@ pub(crate) fn install_payloads(
                             };
                             let mut target_writer =
                                 HashWriter::new(delta_encoding.original_hash.algorithm(), target);
-                            let (mut patch_reader, patch_writer) = buffered_pipe(8192);
+                            let (mut patch_reader, patch_writer) = std::io::pipe()
+                                .whatever("unable to create pipe for delta payload")?;
                             let (decode_result, xdelta_result) = std::thread::scope(|scope| {
                                 let target_writer = &mut target_writer;
                                 let handle = scope.spawn(move || {

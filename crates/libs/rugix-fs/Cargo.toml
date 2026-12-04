@@ -1,6 +1,6 @@
 [package]
 name = "rugix-fs"
-description = "Abortable, blocking filesystem APIs with good error reporting."
+description = "Validated relative paths, durable file writes, and mounts."
 edition = "2024"
 authors.workspace = true
 version.workspace = true
@@ -10,13 +10,12 @@ homepage.workspace = true
 publish = false
 
 [dependencies]
-byte-calc.workspace = true
 nix.workspace = true
 reportify.workspace = true
-rugix-tasks.workspace = true
 tempfile.workspace = true
+thiserror.workspace = true
 tracing.workspace = true
-walkdir.workspace = true
+xscript.workspace = true
 
 [lints]
 workspace = true

@@ -11,7 +11,7 @@ use crate::config::system::SlotConfig;
 
 use super::SystemResult;
 use super::root::SystemRoot;
-use rugix_common::disk::blkdev::BlockDevice;
+use rugix_disk::blkdev::BlockDevice;
 
 /// Unique index of a slot of a system.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

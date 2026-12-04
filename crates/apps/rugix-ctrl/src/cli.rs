@@ -17,10 +17,10 @@ use rugix_cli::StatusSegment;
 use rugix_cli::widgets::ProgressBar;
 use rugix_cli::widgets::ProgressSpinner;
 use rugix_cli::widgets::Widget;
-use rugix_common::disk::blkdev::BlockDevice;
-use rugix_common::disk::blkdev::find_block_device;
-use rugix_common::mount::is_mount_point;
-use rugix_common::path::ValidatedRelativePath;
+use rugix_disk::blkdev::BlockDevice;
+use rugix_disk::blkdev::find_block_device;
+use rugix_fs::mount::is_mount_point;
+use rugix_fs::path::ValidatedRelativePath;
 use si_crypto_hashes::HashAlgorithm;
 use si_crypto_hashes::HashDigest;
 use tracing::debug;
@@ -41,7 +41,6 @@ use clap::ValueEnum;
 use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
-use rugix_common::stream_hasher::StreamHasher;
 
 use crate::apps::logs::LogQuery;
 use crate::config::output::AppFileOutput;
@@ -871,53 +870,6 @@ fn resolve_mark_good_group(
             .ok_or_else(|| whatever!("unable to find boot group {requested}"));
     }
     active.ok_or_else(|| whatever!("unable to determine the active boot group"))
-}
-
-#[derive(Debug, Clone)]
-pub enum ImageHash {
-    Sha256(Vec<u8>),
-}
-
-pub enum MaybeStreamHasher<R> {
-    NoHash {
-        reader: R,
-    },
-    Sha256 {
-        hasher: StreamHasher<R, sha2::Sha256>,
-        expected: Vec<u8>,
-    },
-}
-
-impl<R> MaybeStreamHasher<R> {
-    pub fn verify(self) -> SystemResult<()> {
-        match self {
-            MaybeStreamHasher::NoHash { .. } => Ok(()),
-            MaybeStreamHasher::Sha256 { hasher, expected } => {
-                let found = hasher.finalize();
-                if expected.as_slice() != found.as_slice() {
-                    return Err(reportify::Report::whatever(indoc::formatdoc! {
-                        r#"
-                            **Image Hash Mismatch:**
-                            Expected: {}
-                            Found: {}
-                        "#,
-                        hex::encode(expected),
-                        hex::encode(found)
-                    }));
-                }
-                Ok(())
-            }
-        }
-    }
-}
-
-impl<R: Read> Read for MaybeStreamHasher<R> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        match self {
-            MaybeStreamHasher::NoHash { reader } => reader.read(buf),
-            MaybeStreamHasher::Sha256 { hasher, .. } => hasher.read(buf),
-        }
-    }
 }
 
 pub struct UpdateState {

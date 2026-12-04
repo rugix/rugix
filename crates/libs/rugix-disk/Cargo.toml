@@ -1,0 +1,27 @@
+[package]
+name = "rugix-disk"
+description = "Partition tables of disks and disk images."
+edition = "2024"
+authors.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[dependencies]
+byte-calc.workspace = true
+nix.workspace = true
+rand.workspace = true
+reportify.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+xscript.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

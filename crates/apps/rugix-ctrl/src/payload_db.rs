@@ -4,6 +4,7 @@ use std::hash::BuildHasher;
 use std::path::Path;
 use std::path::PathBuf;
 
+use crate::slot_state::SlotState;
 use crate::system::SystemResult;
 use byte_calc::NumBytes;
 use hashbrown::DefaultHashBuilder;
@@ -20,7 +21,6 @@ use rugix_bundle::format::{self};
 use rugix_bundle::manifest::ChunkerAlgorithm;
 use rugix_bundle::reader::StoredBlock;
 use rugix_bundle::reader::StoredBlockProvider;
-use rugix_common::slots::SlotState;
 use rugix_store::Store;
 use rugix_store::StoreBlockProvider;
 use si_crypto_hashes::HashAlgorithm;
@@ -329,7 +329,7 @@ pub fn get_stored_state(slot: &str) -> SystemResult<Option<SlotState>> {
 /// Save the slot state.
 pub fn save_slot_state(slot: &str, state: &SlotState) -> SystemResult<()> {
     let state_json = serde_json::to_string(state).whatever("unable to encode slot state")?;
-    rugix_common::fsutils::atomic_write(
+    rugix_fs::fsutils::atomic_write(
         &db_dir().join(slot).join("state.json"),
         state_json.as_bytes(),
     )
@@ -409,7 +409,7 @@ fn write_index(
 ) -> SystemResult<()> {
     let slot_dir = db_root.join(slot_name);
     std::fs::create_dir_all(&slot_dir).whatever("unable to create block index directory")?;
-    rugix_common::fsutils::atomic_write(
+    rugix_fs::fsutils::atomic_write(
         &index_path(db_root, slot_name, chunker_algorithm, hash_algorithm),
         bytes,
     )

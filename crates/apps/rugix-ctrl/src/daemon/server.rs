@@ -57,7 +57,7 @@ pub(crate) fn serve(settings: DaemonSettings) -> SystemResult<()> {
         let policy = policy.clone();
         let daemon_info = daemon_info.clone();
         let max_control_frame_size = settings.max_control_frame_size;
-        rugix_tasks::spawn_blocking(move || {
+        std::thread::spawn(move || {
             if let Err(error) = handle_connection(
                 socket,
                 &config,
@@ -67,8 +67,7 @@ pub(crate) fn serve(settings: DaemonSettings) -> SystemResult<()> {
             ) {
                 warn!(error = ?error, "daemon connection failed");
             }
-        })
-        .detach();
+        });
     }
 }
 

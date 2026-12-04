@@ -3,7 +3,7 @@
 #[rust(type="::sidex::serde::Serde<::byte_calc::NumBytes>")]
 opaque NumBytes
 
-#[rust(type="::sidex::serde::Serde<::rugix_common::disk::PartitionType>")]
+#[rust(type="::sidex::serde::Serde<::rugix_disk::PartitionType>")]
 opaque PartitionType
 
 /// Bootstrapping configuration.

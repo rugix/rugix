@@ -11,7 +11,9 @@ publish = false
 [dependencies]
 clap.workspace = true
 reportify.workspace = true
-rugix-common.workspace = true
+rugix-boot.workspace = true
+rugix-disk.workspace = true
+xz2.workspace = true
 serde_json.workspace = true
 xscript.workspace = true
 

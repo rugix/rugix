@@ -1,7 +1,7 @@
 //! Operations concerning the Rugix system and its components.
 
+use crate::hooks::HooksLoader;
 use reportify::ResultExt;
-use rugix_hooks::HooksLoader;
 use serde::Deserialize;
 use serde::Serialize;
 use tracing::info;

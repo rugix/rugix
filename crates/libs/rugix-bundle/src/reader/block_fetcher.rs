@@ -5,11 +5,11 @@ use std::io::Seek;
 use std::io::SeekFrom;
 use std::ops::Range;
 
+use crate::compression::CompressionFormat;
 use byte_calc::ByteLen;
 use byte_calc::NumBytes;
 use reportify::ResultExt;
 use reportify::bail;
-use rugix_compression::CompressionFormat;
 use si_crypto_hashes::HashAlgorithm;
 use tracing::warn;
 

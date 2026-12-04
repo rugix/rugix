@@ -16,7 +16,7 @@ use crate::config::system::PartitionConfig;
 use super::SystemResult;
 use super::paths;
 use super::root::SystemRoot;
-use rugix_common::disk::blkdev::BlockDevice;
+use rugix_disk::blkdev::BlockDevice;
 
 /// Resolve the data partition block device.
 pub fn resolve_data_partition(

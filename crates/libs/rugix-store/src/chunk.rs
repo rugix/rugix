@@ -5,10 +5,8 @@ use std::path::Path;
 
 use reportify::ResultExt;
 use reportify::bail;
-use rugix_compression::ByteProcessor;
-use rugix_compression::CompressionFormat;
-use rugix_compression::XzDecoder;
-use rugix_compression::XzEncoder;
+use rugix_bundle::compression;
+use rugix_bundle::compression::CompressionFormat;
 use si_crypto_hashes::HashAlgorithm;
 
 use crate::StoreResult;
@@ -19,16 +17,13 @@ use crate::StoreResult;
 // Preset 1 needs about 10 MiB and compresses container images within 5% of preset 6.
 const COMPRESSION_LEVEL: u8 = 1;
 
+/// Largest chunk content, as objects record chunk sizes as 32-bit integers.
+const MAX_CHUNK_SIZE: usize = u32::MAX as usize;
+
 /// Compress chunk content, keeping it uncompressed if compression does not help.
 pub(crate) fn compress(data: &[u8]) -> StoreResult<(Vec<u8>, Option<CompressionFormat>)> {
-    let mut compressed = Vec::new();
-    let mut encoder = XzEncoder::new(COMPRESSION_LEVEL);
-    encoder
-        .process(data, &mut compressed)
-        .whatever("unable to compress chunk")?;
-    encoder
-        .finalize(&mut compressed)
-        .whatever("unable to compress chunk")?;
+    let compressed =
+        compression::compress(COMPRESSION_LEVEL, data).whatever("unable to compress chunk")?;
     if compressed.len() < data.len() {
         Ok((compressed, Some(CompressionFormat::Xz)))
     } else {
@@ -45,15 +40,8 @@ pub(crate) fn read(
 ) -> StoreResult<Vec<u8>> {
     let stored = fs::read(path).whatever_with(|_| format!("unable to read chunk {path:?}"))?;
     let data = match compression {
-        Some(CompressionFormat::Xz) => {
-            let mut data = Vec::new();
-            let mut decoder = XzDecoder::new();
-            decoder
-                .process(&stored, &mut data)
-                .and_then(|()| decoder.finalize(&mut data))
-                .whatever_with(|_| format!("unable to decompress chunk {path:?}"))?;
-            data
-        }
+        Some(format) => compression::decompress(format, &stored, MAX_CHUNK_SIZE)
+            .whatever_with(|_| format!("unable to decompress chunk {path:?}"))?,
         None => stored,
     };
     if algorithm.hash::<Box<[u8]>>(&data).raw() != hash {

@@ -64,7 +64,7 @@ pub fn set_flag(path: impl AsRef<Path>) -> SystemResult<()> {
 
 pub(crate) fn set_flag_data(path: impl AsRef<Path>, data: &[u8]) -> SystemResult<()> {
     let path = path.as_ref();
-    rugix_common::fsutils::atomic_write(path, data).whatever("unable to set flag")
+    rugix_fs::fsutils::atomic_write(path, data).whatever("unable to set flag")
 }
 
 pub fn set_deferred_reboot_target(boot_group: &str) -> SystemResult<()> {

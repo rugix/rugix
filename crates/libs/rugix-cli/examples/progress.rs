@@ -7,8 +7,8 @@ use tracing::info;
 
 use rugix_cli::DrawCtx;
 use rugix_cli::StatusSegment;
+use rugix_cli::style::AnsiColor;
 use rugix_cli::style::Styled;
-use rugix_cli::style::Stylize;
 use rugix_cli::widgets::Heading;
 use rugix_cli::widgets::ProgressBar;
 use rugix_cli::widgets::ProgressSpinner;
@@ -17,7 +17,8 @@ use rugix_cli::widgets::Text;
 use rugix_cli::widgets::Widget;
 
 pub fn cli() {
-    let _hello_world = rugix_cli::add_status(Styled::new("Hello World!").blue());
+    let _hello_world =
+        rugix_cli::add_status(Styled::new("Hello World!", AnsiColor::Blue.on_default()));
     let task_progress = rugix_cli::add_status(TaskProgress {
         state: Mutex::new(TaskState {
             current_step: 0,
@@ -134,8 +135,7 @@ impl StatusSegment for TaskProgress {
             let skip_lines = state.log_lines.len() - show_lines;
             Text::new(state.log_lines.iter().skip(skip_lines))
                 .prefix("> ")
-                .styled()
-                .black()
+                .styled(AnsiColor::Black.on_default())
                 .draw(ctx);
         }
     }

@@ -15,7 +15,7 @@ use slots::SystemSlots;
 use tracing::error;
 use tracing::warn;
 
-use rugix_common::disk::blkdev::BlockDevice;
+use rugix_disk::blkdev::BlockDevice;
 
 use crate::config::system::PartitionConfig;
 use crate::config::system::SystemConfig;

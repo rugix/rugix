@@ -9,9 +9,9 @@ use std::path::Path;
 
 use reportify::ResultExt;
 use reportify::ensure;
-use rugix_common::disk::Partition;
-use rugix_common::disk::PartitionTable;
-use rugix_common::disk::PartitionType;
+use rugix_disk::Partition;
+use rugix_disk::PartitionTable;
+use rugix_disk::PartitionType;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -46,7 +46,7 @@ impl Journal {
             version: 1,
             disk_id: table.disk_id.to_string(),
             configuration,
-            block_size: table.block_size.into_raw(),
+            block_size: table.block_size.raw,
             partitions: table.partitions.iter().map(Geometry::from).collect(),
             pending,
         }
@@ -68,7 +68,7 @@ impl Journal {
     pub fn save(&self, path: &Path) -> SystemResult<()> {
         let bytes =
             serde_json::to_vec_pretty(self).whatever("unable to encode bootstrap journal")?;
-        rugix_common::fsutils::atomic_write(path, &bytes)
+        rugix_fs::fsutils::atomic_write(path, &bytes)
             .whatever("unable to persist bootstrap journal")
     }
 
@@ -99,7 +99,7 @@ impl Journal {
             "bootstrap journal belongs to another disk"
         );
         ensure!(
-            self.block_size == table.block_size.into_raw()
+            self.block_size == table.block_size.raw
                 && self.partitions.len() == table.partitions.len()
                 && self
                     .partitions
