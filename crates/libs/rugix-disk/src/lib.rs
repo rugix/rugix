@@ -2,9 +2,8 @@
 //!
 //! [`PartitionTable`] describes an MBR or GPT partition table. It is read from devices
 //! and images with `sfdisk` and written back with [`PartitionTable::write`]. [`repart`]
-//! adapts an existing table to a [`repart::PartitionSchema`], and [`stream`] reads
-//! partition tables from image streams without seeking. [`img_extract`] extracts
-//! partitions from images.
+//! adapts an existing table to a [`repart::PartitionSchema`], and [`img_extract`]
+//! extracts partitions from images.
 
 #![warn(missing_docs)]
 
@@ -33,7 +32,6 @@ pub mod gpt;
 pub mod img_extract;
 pub mod mbr;
 pub mod repart;
-pub mod stream;
 
 mod ascii_numbers;
 mod const_helpers;
@@ -300,14 +298,6 @@ impl PartitionType {
         match self {
             PartitionType::Mbr(_) => PartitionTableType::Mbr,
             PartitionType::Gpt(_) => PartitionTableType::Gpt,
-        }
-    }
-
-    /// Whether the type marks an unused partition entry.
-    pub fn is_free(&self) -> bool {
-        match self {
-            PartitionType::Mbr(ty) => *ty == 0x00,
-            PartitionType::Gpt(guid) => guid.is_zero(),
         }
     }
 

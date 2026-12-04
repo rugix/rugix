@@ -104,7 +104,7 @@ mise run fuzz bundle_reader -max_total_time=60
 ```
 
 The fuzz targets in `fuzz/` feed arbitrary input to the parsers of untrusted data:
-bundles, CMS signatures, disk image streams, and boot environments. Fuzzing requires
+bundles, CMS signatures, and boot environments. Fuzzing requires
 [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz).
 
 Mise tasks enter the pinned Nix environment for native dependencies. Rustup reads

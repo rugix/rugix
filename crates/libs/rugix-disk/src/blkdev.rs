@@ -9,7 +9,6 @@ use std::fs;
 use std::hash::Hash;
 use std::io;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::FileTypeExt;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -246,20 +245,6 @@ impl From<BlockDevice> for PathBuf {
     fn from(value: BlockDevice) -> Self {
         value.path.into()
     }
-}
-
-/// Check wether the device at the given path is a block device.
-///
-/// If the path does not exist, [`false`] is returned.
-pub fn is_block_device<P: AsRef<Path>>(path: P) -> io::Result<bool> {
-    fn inner(path: &Path) -> io::Result<bool> {
-        match path.metadata() {
-            Ok(metadata) => Ok(metadata.file_type().is_block_device()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(error),
-        }
-    }
-    inner(path.as_ref())
 }
 
 /// Find the block device where a given path resides on.
