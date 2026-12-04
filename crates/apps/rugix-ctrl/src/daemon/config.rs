@@ -10,6 +10,7 @@ use reportify::ResultExt;
 use reportify::bail;
 
 use crate::error::CtrlResult;
+use crate::http_source::DEFAULT_RETRY_TIMEOUT;
 use crate::schema::daemon::DaemonConfig;
 use crate::schema::daemon::DaemonFeatureInfo;
 use crate::schema::daemon::DaemonInfo;
@@ -26,6 +27,14 @@ const MIN_MAX_CONTROL_FRAME_SIZE: u64 = 1024;
 const DEFAULT_VERIFICATION_TIMEOUT: u64 = 30 * 60;
 /// Default time in seconds within which a client must send some of a streamed bundle.
 const DEFAULT_STREAM_IDLE_TIMEOUT: u64 = 5 * 60;
+/// Default longest HTTP retry timeout in seconds that clients may request.
+///
+/// A system update holds the update lock while it retries, so this bounds how long a
+/// client can block other updates without making progress.
+const DEFAULT_MAX_HTTP_RETRY_TIMEOUT: u64 = 60 * 60;
+/// Smallest configurable longest HTTP retry timeout in seconds, so that clients with
+/// the default retry timeout are always admitted.
+const MIN_MAX_HTTP_RETRY_TIMEOUT: u64 = DEFAULT_RETRY_TIMEOUT.as_secs();
 /// Longest configurable timeout in seconds, so that deadlines always fit the clock.
 const MAX_TIMEOUT: u64 = 7 * 24 * 60 * 60;
 
@@ -37,6 +46,7 @@ pub(crate) struct DaemonSettings {
     pub(crate) max_control_frame_size: usize,
     pub(crate) verification_timeout: Duration,
     pub(crate) stream_idle_timeout: Duration,
+    pub(crate) max_http_retry_timeout: Duration,
     pub(crate) dangerously_insecure: bool,
     pub(crate) features: DaemonFeatureSettings,
 }
@@ -102,15 +112,23 @@ fn resolve_daemon_settings(config: DaemonConfig) -> CtrlResult<DaemonSettings> {
     if !socket_path.is_absolute() {
         bail!("daemon socket path {socket_path:?} must be absolute");
     }
-    let verification_timeout = positive_seconds(
+    let verification_timeout = timeout_seconds(
         config.verification_timeout,
         DEFAULT_VERIFICATION_TIMEOUT,
+        1,
         "verification timeout",
     )?;
-    let stream_idle_timeout = positive_seconds(
+    let stream_idle_timeout = timeout_seconds(
         config.stream_idle_timeout,
         DEFAULT_STREAM_IDLE_TIMEOUT,
+        1,
         "stream idle timeout",
+    )?;
+    let max_http_retry_timeout = timeout_seconds(
+        config.max_http_retry_timeout,
+        DEFAULT_MAX_HTTP_RETRY_TIMEOUT,
+        MIN_MAX_HTTP_RETRY_TIMEOUT,
+        "maximum HTTP retry timeout",
     )?;
     let features = config.features.unwrap_or_default();
     Ok(DaemonSettings {
@@ -119,6 +137,7 @@ fn resolve_daemon_settings(config: DaemonConfig) -> CtrlResult<DaemonSettings> {
         max_control_frame_size,
         verification_timeout,
         stream_idle_timeout,
+        max_http_retry_timeout,
         dangerously_insecure: config.dangerously_insecure.unwrap_or(false),
         features: DaemonFeatureSettings {
             factory_reset: features.factory_reset.unwrap_or(false),
@@ -129,11 +148,16 @@ fn resolve_daemon_settings(config: DaemonConfig) -> CtrlResult<DaemonSettings> {
     })
 }
 
-/// Duration of a configured number of seconds, from one second to [`MAX_TIMEOUT`].
-fn positive_seconds(seconds: Option<u64>, default: u64, name: &str) -> CtrlResult<Duration> {
+/// Duration of a configured number of seconds, from `min` to [`MAX_TIMEOUT`].
+fn timeout_seconds(
+    seconds: Option<u64>,
+    default: u64,
+    min: u64,
+    name: &str,
+) -> CtrlResult<Duration> {
     let seconds = seconds.unwrap_or(default);
-    if !(1..=MAX_TIMEOUT).contains(&seconds) {
-        bail!("daemon {name} must be between 1 and {MAX_TIMEOUT} seconds");
+    if !(min..=MAX_TIMEOUT).contains(&seconds) {
+        bail!("daemon {name} must be between {min} and {MAX_TIMEOUT} seconds");
     }
     Ok(Duration::from_secs(seconds))
 }
@@ -156,6 +180,7 @@ mod tests {
         assert!(!settings.features.app_lifecycle);
         assert_eq!(settings.verification_timeout, Duration::from_secs(1800));
         assert_eq!(settings.stream_idle_timeout, Duration::from_secs(300));
+        assert_eq!(settings.max_http_retry_timeout, Duration::from_secs(3600));
     }
 
     #[test]
@@ -165,6 +190,8 @@ mod tests {
             "stream-idle-timeout = 0",
             "verification-timeout = 604801",
             "stream-idle-timeout = 604801",
+            "max-http-retry-timeout = 599",
+            "max-http-retry-timeout = 604801",
         ] {
             assert!(resolve_daemon_settings(toml::from_str(config).unwrap()).is_err());
         }
@@ -190,6 +217,7 @@ mod tests {
                 max-control-frame-size = 4096
                 verification-timeout = 3600
                 stream-idle-timeout = 900
+                max-http-retry-timeout = 86400
                 dangerously-insecure = true
 
                 [features]
@@ -206,6 +234,7 @@ mod tests {
         assert_eq!(settings.max_control_frame_size, 4096);
         assert_eq!(settings.verification_timeout, Duration::from_secs(3600));
         assert_eq!(settings.stream_idle_timeout, Duration::from_secs(900));
+        assert_eq!(settings.max_http_retry_timeout, Duration::from_secs(86400));
         assert!(settings.dangerously_insecure);
         assert!(settings.features.factory_reset);
         assert!(settings.features.system_commit);

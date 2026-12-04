@@ -181,6 +181,7 @@ mod tests {
             max_control_frame_size: 1024 * 1024,
             verification_timeout: Duration::from_secs(1800),
             stream_idle_timeout: Duration::from_secs(300),
+            max_http_retry_timeout: Duration::from_secs(3600),
             dangerously_insecure: false,
             features: DaemonFeatureSettings::default(),
         });

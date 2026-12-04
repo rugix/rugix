@@ -37,6 +37,15 @@
       "minimum": 0,
       "pattern": "^[0-9]+$"
     },
+    "max-http-retry-timeout": {
+      "type": [
+        "integer",
+        "string"
+      ],
+      "format": "uint64",
+      "minimum": 0,
+      "pattern": "^[0-9]+$"
+    },
     "dangerously-insecure": {
       "type": "boolean"
     },

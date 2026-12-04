@@ -31,7 +31,6 @@ use crate::apps::manager::AppManager;
 use crate::bundle::source::BundleInput;
 use crate::bundle::source::BundleSourceResult;
 use crate::bundle::source::InstallSource;
-use crate::bundle::source::VerificationDeadline;
 use crate::bundle::source::with_bundle_source;
 use crate::error::CtrlResult;
 use crate::schema::apps::AppConfiguration;
@@ -74,11 +73,10 @@ impl Operation for InstallBundle {
                 events.emit(BundleInstallEvent::Started);
                 context.with_app_manager(|manager| {
                     install_bundle(
-                        context.config(),
+                        context,
                         source,
                         input,
                         options,
-                        context.verification_deadline(),
                         ResolvedInstallTarget::Apps(manager),
                         events,
                     )
@@ -94,11 +92,10 @@ impl Operation for InstallBundle {
                 // bundle is verified, which then checks the system again.
                 SystemTarget::resolve(boot_group.as_deref(), reboot)?;
                 install_bundle(
-                    context.config(),
+                    context,
                     source,
                     input,
                     options,
-                    context.verification_deadline(),
                     ResolvedInstallTarget::System {
                         boot_group,
                         reboot,
@@ -261,14 +258,14 @@ impl BundleKind {
 }
 
 fn install_bundle(
-    config: &Config,
+    context: &ExecutionContext<'_>,
     source: InstallSource,
     input: BundleInput,
     options: BundleInstallOptions,
-    deadline: &VerificationDeadline,
     target: ResolvedInstallTarget<'_>,
     events: &mut dyn EventSink<BundleInstallEvent>,
 ) -> CtrlResult<()> {
+    let config = context.config();
     let kind = match &target {
         ResolvedInstallTarget::Apps(_) => BundleKind::App,
         ResolvedInstallTarget::System { .. } => BundleKind::System,
@@ -277,12 +274,11 @@ fn install_bundle(
         output,
         download_stats,
     } = with_verified_bundle(
-        config,
+        context,
         source,
         input,
         &options,
         kind,
-        deadline,
         |bundle_reader| match &target {
             ResolvedInstallTarget::Apps(manager) => {
                 apps::install_payloads(config, manager, bundle_reader, &options, events)?;
@@ -488,21 +484,22 @@ impl PayloadTarget for BufferedPipeTarget {
 }
 
 fn with_verified_bundle<T>(
-    config: &Config,
+    context: &ExecutionContext<'_>,
     source: InstallSource,
     input: BundleInput,
     options: &BundleInstallOptions,
     kind: BundleKind,
-    deadline: &VerificationDeadline,
     install: impl FnOnce(BundleReader) -> CtrlResult<T>,
 ) -> CtrlResult<BundleSourceResult<T>> {
+    let deadline = context.verification_deadline();
     with_bundle_source(
         source,
         input,
         deadline,
+        context.cancellation(),
         |source, size_hint, reader_options| {
             let bundle_reader =
-                start_verified_bundle(config, source, options, kind, reader_options)?
+                start_verified_bundle(context.config(), source, options, kind, reader_options)?
                     .with_size_hint(size_hint);
             deadline.settle_verified()?;
             install(bundle_reader)

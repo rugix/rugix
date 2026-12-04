@@ -86,22 +86,34 @@
 - The output of `docker`, `docker compose`, and `systemctl` goes to stderr, so that it
   no longer mixes with JSON events on stdout.
 
+### HTTP Downloads
+
+- Bundle downloads retry transient errors for `--http-retry-timeout` seconds after
+  their first failure since they last made progress, 10 minutes by default, so that
+  they survive network outages of that length. `--http-max-retries` optionally
+  limits the consecutive attempts as well and no longer has a default. Retries wait
+  at least 0.1 seconds. Previously, five retries gave up after about 30 seconds
+  without network.
+
 ### Privileged Daemon
 
 - `rugix-ctrl apps install --config` through the daemon requires the `app-lifecycle`
   feature, like setting the configuration directly. Previously, it bypassed that
   feature.
 
-- The daemon refuses HTTP settings above fixed limits, at most 16 concurrent requests
-  of 16 MiB, 100 retries, a stall timeout of 10 minutes, and backoffs of 60 seconds,
-  and expects a bundle to be verified within 30 minutes and a streamed bundle to
-  arrive at a rate of at least 64 KiB per 5 minutes of waiting. The
+- The daemon refuses HTTP settings beyond its limits, at most 16 concurrent requests
+  of 16 MiB, a stall timeout of 10 minutes, backoffs from 1 to 60 seconds, and a
+  retry timeout of `max-http-retry-timeout` in `/etc/rugix/daemon.toml`, 1 hour by
+  default, which bounds how long a system update can hold the update lock without
+  progress. It expects a bundle to be verified within 30 minutes and a streamed
+  bundle to arrive at a rate of at least 64 KiB per 5 minutes of waiting. The
   `verification-timeout` and `stream-idle-timeout` settings in
   `/etc/rugix/daemon.toml` change both times, for example for devices on unreliable
   networks. System updates take the update lock only once their bundle is verified,
-  so that unverified bundles cannot hold it. The daemon logs the credentials of each
-  client with the operation it requests. Previously, clients could make it buffer
-  large amounts of memory or hold the update lock.
+  so that unverified bundles cannot hold it, and the daemon stops downloading a
+  bundle once its client closes the connection. The daemon logs the credentials of
+  each client with the operation it requests. Previously, clients could make it
+  buffer large amounts of memory or hold the update lock.
 
 - The `socket-group` setting in `/etc/rugix/daemon.toml` sets the group of the
   daemon's socket, so that the daemon can run as `root:root` and the files it creates

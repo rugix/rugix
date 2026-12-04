@@ -15,6 +15,9 @@ record DaemonConfig {
     /// Seconds within which a client must send 64 KiB of a streamed bundle, 300 by
     /// default and at most a week.
     stream_idle_timeout?: u64,
+    /// Longest HTTP retry timeout in seconds that clients may request, 3600 by default,
+    /// at least 600, and at most a week.
+    max_http_retry_timeout?: u64,
     /// Allow installation options that bypass verification or compatibility checks.
     dangerously_insecure?: bool,
     /// Additional privileged operation families exposed by the daemon.

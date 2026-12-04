@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::io::Read;
+use std::os::fd::AsFd;
 use std::os::unix::fs::FileTypeExt;
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::fs::PermissionsExt;
@@ -10,11 +11,16 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 use std::time::Instant;
 
+use nix::poll::PollFd;
+use nix::poll::PollFlags;
+use nix::poll::PollTimeout;
+use nix::poll::poll;
 use reportify::Report;
 use reportify::ResultExt;
 use reportify::bail;
@@ -38,6 +44,7 @@ use crate::bundle::source::VerificationDeadline;
 use crate::config::load_ctrl_config;
 use crate::error::CtrlError;
 use crate::error::CtrlResult;
+use crate::http_source::Cancellation;
 use crate::operations::EventSink;
 use crate::operations::Operation;
 use crate::operations::local::LocalExecutor;
@@ -220,6 +227,10 @@ fn dispatch(
         Request::QueryInfo => write_output(&mut socket, max_frame_size, daemon_info),
         Request::InstallBundle(operation) => {
             let deadline = VerificationDeadline::after(Some(limits.verification_timeout));
+            // An HTTP download would otherwise continue, and may hold the update lock,
+            // after its client is gone.
+            let cancellation = Arc::new(Cancellation::default());
+            let _watch = DisconnectWatch::spawn(&socket, Arc::clone(&cancellation))?;
             let input = match &operation.source {
                 InstallSource::Stream => BundleInput::Stream(Box::new(ProgressReader::new(
                     socket
@@ -230,7 +241,9 @@ fn dispatch(
                 ))),
                 InstallSource::Http { .. } => BundleInput::None,
             };
-            let executor = executor.with_verification_deadline(deadline);
+            let executor = executor
+                .with_verification_deadline(deadline)
+                .with_cancellation(cancellation);
             execute_operation(&executor, operation, input, &mut socket, max_frame_size)
         }
         Request::QuerySystem(operation) => {
@@ -390,6 +403,60 @@ impl Read for DeadlineReader<'_> {
                 Err(timed_out())
             }
             result => result,
+        }
+    }
+}
+
+/// Cancels an operation once its client closes the connection.
+///
+/// Only a closed connection counts: clients shut down their sending side once they
+/// have sent their request and input, but keep receiving the operation's output.
+struct DisconnectWatch {
+    done: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl DisconnectWatch {
+    /// Interval at which the watch checks whether its operation has ended.
+    const POLL_INTERVAL: u16 = 250;
+
+    fn spawn(socket: &UnixStream, cancellation: Arc<Cancellation>) -> CtrlResult<Self> {
+        let socket = socket
+            .try_clone()
+            .whatever("unable to watch daemon connection")?;
+        let done = Arc::new(AtomicBool::new(false));
+        let thread = std::thread::spawn({
+            let done = Arc::clone(&done);
+            move || {
+                while !done.load(Ordering::Relaxed) {
+                    let mut fds = [PollFd::new(socket.as_fd(), PollFlags::empty())];
+                    let closed = match poll(&mut fds, PollTimeout::from(Self::POLL_INTERVAL)) {
+                        Ok(_) => fds[0].revents().is_some_and(|events| {
+                            events.intersects(PollFlags::POLLHUP | PollFlags::POLLERR)
+                        }),
+                        Err(nix::errno::Errno::EINTR) => false,
+                        Err(_) => true,
+                    };
+                    if closed {
+                        warn!("daemon client disconnected, canceling its operation");
+                        cancellation.cancel();
+                        return;
+                    }
+                }
+            }
+        });
+        Ok(Self {
+            done,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for DisconnectWatch {
+    fn drop(&mut self) {
+        self.done.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
         }
     }
 }
@@ -652,6 +719,7 @@ mod tests {
     use std::net::Shutdown;
     use std::os::unix::net::UnixStream;
     use std::path::PathBuf;
+    use std::sync::Arc;
     use std::time::Duration;
     use std::time::Instant;
 
@@ -659,6 +727,7 @@ mod tests {
 
     use super::ConnectionLimits;
     use super::DeadlineReader;
+    use super::DisconnectWatch;
     use super::ProgressReader;
     use super::check_socket_directory;
     use super::client_message;
@@ -672,6 +741,7 @@ mod tests {
     use crate::daemon::protocol::decode_response;
     use crate::daemon::protocol::read_response;
     use crate::daemon::protocol::write_request;
+    use crate::http_source::Cancellation;
     use crate::operations::apps::ListApps;
     use crate::schema::config::Config;
     use crate::schema::output::AppListEntryOutput;
@@ -715,6 +785,24 @@ mod tests {
         check_socket_directory(&trusted.join("direct")).unwrap();
     }
 
+    /// Verifies that closing a connection cancels its operation, unlike shutting down
+    /// only the client's sending side.
+    #[test]
+    fn closed_connections_cancel_their_operation() {
+        let (client, server) = UnixStream::pair().unwrap();
+        let cancellation = Arc::new(Cancellation::default());
+        let _watch = DisconnectWatch::spawn(&server, Arc::clone(&cancellation)).unwrap();
+        client.shutdown(Shutdown::Write).unwrap();
+        std::thread::sleep(Duration::from_millis(600));
+        assert!(!cancellation.is_canceled());
+        drop(client);
+        let started = Instant::now();
+        while !cancellation.is_canceled() {
+            assert!(started.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     /// Verifies that reading a streamed bundle ends at its verification deadline.
     #[test]
     fn stream_reads_end_at_the_verification_deadline() {
@@ -738,6 +826,7 @@ mod tests {
             max_control_frame_size: 1024 * 1024,
             verification_timeout: Duration::from_secs(1800),
             stream_idle_timeout: Duration::from_secs(300),
+            max_http_retry_timeout: Duration::from_secs(3600),
             dangerously_insecure: false,
             features: DaemonFeatureSettings::default(),
         };

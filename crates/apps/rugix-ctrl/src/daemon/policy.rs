@@ -17,40 +17,46 @@ use crate::operations::install::SystemRebootMode;
 pub(crate) struct AdmissionPolicy {
     dangerously_insecure: bool,
     features: DaemonFeatureSettings,
+    max_http_retry_timeout: Duration,
 }
 
 /// Largest HTTP fetch settings that clients may request from the daemon, which runs
 /// the download with its privileges and memory.
 const MAX_HTTP_CONCURRENCY: usize = 16;
 const MAX_HTTP_RANGE_SIZE: usize = 16 * 1024 * 1024;
-const MAX_HTTP_RETRIES: u32 = 100;
 const MAX_HTTP_STALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const MAX_HTTP_BACKOFF: Duration = Duration::from_secs(60);
-
-/// Fail if a client requests HTTP fetch settings beyond the daemon's limits.
-fn authorize_install_source(source: &InstallSource) -> CtrlResult<()> {
-    let InstallSource::Http { retry, fetch, .. } = source else {
-        return Ok(());
-    };
-    if fetch.concurrency.get() > MAX_HTTP_CONCURRENCY
-        || fetch.max_range_size.get() > MAX_HTTP_RANGE_SIZE
-        || retry.max_retries > MAX_HTTP_RETRIES
-        || fetch.stall_timeout > MAX_HTTP_STALL_TIMEOUT
-        || retry.initial_backoff.max(retry.max_backoff) > MAX_HTTP_BACKOFF
-    {
-        bail!(
-            "HTTP settings exceed the daemon's limits: at most {MAX_HTTP_CONCURRENCY} concurrent requests of 16MiB, {MAX_HTTP_RETRIES} retries, 600 seconds of stall timeout, and 60 seconds of backoff"
-        );
-    }
-    Ok(())
-}
+/// Shortest HTTP backoff that clients may request, so that retries do not hammer an
+/// unreachable server for the whole retry timeout.
+const MIN_HTTP_BACKOFF: Duration = Duration::from_secs(1);
 
 impl AdmissionPolicy {
     pub(crate) fn new(settings: &DaemonSettings) -> Self {
         Self {
             dangerously_insecure: settings.dangerously_insecure,
             features: settings.features,
+            max_http_retry_timeout: settings.max_http_retry_timeout,
         }
+    }
+
+    /// Fail if a client requests HTTP fetch settings beyond the daemon's limits.
+    fn authorize_install_source(&self, source: &InstallSource) -> CtrlResult<()> {
+        let InstallSource::Http { retry, fetch, .. } = source else {
+            return Ok(());
+        };
+        if fetch.concurrency.get() > MAX_HTTP_CONCURRENCY
+            || fetch.max_range_size.get() > MAX_HTTP_RANGE_SIZE
+            || retry.timeout > self.max_http_retry_timeout
+            || fetch.stall_timeout > MAX_HTTP_STALL_TIMEOUT
+            || retry.initial_backoff.max(retry.max_backoff) > MAX_HTTP_BACKOFF
+            || retry.initial_backoff.min(retry.max_backoff) < MIN_HTTP_BACKOFF
+        {
+            bail!(
+                "HTTP settings exceed the daemon's limits: at most {MAX_HTTP_CONCURRENCY} concurrent requests of 16MiB, a retry timeout of {} seconds, a stall timeout of 600 seconds, and backoffs from 1 to 60 seconds",
+                self.max_http_retry_timeout.as_secs()
+            );
+        }
+        Ok(())
     }
 
     pub(crate) fn authorize(&self, request: &Request) -> CtrlResult<()> {
@@ -58,7 +64,7 @@ impl AdmissionPolicy {
             Request::QueryInfo => {}
             Request::InstallBundle(operation) => {
                 self.authorize_install_options(&operation.options)?;
-                authorize_install_source(&operation.source)?;
+                self.authorize_install_source(&operation.source)?;
                 if let InstallTarget::System { reboot, .. } = &operation.target {
                     let explicitly_reboots = matches!(
                         reboot,
@@ -466,7 +472,7 @@ mod tests {
             ),
             (
                 RetryConfig {
-                    max_retries: u32::MAX,
+                    timeout: Duration::from_secs(3601),
                     ..RetryConfig::default()
                 },
                 HttpFetchConfig::default(),
@@ -474,6 +480,13 @@ mod tests {
             (
                 RetryConfig {
                     max_backoff: Duration::from_secs(u64::MAX),
+                    ..RetryConfig::default()
+                },
+                HttpFetchConfig::default(),
+            ),
+            (
+                RetryConfig {
+                    initial_backoff: Duration::ZERO,
                     ..RetryConfig::default()
                 },
                 HttpFetchConfig::default(),
@@ -491,6 +504,7 @@ mod tests {
             max_control_frame_size: 1024,
             verification_timeout: Duration::from_secs(1800),
             stream_idle_timeout: Duration::from_secs(300),
+            max_http_retry_timeout: Duration::from_secs(3600),
             dangerously_insecure,
             features,
         })

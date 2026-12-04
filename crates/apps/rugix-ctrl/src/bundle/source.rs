@@ -185,11 +185,13 @@ impl Drop for SettleOnDrop<'_> {
 /// Open the shared file, stream, or HTTP input for a bundle operation.
 ///
 /// Reading a streamed bundle fails, and an HTTP download is canceled, once `deadline`
-/// passes unless the caller settles it before.
+/// passes unless the caller settles it before. Canceling `cancellation` also ends an
+/// HTTP download, including its waits between retries.
 pub(crate) fn with_bundle_source<T>(
     source: InstallSource,
     input: BundleInput,
     deadline: &VerificationDeadline,
+    cancellation: &Arc<Cancellation>,
     install: impl FnOnce(BundleSource, Option<NumBytes>, ReaderOptions) -> CtrlResult<T>,
 ) -> CtrlResult<BundleSourceResult<T>> {
     let _settle = SettleOnDrop(deadline);
@@ -231,11 +233,11 @@ pub(crate) fn with_bundle_source<T>(
                 RangeQueryStrategy::Dynamic
             };
             // The deadline covers the first request too, which opening the source sends.
-            let cancellation = Arc::new(Cancellation::default());
             deadline.on_expiry({
-                let cancellation = Arc::clone(&cancellation);
+                let cancellation = Arc::clone(cancellation);
                 move || cancellation.cancel()
             });
+            let cancellation = Arc::clone(cancellation);
             let source =
                 HttpSource::new_cancelable(&url, range_query_strategy, retry, &fetch, cancellation)
                     .whatever("unable to create HTTP source")?;
