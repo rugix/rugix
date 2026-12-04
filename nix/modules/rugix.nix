@@ -32,7 +32,7 @@ in
     apps.dockerCompose.enable = mkEnableOption "Docker Compose Rugix Apps";
 
     daemon = {
-      enable = mkEnableOption "the privileged Rugix Ctrl operation daemon";
+      enable = mkEnableOption "the privileged Rugix Ctrl operation daemon, which requires a Rugix Ctrl newer than 1.5.1 for its `socket-group` setting";
 
       features = {
         factoryReset = mkEnableOption "factory-reset operations through the daemon";
@@ -70,6 +70,9 @@ in
 
       environment.etc."rugix/daemon.toml" = mkIf cfg.daemon.enable {
         source = toml.generate "rugix-daemon.toml" {
+          # The daemon itself stays `root:root`, so that the files it creates do not
+          # belong to its clients' group.
+          socket-group = "rugix-daemon";
           features = {
             factory-reset = cfg.daemon.features.factoryReset;
             system-commit = cfg.daemon.features.systemCommit;
@@ -87,8 +90,6 @@ in
           serviceConfig = {
             Type = "simple";
             User = "root";
-            Group = "rugix-daemon";
-            UMask = "0117";
             ExecStart = "${cfg.package}/bin/rugix-ctrl daemon";
             Restart = "on-failure";
           };

@@ -1,10 +1,23 @@
 /// Configuration for the privileged Rugix Ctrl daemon.
 #[json(rename_all = "kebab-case")]
 record DaemonConfig {
-    /// Path of the daemon's Unix socket.
+    /// Absolute path of the daemon's Unix socket.
     socket_path?: string,
-    /// Maximum size of a serialized control frame in bytes.
+    /// Group whose members may connect to the daemon's socket.
+    ///
+    /// Without it, the socket belongs to the daemon's effective group.
+    socket_group?: string,
+    /// Maximum size of a serialized control frame in bytes, at least 1024.
     max_control_frame_size?: u64,
+    /// Seconds within which a bundle's signature must be verified, 1800 by default
+    /// and at most a week.
+    verification_timeout?: u64,
+    /// Seconds within which a client must send 64 KiB of a streamed bundle, 300 by
+    /// default and at most a week.
+    stream_idle_timeout?: u64,
+    /// Longest HTTP retry timeout in seconds that clients may request, 3600 by default,
+    /// at least 600, and at most a week.
+    max_http_retry_timeout?: u64,
     /// Allow installation options that bypass verification or compatibility checks.
     dangerously_insecure?: bool,
     /// Additional privileged operation families exposed by the daemon.
@@ -20,7 +33,8 @@ record DaemonFeatures {
     system_commit?: bool,
     /// Allow rebooting the system.
     system_reboot?: bool,
-    /// Allow starting, stopping, activating, removing, and garbage collecting apps,
+    /// Allow starting, stopping, activating, deactivating, rolling back, removing, and
+    /// garbage collecting apps, setting their configuration, also when installing them,
     /// and inspecting their configuration and logs.
     app_lifecycle?: bool,
 }

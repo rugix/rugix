@@ -80,7 +80,7 @@ mod tests {
                 "https://example.invalid/bundle",
             ];
             for (extra, expected) in [
-                (Vec::new(), (60, 1024 * 1024, 4, false, 5, 1, 30)),
+                (Vec::new(), (60, 1024 * 1024, 4, false, 600, None, 1, 30)),
                 (
                     vec![
                         "--http-stall-timeout",
@@ -90,6 +90,8 @@ mod tests {
                         "--http-concurrency",
                         "2",
                         "--disable-range-queries",
+                        "--http-retry-timeout",
+                        "60",
                         "--http-max-retries",
                         "3",
                         "--http-retry-initial-backoff",
@@ -97,7 +99,7 @@ mod tests {
                         "--http-retry-max-backoff",
                         "10",
                     ],
-                    (120, 256 * 1024, 2, true, 3, 2, 10),
+                    (120, 256 * 1024, 2, true, 60, Some(3), 2, 10),
                 ),
             ] {
                 let parsed = Args::try_parse_from(arguments.into_iter().chain(extra)).unwrap();
@@ -112,6 +114,7 @@ mod tests {
                     http.http_max_range_size.get(),
                     http.http_concurrency.get(),
                     http.disable_range_queries,
+                    http.http_retry_timeout,
                     http.http_max_retries,
                     http.http_retry_initial_backoff,
                     http.http_retry_max_backoff,

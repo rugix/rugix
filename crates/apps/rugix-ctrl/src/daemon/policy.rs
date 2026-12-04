@@ -1,10 +1,13 @@
 //! Admission policy for operations crossing the privilege boundary.
 
+use std::time::Duration;
+
 use reportify::bail;
 
 use super::config::DaemonFeatureSettings;
 use super::config::DaemonSettings;
 use super::protocol::Request;
+use crate::bundle::source::InstallSource;
 use crate::error::CtrlResult;
 use crate::operations::install::BundleInstallOptions;
 use crate::operations::install::InstallTarget;
@@ -14,14 +17,46 @@ use crate::operations::install::SystemRebootMode;
 pub(crate) struct AdmissionPolicy {
     dangerously_insecure: bool,
     features: DaemonFeatureSettings,
+    max_http_retry_timeout: Duration,
 }
+
+/// Largest HTTP fetch settings that clients may request from the daemon, which runs
+/// the download with its privileges and memory.
+const MAX_HTTP_CONCURRENCY: usize = 16;
+const MAX_HTTP_RANGE_SIZE: usize = 16 * 1024 * 1024;
+const MAX_HTTP_STALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+const MAX_HTTP_BACKOFF: Duration = Duration::from_secs(60);
+/// Shortest HTTP backoff that clients may request, so that retries do not hammer an
+/// unreachable server for the whole retry timeout.
+const MIN_HTTP_BACKOFF: Duration = Duration::from_secs(1);
 
 impl AdmissionPolicy {
     pub(crate) fn new(settings: &DaemonSettings) -> Self {
         Self {
             dangerously_insecure: settings.dangerously_insecure,
             features: settings.features,
+            max_http_retry_timeout: settings.max_http_retry_timeout,
         }
+    }
+
+    /// Fail if a client requests HTTP fetch settings beyond the daemon's limits.
+    fn authorize_install_source(&self, source: &InstallSource) -> CtrlResult<()> {
+        let InstallSource::Http { retry, fetch, .. } = source else {
+            return Ok(());
+        };
+        if fetch.concurrency.get() > MAX_HTTP_CONCURRENCY
+            || fetch.max_range_size.get() > MAX_HTTP_RANGE_SIZE
+            || retry.timeout > self.max_http_retry_timeout
+            || fetch.stall_timeout > MAX_HTTP_STALL_TIMEOUT
+            || retry.initial_backoff.max(retry.max_backoff) > MAX_HTTP_BACKOFF
+            || retry.initial_backoff.min(retry.max_backoff) < MIN_HTTP_BACKOFF
+        {
+            bail!(
+                "HTTP settings exceed the daemon's limits: at most {MAX_HTTP_CONCURRENCY} concurrent requests of 16MiB, a retry timeout of {} seconds, a stall timeout of 600 seconds, and backoffs from 1 to 60 seconds",
+                self.max_http_retry_timeout.as_secs()
+            );
+        }
+        Ok(())
     }
 
     pub(crate) fn authorize(&self, request: &Request) -> CtrlResult<()> {
@@ -29,6 +64,7 @@ impl AdmissionPolicy {
             Request::QueryInfo => {}
             Request::InstallBundle(operation) => {
                 self.authorize_install_options(&operation.options)?;
+                self.authorize_install_source(&operation.source)?;
                 if let InstallTarget::System { reboot, .. } = &operation.target {
                     let explicitly_reboots = matches!(
                         reboot,
@@ -96,10 +132,7 @@ impl AdmissionPolicy {
             insecure_skip_bundle_verification,
             insecure_allow_missing_block_index,
             skip_compatibility_check,
-            // Supplying application configuration is not a security override: it is
-            // validated against the app's schema and a client authorized for the
-            // `app-lifecycle` feature can already set configuration directly.
-            app_configuration: _,
+            app_configuration,
             // The origin is recorded without being interpreted, and an inactive
             // generation can already be activated by the same clients.
             app_origin: _,
@@ -114,6 +147,10 @@ impl AdmissionPolicy {
             bail!(
                 "daemon installation security overrides are disabled; set `dangerously-insecure = true` in /etc/rugix/daemon.toml to enable them"
             );
+        }
+        // Supplying a configuration sets it, as `apps configuration set` does.
+        if app_configuration.is_some() {
+            self.require_app_lifecycle()?;
         }
         Ok(())
     }
@@ -147,7 +184,9 @@ impl AdmissionPolicy {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroUsize;
     use std::path::PathBuf;
+    use std::time::Duration;
 
     use si_crypto_hashes::HashAlgorithm;
     use si_crypto_hashes::HashDigest;
@@ -157,6 +196,8 @@ mod tests {
     use crate::daemon::config::DaemonFeatureSettings;
     use crate::daemon::config::DaemonSettings;
     use crate::daemon::protocol::Request;
+    use crate::http_source::HttpFetchConfig;
+    use crate::http_source::RetryConfig;
     use crate::operations::apps::ActivateApp;
     use crate::operations::apps::QueryAppConfiguration;
     use crate::operations::apps::QueryAppConfigurationSchema;
@@ -374,10 +415,96 @@ mod tests {
         policy(true, lifecycle).authorize(&operation()).unwrap();
     }
 
+    /// Verifies that supplying an app configuration with an installation requires the
+    /// `app-lifecycle` feature, like setting it directly.
+    #[test]
+    fn install_configuration_requires_app_lifecycle() {
+        let options = BundleInstallOptions {
+            app_configuration: Some(crate::apps::configuration::parse("{}").unwrap()),
+            ..secure_options()
+        };
+        let request = Request::InstallBundle(app_install(options));
+        assert!(
+            policy(false, DaemonFeatureSettings::default())
+                .authorize(&request)
+                .is_err()
+        );
+        let features = DaemonFeatureSettings {
+            app_lifecycle: true,
+            ..DaemonFeatureSettings::default()
+        };
+        policy(false, features).authorize(&request).unwrap();
+    }
+
+    /// Verifies that the daemon refuses HTTP settings beyond its limits.
+    #[test]
+    fn http_settings_are_bounded() {
+        let install = |retry: RetryConfig, fetch: HttpFetchConfig| {
+            Request::InstallBundle(InstallBundle {
+                source: InstallSource::Http {
+                    url: "https://example.com/bundle.rugixb".to_owned(),
+                    disable_range_queries: false,
+                    retry,
+                    fetch,
+                },
+                target: InstallTarget::Apps,
+                options: secure_options(),
+            })
+        };
+        let policy = policy(false, DaemonFeatureSettings::default());
+        policy
+            .authorize(&install(RetryConfig::default(), HttpFetchConfig::default()))
+            .unwrap();
+        let excessive = [
+            (
+                RetryConfig::default(),
+                HttpFetchConfig {
+                    max_range_size: NonZeroUsize::new(1 << 30).unwrap(),
+                    ..HttpFetchConfig::default()
+                },
+            ),
+            (
+                RetryConfig::default(),
+                HttpFetchConfig {
+                    concurrency: NonZeroUsize::new(1024).unwrap(),
+                    ..HttpFetchConfig::default()
+                },
+            ),
+            (
+                RetryConfig {
+                    timeout: Duration::from_secs(3601),
+                    ..RetryConfig::default()
+                },
+                HttpFetchConfig::default(),
+            ),
+            (
+                RetryConfig {
+                    max_backoff: Duration::from_secs(u64::MAX),
+                    ..RetryConfig::default()
+                },
+                HttpFetchConfig::default(),
+            ),
+            (
+                RetryConfig {
+                    initial_backoff: Duration::ZERO,
+                    ..RetryConfig::default()
+                },
+                HttpFetchConfig::default(),
+            ),
+        ];
+        for (retry, fetch) in excessive {
+            assert!(policy.authorize(&install(retry, fetch)).is_err());
+        }
+    }
+
     fn policy(dangerously_insecure: bool, features: DaemonFeatureSettings) -> AdmissionPolicy {
         AdmissionPolicy::new(&DaemonSettings {
             socket_path: PathBuf::from("/tmp/rugix-test.sock"),
+            socket_group: None,
             max_control_frame_size: 1024,
+            verification_timeout: Duration::from_secs(1800),
+            stream_idle_timeout: Duration::from_secs(300),
+            max_http_retry_timeout: Duration::from_secs(3600),
             dangerously_insecure,
             features,
         })

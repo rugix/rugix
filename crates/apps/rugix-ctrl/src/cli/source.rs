@@ -27,6 +27,7 @@ pub(crate) fn resolve_cli_bundle_source(
                 url: bundle.to_owned(),
                 disable_range_queries: http.disable_range_queries,
                 retry: RetryConfig {
+                    timeout: Duration::from_secs(http.http_retry_timeout),
                     max_retries: http.http_max_retries,
                     initial_backoff: Duration::from_secs(http.http_retry_initial_backoff),
                     max_backoff: Duration::from_secs(http.http_retry_max_backoff),

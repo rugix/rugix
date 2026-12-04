@@ -18,6 +18,7 @@ use crate::cli::args::AppsConfigurationCommand;
 use crate::cli::args::AppsServiceManagerCommand;
 use crate::cli::args::AppsSystemdCommand;
 use crate::cli::exec::execute_operation;
+use crate::cli::exec::execute_operation_with;
 use crate::cli::source::read_explicit_root_certificate;
 use crate::cli::source::resolve_cli_bundle_source;
 use crate::error::CtrlResult;
@@ -194,12 +195,14 @@ pub(crate) fn run(cmd: &AppsCommand) -> CtrlResult<()> {
                 since: *since,
                 until: *until,
             };
-            let records = execute_operation(
+            let mut records = Vec::new();
+            execute_operation_with(
                 QueryAppLogs {
                     name: app.clone(),
                     query,
                 },
                 (),
+                &mut |record| records.push(record),
             )?;
             match print_log_records(&records, *json) {
                 // The reader, for example, `head`, does not want more records.

@@ -10,7 +10,11 @@
           "url": "https://example.com/bundle.rugixb",
           "disable_range_queries": true,
           "retry": {
-            "max_retries": 5,
+            "timeout": {
+              "secs": 600,
+              "nanos": 0
+            },
+            "max_retries": null,
             "initial_backoff": {
               "secs": 1,
               "nanos": 0

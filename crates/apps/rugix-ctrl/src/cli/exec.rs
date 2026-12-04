@@ -29,19 +29,27 @@ use crate::schema::events::UpdateProgressEvent;
 pub(crate) fn execute_operation<O>(operation: O, input: O::Input) -> CtrlResult<O::Output>
 where
     O: Operation + DaemonOperation,
-    O::Input: Send,
+    O::Input: Send + 'static,
     CliOperationEventSink: EventSink<O::Event>,
 {
-    let mut events = CliOperationEventSink::default();
+    execute_operation_with(operation, input, &mut CliOperationEventSink::default())
+}
+
+/// Execute an operation, locally or through the daemon, with the given event sink.
+pub(crate) fn execute_operation_with<O>(
+    operation: O,
+    input: O::Input,
+    events: &mut dyn EventSink<O::Event>,
+) -> CtrlResult<O::Output>
+where
+    O: Operation + DaemonOperation,
+    O::Input: Send + 'static,
+{
     if crate::daemon::is_privileged() {
         let config = load_ctrl_config()?;
-        LocalExecutor::new(&config).execute(operation, input, &mut events)
+        LocalExecutor::new(&config).execute(operation, input, events)
     } else {
-        DaemonClient::new(crate::daemon::load_daemon_settings()?).execute(
-            operation,
-            input,
-            &mut events,
-        )
+        DaemonClient::new(crate::daemon::load_daemon_settings()?).execute(operation, input, events)
     }
 }
 

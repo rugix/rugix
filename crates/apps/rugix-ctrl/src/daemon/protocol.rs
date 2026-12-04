@@ -36,7 +36,10 @@ use crate::operations::system::QuerySystem;
 use crate::operations::system::RebootSystem;
 
 const MAGIC: [u8; 4] = *b"RGXD";
-const VERSION: u16 = 1;
+/// Version of the protocol, which changes with any incompatible change.
+///
+/// Version 2 delivers app log records as events.
+const VERSION: u16 = 2;
 
 /// An operation supported by the private daemon protocol.
 pub(crate) trait DaemonOperation: Operation {
@@ -75,6 +78,34 @@ pub(crate) enum Request {
     RollbackApp(RollbackApp),
     RemoveApp(RemoveApp),
     GarbageCollectApps(GarbageCollectApps),
+}
+
+impl Request {
+    /// Name of the operation, as encoded on the wire.
+    pub(crate) fn name(&self) -> &'static str {
+        match self {
+            Request::QueryInfo => "query-info",
+            Request::InstallBundle(_) => "install-bundle",
+            Request::QuerySystem(_) => "query-system",
+            Request::CheckComponents(_) => "check-components",
+            Request::ListApps(_) => "list-apps",
+            Request::QueryApp(_) => "query-app",
+            Request::QueryAppConfiguration(_) => "query-app-configuration",
+            Request::QueryAppConfigurationSchema(_) => "query-app-configuration-schema",
+            Request::QueryAppLogs(_) => "query-app-logs",
+            Request::SetAppConfiguration(_) => "set-app-configuration",
+            Request::FactoryReset(_) => "factory-reset",
+            Request::CommitSystem(_) => "commit-system",
+            Request::RebootSystem(_) => "reboot-system",
+            Request::ActivateApp(_) => "activate-app",
+            Request::DeactivateApp(_) => "deactivate-app",
+            Request::StartApp(_) => "start-app",
+            Request::StopApp(_) => "stop-app",
+            Request::RollbackApp(_) => "rollback-app",
+            Request::RemoveApp(_) => "remove-app",
+            Request::GarbageCollectApps(_) => "garbage-collect-apps",
+        }
+    }
 }
 
 pub(crate) enum Response {
@@ -131,39 +162,109 @@ pub(crate) fn read_request(
     serde_json::from_slice(&payload).whatever("unable to decode daemon request")
 }
 
-pub(crate) fn write_event<E: Serialize>(socket: &mut UnixStream, event: &E) -> CtrlResult<()> {
-    write_json_frame(socket, FrameKind::Event, event)
+/// Write an event, which must fit a frame of at most `max_frame_size` bytes.
+pub(crate) fn write_event<E: Serialize>(
+    socket: &mut UnixStream,
+    max_frame_size: usize,
+    event: &E,
+) -> CtrlResult<()> {
+    let payload = to_json_bounded(event, max_frame_size, "daemon event")?;
+    write_frame(socket, FrameKind::Event, &payload)
 }
 
-pub(crate) fn write_output<O: Serialize>(socket: &mut UnixStream, output: &O) -> CtrlResult<()> {
-    write_json_frame(socket, FrameKind::Output, output)
+/// Size of the frames that an output larger than one frame spans.
+const OUTPUT_PART_SIZE: usize = 1024 * 1024;
+
+/// Maximum size of an output that spans several frames.
+const MAX_OUTPUT_SIZE: usize = 256 * 1024 * 1024;
+
+/// Write the output of an operation, in parts of at most [`OUTPUT_PART_SIZE`] and
+/// `max_frame_size` bytes, so that no frame exceeds a client's frame size limit.
+///
+/// Fails before writing anything if the output exceeds [`MAX_OUTPUT_SIZE`].
+pub(crate) fn write_output<O: Serialize>(
+    socket: &mut UnixStream,
+    max_frame_size: usize,
+    output: &O,
+) -> CtrlResult<()> {
+    let payload = to_json_bounded(output, MAX_OUTPUT_SIZE, "daemon output")?;
+    let part_size = OUTPUT_PART_SIZE.min(max_frame_size).max(1);
+    let mut parts = payload.chunks(part_size).peekable();
+    while let Some(part) = parts.next() {
+        let kind = if parts.peek().is_some() {
+            FrameKind::OutputPart
+        } else {
+            FrameKind::Output
+        };
+        write_frame(socket, kind, part)?;
+    }
+    Ok(())
 }
 
+/// Write an error, cutting its message to fit a frame of at most `max_frame_size` bytes.
 pub(crate) fn write_error(
     socket: &mut UnixStream,
+    max_frame_size: usize,
     kind: ErrorKind,
-    message: String,
+    mut message: String,
 ) -> CtrlResult<()> {
     let kind = match kind {
         ErrorKind::Operation => FrameKind::OperationError,
         ErrorKind::Protocol => FrameKind::ProtocolError,
     };
-    write_json_frame(socket, kind, &WireError { message })
+    loop {
+        let payload = serde_json::to_vec(&WireError {
+            message: message.clone(),
+        })
+        .whatever("unable to encode daemon error")?;
+        if payload.len() <= max_frame_size || message.is_empty() {
+            return write_frame(socket, kind, &payload);
+        }
+        // Removing as many bytes as the payload exceeds the limit removes at least as
+        // many encoded bytes.
+        let mut end = message.len().saturating_sub(payload.len() - max_frame_size);
+        while !message.is_char_boundary(end) {
+            end -= 1;
+        }
+        message.truncate(end);
+    }
 }
 
 pub(crate) fn read_response(
     socket: &mut UnixStream,
     max_control_frame_size: usize,
 ) -> CtrlResult<Response> {
-    let mut kind = [0];
-    socket
-        .read_exact(&mut kind)
-        .whatever("unable to read daemon response kind")?;
-    let kind = FrameKind::try_from(kind[0])?;
-    let payload = read_sized_payload(socket, max_control_frame_size, "response")?;
+    let mut output = Vec::new();
+    loop {
+        let mut kind = [0];
+        socket
+            .read_exact(&mut kind)
+            .whatever("unable to read daemon response kind")?;
+        let kind = FrameKind::try_from(kind[0])?;
+        let payload = read_sized_payload(socket, max_control_frame_size, "response")?;
+        match kind {
+            FrameKind::OutputPart | FrameKind::Output => {
+                if output.len() + payload.len() > MAX_OUTPUT_SIZE {
+                    bail!("daemon output exceeds {MAX_OUTPUT_SIZE} bytes");
+                }
+                output.extend_from_slice(&payload);
+                if matches!(kind, FrameKind::Output) {
+                    return Ok(Response::Output(output));
+                }
+            }
+            _ if !output.is_empty() => {
+                bail!("daemon interrupted an output that spans several frames")
+            }
+            kind => return decode_frame(kind, payload),
+        }
+    }
+}
+
+/// Decode a response frame other than an output.
+fn decode_frame(kind: FrameKind, payload: Vec<u8>) -> CtrlResult<Response> {
     match kind {
         FrameKind::Event => Ok(Response::Event(payload)),
-        FrameKind::Output => Ok(Response::Output(payload)),
+        FrameKind::Output | FrameKind::OutputPart => unreachable!("outputs are read by the caller"),
         FrameKind::OperationError | FrameKind::ProtocolError => {
             let error: WireError =
                 serde_json::from_slice(&payload).whatever("unable to decode daemon error")?;
@@ -183,12 +284,40 @@ pub(crate) fn decode_response<T: DeserializeOwned>(
     serde_json::from_slice(payload).whatever(description.to_owned())
 }
 
-fn write_json_frame<T: Serialize>(
-    socket: &mut UnixStream,
-    kind: FrameKind,
+/// Encode `value` as JSON, failing once it exceeds `limit` bytes rather than allocating
+/// more.
+fn to_json_bounded<T: Serialize>(
     value: &T,
-) -> CtrlResult<()> {
-    let payload = serde_json::to_vec(value).whatever("unable to encode daemon response")?;
+    limit: usize,
+    description: &str,
+) -> CtrlResult<Vec<u8>> {
+    struct Bounded {
+        bytes: Vec<u8>,
+        limit: usize,
+    }
+    impl Write for Bounded {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            if self.bytes.len() + data.len() > self.limit {
+                return Err(io::Error::other("size limit exceeded"));
+            }
+            self.bytes.extend_from_slice(data);
+            Ok(data.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut writer = Bounded {
+        bytes: Vec::new(),
+        limit,
+    };
+    serde_json::to_writer(&mut writer, value)
+        .whatever_with(|_| format!("{description} exceeds {limit} bytes or cannot be encoded"))?;
+    Ok(writer.bytes)
+}
+
+fn write_frame(socket: &mut UnixStream, kind: FrameKind, payload: &[u8]) -> CtrlResult<()> {
     let payload_len =
         u32::try_from(payload.len()).whatever("daemon response exceeds the protocol size limit")?;
     socket
@@ -198,7 +327,7 @@ fn write_json_frame<T: Serialize>(
         .write_all(&payload_len.to_be_bytes())
         .whatever("unable to write daemon response size")?;
     socket
-        .write_all(&payload)
+        .write_all(payload)
         .whatever("unable to write daemon response")
 }
 
@@ -236,6 +365,8 @@ enum FrameKind {
     Output = 2,
     OperationError = 3,
     ProtocolError = 4,
+    /// A part of the output, which the following frames continue up to an `Output`.
+    OutputPart = 5,
 }
 
 impl TryFrom<u8> for FrameKind {
@@ -247,6 +378,7 @@ impl TryFrom<u8> for FrameKind {
             2 => Ok(Self::Output),
             3 => Ok(Self::OperationError),
             4 => Ok(Self::ProtocolError),
+            5 => Ok(Self::OutputPart),
             _ => bail!("unknown daemon response kind {value}"),
         }
     }
@@ -349,12 +481,51 @@ mod tests {
     fn request_reader_rejects_payloads_before_allocating_beyond_the_limit() {
         let (mut client, mut server) = UnixStream::pair().unwrap();
         client.write_all(b"RGXD").unwrap();
-        client.write_all(&1u16.to_be_bytes()).unwrap();
+        client.write_all(&VERSION.to_be_bytes()).unwrap();
         client.write_all(&4096u32.to_be_bytes()).unwrap();
 
         let error = read_request(&mut server, 1024).unwrap_err();
 
         assert!(format!("{error:?}").contains("4096 > 1024"));
+    }
+
+    /// Verifies that errors fit the frame size limit, cutting their message.
+    #[test]
+    fn errors_fit_the_frame_size_limit() {
+        let (mut client, mut server) = UnixStream::pair().unwrap();
+        super::write_error(
+            &mut server,
+            64,
+            super::ErrorKind::Operation,
+            "é".repeat(100),
+        )
+        .unwrap();
+        let super::Response::OperationError(message) =
+            super::read_response(&mut client, 64).unwrap()
+        else {
+            panic!("expected an operation error");
+        };
+        assert!(!message.is_empty() && message.chars().all(|c| c == 'é'));
+    }
+
+    /// Verifies that an output larger than a frame spans several frames.
+    #[test]
+    fn large_outputs_span_several_frames() {
+        let (mut client, mut server) = UnixStream::pair().unwrap();
+        let output = "x".repeat(3 * super::OUTPUT_PART_SIZE);
+        let writer = {
+            let output = output.clone();
+            std::thread::spawn(move || {
+                super::write_output(&mut server, 2 * super::OUTPUT_PART_SIZE, &output).unwrap()
+            })
+        };
+        let super::Response::Output(payload) =
+            super::read_response(&mut client, 2 * super::OUTPUT_PART_SIZE).unwrap()
+        else {
+            panic!("expected an output");
+        };
+        writer.join().unwrap();
+        assert_eq!(serde_json::from_slice::<String>(&payload).unwrap(), output);
     }
 
     #[test]

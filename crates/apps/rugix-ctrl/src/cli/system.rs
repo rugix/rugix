@@ -118,7 +118,11 @@ pub(crate) fn run_unstable(command: &UnstableCommand) -> CtrlResult<()> {
 pub(crate) fn run_slots(slots_command: &SlotsCommand) -> CtrlResult<()> {
     match slots_command {
         SlotsCommand::Inspect { slot } => {
-            let indices = payload_db::get_stored_indices(slot)?;
+            let system = System::initialize()?;
+            let Some((_, slot)) = system.slots().find_by_name(slot) else {
+                bail!("slot {slot} not found")
+            };
+            let indices = payload_db::get_stored_indices(slot.name())?;
             #[derive(serde::Serialize)]
             struct SlotInspectOutput<'a> {
                 indices: &'a [payload_db::StoredBlockIndex],
@@ -175,7 +179,7 @@ pub(crate) fn run_slots(slots_command: &SlotsCommand) -> CtrlResult<()> {
                 }
                 SlotKind::File { path } => File::open(path).whatever("error opening file")?,
                 SlotKind::Custom { .. } => {
-                    bail!("cannot create indices on custom slots");
+                    bail!("cannot verify custom slots");
                 }
             };
             info!(expected_hash = %hash, slot_name = slot.name(), size = slot_state.size.map(|s| s.get()), "verifying slot");

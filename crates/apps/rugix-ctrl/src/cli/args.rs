@@ -10,6 +10,7 @@ use rugix_bundle::manifest::ChunkerAlgorithm;
 use si_crypto_hashes::HashAlgorithm;
 use si_crypto_hashes::HashDigest;
 
+use crate::http_source::DEFAULT_RETRY_TIMEOUT;
 use crate::http_source::parse_max_range_size;
 
 #[derive(Debug, Clone, ValueEnum)]
@@ -251,10 +252,15 @@ pub struct HttpOptions {
     /// Maximum concurrent HTTP range requests.
     #[clap(long, default_value = "4")]
     pub http_concurrency: NonZeroUsize,
-    /// Maximum retry attempts for transient HTTP errors.
-    #[clap(long, default_value_t = 5)]
-    pub http_max_retries: u32,
-    /// Initial HTTP retry backoff, in seconds.
+    /// Seconds for which transient HTTP errors are retried, counted from the first
+    /// failure since the download last made progress.
+    #[clap(long, default_value_t = DEFAULT_RETRY_TIMEOUT.as_secs())]
+    pub http_retry_timeout: u64,
+    /// Maximum consecutive retry attempts for transient HTTP errors, without a limit
+    /// by default.
+    #[clap(long)]
+    pub http_max_retries: Option<u32>,
+    /// Initial HTTP retry backoff, in seconds. Retries wait at least 0.1 seconds.
     #[clap(long, default_value_t = 1)]
     pub http_retry_initial_backoff: u64,
     /// Maximum HTTP retry backoff, in seconds.

@@ -18,10 +18,12 @@
 //! connection-pool capacity. The transport uses ureq's unversioned API and must
 //! be checked when upgrading ureq.
 //!
-//! Each reader resumes transient failures from its own remaining interval and
-//! resets its consecutive retry count when body bytes arrive. Invalid ranges
-//! and changed representations are terminal. Cancellation interrupts backoff
-//! immediately; active network operations end at their current deadline.
+//! Each reader resumes transient failures from its own remaining interval. It
+//! retries for the retry timeout after its first failure, and optionally for at
+//! most a number of consecutive attempts, both of which reset when body bytes
+//! arrive. Invalid ranges and changed representations are terminal. Cancellation
+//! interrupts backoff immediately; active network operations end at their current
+//! deadline.
 //!
 //! [`DownloadTracker`] counts actual response-body bytes, including probes and
 //! replacement reads. Skipped bytes are the resource length minus the union of
@@ -36,6 +38,7 @@ use std::sync::Condvar;
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
+use std::time::Instant;
 
 use reportify::ResultExt;
 use reportify::bail;
@@ -63,21 +66,77 @@ pub use stats::DownloadStats;
 use stats::Counters;
 use transport::connector;
 
-/// Configuration for consecutive HTTP retry attempts.
+/// Configuration for retrying transient HTTP failures.
+///
+/// A download retries for `timeout` after its first failure since it last made
+/// progress, so that it survives network outages of that length however fast its
+/// attempts fail. The time before the first failure, such as a stall, does not count,
+/// so that a reader whose consumer pauses keeps its full budget.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RetryConfig {
-    pub max_retries: u32,
+    /// Time after the first failure during which a download retries.
+    pub timeout: Duration,
+    /// Maximum consecutive retry attempts without progress, if any.
+    pub max_retries: Option<u32>,
     pub initial_backoff: Duration,
     pub max_backoff: Duration,
 }
 
+/// Default time after the first failure during which a download retries.
+pub const DEFAULT_RETRY_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
 impl Default for RetryConfig {
     fn default() -> Self {
         Self {
-            max_retries: 5,
+            timeout: DEFAULT_RETRY_TIMEOUT,
+            max_retries: None,
             initial_backoff: Duration::from_secs(1),
             max_backoff: Duration::from_secs(30),
         }
+    }
+}
+
+/// Shortest wait between attempts, so that failing attempts do not spin.
+const MIN_BACKOFF: Duration = Duration::from_millis(100);
+
+/// Failed attempts of one request or reader since it last made progress.
+#[derive(Debug, Default)]
+struct RetryState {
+    attempts: u32,
+    failing_since: Option<Instant>,
+}
+
+impl RetryState {
+    /// Forget earlier failures once data arrives.
+    fn progressed(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Record a failure and return how long to wait before retrying, or `None` once
+    /// the retry budget is spent.
+    fn next_backoff(&mut self, config: &RetryConfig) -> Option<Duration> {
+        let failing_for = self
+            .failing_since
+            .get_or_insert_with(Instant::now)
+            .elapsed();
+        if failing_for >= config.timeout
+            || config
+                .max_retries
+                .is_some_and(|max_retries| self.attempts >= max_retries)
+        {
+            return None;
+        }
+        let factor = 2_u32.checked_pow(self.attempts).unwrap_or(u32::MAX);
+        let backoff = config
+            .initial_backoff
+            .checked_mul(factor)
+            .unwrap_or(Duration::MAX)
+            .min(config.max_backoff)
+            .max(MIN_BACKOFF)
+            // A last attempt at the end of the budget may still succeed.
+            .min(config.timeout - failing_for);
+        self.attempts += 1;
+        Some(backoff)
     }
 }
 
@@ -110,13 +169,33 @@ impl DownloadTracker {
 }
 
 impl HttpSource {
+    #[cfg(test)]
     pub(crate) fn new(
         url: &str,
         strategy: RangeQueryStrategy,
         retry: RetryConfig,
         options: &HttpFetchConfig,
     ) -> CtrlResult<Self> {
-        Self::new_with_timeouts(url, strategy, retry, Duration::from_secs(60), options)
+        Self::new_cancelable(url, strategy, retry, options, Arc::default())
+    }
+
+    /// Open a source whose requests, including the first, end once `cancellation` is
+    /// canceled.
+    pub(crate) fn new_cancelable(
+        url: &str,
+        strategy: RangeQueryStrategy,
+        retry: RetryConfig,
+        options: &HttpFetchConfig,
+        cancellation: Arc<Cancellation>,
+    ) -> CtrlResult<Self> {
+        Self::new_with_timeouts(
+            url,
+            strategy,
+            retry,
+            Duration::from_secs(60),
+            options,
+            cancellation,
+        )
     }
 
     fn new_with_timeouts(
@@ -125,11 +204,11 @@ impl HttpSource {
         retry: RetryConfig,
         timeout: Duration,
         options: &HttpFetchConfig,
+        cancellation: Arc<Cancellation>,
     ) -> CtrlResult<Self> {
         if options.stall_timeout.is_zero() {
             bail!("HTTP stall timeout must be positive");
         }
-        let cancellation = Arc::new(Cancellation::default());
         // ureq carries a configured response deadline into body reads. The
         // request-send deadline also bounds GET response headers; the transport
         // bounds body idleness without expiring a progressing stream.
@@ -157,7 +236,7 @@ impl HttpSource {
             cancellation,
             counters: Counters::default(),
         });
-        let mut retries = 0;
+        let mut retries = RetryState::default();
         let probe = strategy != RangeQueryStrategy::Disabled;
         let response = session
             .request(
@@ -203,7 +282,7 @@ impl HttpSource {
             if strategy == RangeQueryStrategy::Dynamic {
                 BundleSource::RangeSource(Arc::clone(&resource) as Arc<dyn RangeSource>)
             } else {
-                let mut retries = 0;
+                let mut retries = RetryState::default();
                 let response = resource
                     .full_response(&mut retries)
                     .whatever("unable to open streaming bundle response")?;
@@ -249,7 +328,7 @@ impl HttpSession {
         &self,
         range: Option<&str>,
         etag: Option<&str>,
-        retries: &mut u32,
+        retries: &mut RetryState,
     ) -> BundleResult<Response<Body>> {
         loop {
             if self.cancellation.is_canceled() {
@@ -268,26 +347,15 @@ impl HttpSession {
             match request.call() {
                 Ok(response) => return Ok(response),
                 Err(error) => {
-                    if !is_retryable(&error) || *retries >= self.retry.max_retries {
-                        return Err(error).whatever("HTTP bundle request failed");
-                    }
-                    warn!(attempt = *retries + 1, %error, "HTTP bundle request failed, retrying");
-                    self.backoff(*retries)?;
-                    *retries += 1;
+                    let backoff = match retries.next_backoff(&self.retry) {
+                        Some(backoff) if is_retryable(&error) => backoff,
+                        _ => return Err(error).whatever("HTTP bundle request failed"),
+                    };
+                    warn!(attempt = retries.attempts, %error, "HTTP bundle request failed, retrying");
+                    self.cancellation.wait(backoff)?;
                 }
             }
         }
-    }
-
-    fn backoff(&self, retries: u32) -> BundleResult<()> {
-        let factor = 2_u32.checked_pow(retries).unwrap_or(u32::MAX);
-        let delay = self
-            .retry
-            .initial_backoff
-            .checked_mul(factor)
-            .unwrap_or(Duration::MAX)
-            .min(self.retry.max_backoff);
-        self.cancellation.wait(delay)
     }
 }
 
@@ -301,7 +369,11 @@ struct HttpResource {
 }
 
 impl HttpResource {
-    fn range_response(&self, range: Range<u64>, retries: &mut u32) -> BundleResult<Response<Body>> {
+    fn range_response(
+        &self,
+        range: Range<u64>,
+        retries: &mut RetryState,
+    ) -> BundleResult<Response<Body>> {
         let header = format!("bytes={}-{}", range.start, range.end - 1);
         let response = self
             .session
@@ -323,7 +395,7 @@ impl HttpResource {
         Ok(response)
     }
 
-    fn full_response(&self, retries: &mut u32) -> BundleResult<Response<Body>> {
+    fn full_response(&self, retries: &mut RetryState) -> BundleResult<Response<Body>> {
         let response = self.session.request(None, self.etag.as_deref(), retries)?;
         if response.status() != 200 {
             bail!("server did not return a full bundle response")
@@ -361,7 +433,7 @@ impl RangeSource for HttpResource {
         if range.is_empty() {
             return Ok(Box::new(io::empty()));
         }
-        let mut retries = 0;
+        let mut retries = RetryState::default();
         let response = self.range_response(range.clone(), &mut retries)?;
         Ok(Box::new(HttpReader::new(
             self.clone(),
@@ -384,7 +456,7 @@ struct HttpReader {
     start: u64,
     position: u64,
     end: Option<u64>,
-    retries: u32,
+    retries: RetryState,
 }
 
 impl HttpReader {
@@ -393,7 +465,7 @@ impl HttpReader {
         response: Response<Body>,
         start: u64,
         end: Option<u64>,
-        retries: u32,
+        retries: RetryState,
     ) -> Self {
         Self {
             resource,
@@ -432,7 +504,7 @@ impl Read for HttpReader {
                         .bytes_read
                         .fetch_add(read as u64, Ordering::Relaxed);
                     if read > 0 {
-                        self.retries = 0;
+                        self.retries.progressed();
                         if self.end == Some(self.position) {
                             let mut extra = [0];
                             if self.reader.read(&mut extra)? != 0 {
@@ -448,7 +520,6 @@ impl Read for HttpReader {
                 Err(error) => error,
             };
             if !self.resource.ranges
-                || self.retries >= self.resource.session.retry.max_retries
                 || !matches!(
                     error.kind(),
                     io::ErrorKind::UnexpectedEof
@@ -461,12 +532,15 @@ impl Read for HttpReader {
             {
                 return Err(error);
             }
-            warn!(position = self.position, attempt = self.retries + 1, %error, "HTTP body interrupted, resuming range");
+            let Some(backoff) = self.retries.next_backoff(&self.resource.session.retry) else {
+                return Err(error);
+            };
+            warn!(position = self.position, attempt = self.retries.attempts, %error, "HTTP body interrupted, resuming range");
             self.resource
                 .session
-                .backoff(self.retries)
+                .cancellation
+                .wait(backoff)
                 .map_err(|error| io::Error::other(format!("{error:?}")))?;
-            self.retries += 1;
             let end = self
                 .end
                 .expect("range-capable response bodies have a known end");
@@ -495,14 +569,14 @@ pub(crate) struct Cancellation {
 }
 
 impl Cancellation {
-    fn is_canceled(&self) -> bool {
+    pub(crate) fn is_canceled(&self) -> bool {
         *self
             .canceled
             .lock()
             .expect("cancellation lock only guards a boolean")
     }
 
-    fn cancel(&self) {
+    pub(crate) fn cancel(&self) {
         *self
             .canceled
             .lock()
@@ -627,6 +701,7 @@ mod tests {
     use super::HttpSource;
     use super::RangeQueryStrategy;
     use super::RetryConfig;
+    use super::RetryState;
 
     const TIMEOUT: Duration = Duration::from_millis(200);
 
@@ -720,15 +795,17 @@ mod tests {
                 &self.url,
                 strategy,
                 RetryConfig {
-                    max_retries: retries,
+                    max_retries: Some(retries),
                     initial_backoff: Duration::ZERO,
                     max_backoff: Duration::ZERO,
+                    ..RetryConfig::default()
                 },
                 TIMEOUT,
                 &HttpFetchConfig {
                     stall_timeout: TIMEOUT,
                     ..HttpFetchConfig::default()
                 },
+                Arc::default(),
             )
             .unwrap()
         }
@@ -894,6 +971,60 @@ mod tests {
         assert_eq!(server.state.requests.lock().unwrap().len(), 4);
     }
 
+    /// Requests that fail at once retry for the retry timeout, without spinning.
+    #[test]
+    fn fast_failures_retry_for_the_retry_timeout() {
+        // Nothing listens on the port once the listener is gone.
+        let url = {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            format!("http://{}/bundle", listener.local_addr().unwrap())
+        };
+        let timeout = Duration::from_millis(600);
+        let started = Instant::now();
+        let result = HttpSource::new_with_timeouts(
+            &url,
+            RangeQueryStrategy::Dynamic,
+            RetryConfig {
+                timeout,
+                max_retries: None,
+                initial_backoff: Duration::ZERO,
+                max_backoff: Duration::ZERO,
+            },
+            TIMEOUT,
+            &HttpFetchConfig::default(),
+            Arc::default(),
+        );
+        assert!(result.is_err());
+        let elapsed = started.elapsed();
+        assert!(elapsed >= timeout, "gave up after {elapsed:?}");
+        assert!(elapsed < timeout + TIMEOUT, "kept retrying for {elapsed:?}");
+    }
+
+    /// The retry budget allows a last attempt at its end and resets on progress.
+    #[test]
+    fn retry_budget_spans_the_timeout() {
+        let config = RetryConfig {
+            timeout: Duration::from_millis(250),
+            max_retries: None,
+            initial_backoff: Duration::from_secs(1),
+            max_backoff: Duration::from_secs(30),
+        };
+        let mut state = RetryState::default();
+        let backoff = state.next_backoff(&config).unwrap();
+        assert!(backoff <= config.timeout);
+        std::thread::sleep(config.timeout);
+        assert_eq!(state.next_backoff(&config), None);
+        state.progressed();
+        assert!(state.next_backoff(&config).is_some());
+        let limited = RetryConfig {
+            max_retries: Some(1),
+            ..config
+        };
+        let mut state = RetryState::default();
+        assert!(state.next_backoff(&limited).is_some());
+        assert_eq!(state.next_backoff(&limited), None);
+    }
+
     /// Wrong ranges and changed representations fail even when retrying is enabled.
     #[test]
     fn invalid_range_responses_are_terminal() {
@@ -943,7 +1074,7 @@ mod tests {
             &server.url,
             RangeQueryStrategy::Dynamic,
             RetryConfig {
-                max_retries: 0,
+                max_retries: Some(0),
                 ..RetryConfig::default()
             },
             &HttpFetchConfig {
@@ -971,7 +1102,7 @@ mod tests {
             &server.url,
             RangeQueryStrategy::Disabled,
             RetryConfig {
-                max_retries: 0,
+                max_retries: Some(0),
                 ..RetryConfig::default()
             },
             &HttpFetchConfig {
@@ -999,18 +1130,48 @@ mod tests {
                 &server.url,
                 RangeQueryStrategy::Disabled,
                 RetryConfig {
-                    max_retries: 0,
+                    max_retries: Some(0),
                     ..RetryConfig::default()
                 },
                 TIMEOUT / 2,
                 &HttpFetchConfig {
                     stall_timeout: TIMEOUT * 3,
                     ..HttpFetchConfig::default()
-                }
+                },
+                Arc::default(),
             )
             .is_err()
         );
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    /// Verify that canceling ends the first request while its response stalls.
+    #[test]
+    fn cancellation_ends_a_stalled_first_request() {
+        let mut stalled = Response::full();
+        stalled.header_delay = Duration::from_secs(3);
+        let server = Server::new(vec![stalled]);
+        let cancellation = Arc::new(super::Cancellation::default());
+        let canceler = {
+            let cancellation = Arc::clone(&cancellation);
+            std::thread::spawn(move || {
+                std::thread::sleep(TIMEOUT);
+                cancellation.cancel();
+            })
+        };
+        let started = Instant::now();
+        assert!(
+            HttpSource::new_cancelable(
+                &server.url,
+                RangeQueryStrategy::Disabled,
+                RetryConfig::default(),
+                &HttpFetchConfig::default(),
+                cancellation,
+            )
+            .is_err()
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
+        canceler.join().unwrap();
     }
 
     /// Verify that the update downloader accepts HTTPS using the system trust store.

@@ -35,6 +35,7 @@ nix = { version = "0.29", features = [
     "poll",
     "process",
     "signal",
+    "socket",
     "term",
     "user",
     "zerocopy",
