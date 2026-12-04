@@ -2,6 +2,7 @@ use std::ffi::OsStr;
 use std::os::linux::fs::MetadataExt;
 use std::path::Path;
 use std::path::PathBuf;
+use tracing::warn;
 
 use reportify::Report;
 use reportify::ResultExt;
@@ -136,10 +137,10 @@ impl Drop for Mounted {
                 if let Err(error) =
                     nix::mount::umount2(&self.path, nix::mount::MntFlags::MNT_DETACH)
                 {
-                    eprintln!("Error lazy unmounting {:?}: {:?}", self.path, error)
+                    warn!(path = ?self.path, ?error, "unable to lazily unmount filesystem")
                 }
             } else {
-                eprintln!("Error unmounting {:?}: {:?}", self.path, error)
+                warn!(path = ?self.path, ?error, "unable to unmount filesystem")
             }
         }
     }

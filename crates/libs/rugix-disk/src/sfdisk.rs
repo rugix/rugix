@@ -3,6 +3,7 @@ use std::os::unix::fs::FileTypeExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::str::FromStr;
+use tracing::debug;
 
 use reportify::Report;
 use reportify::ResultExt;
@@ -136,7 +137,7 @@ pub(crate) fn sfdisk_read(dev: &Path) -> Result<PartitionTable, Report<DiskError
 pub(crate) fn sfdisk_write(table: &PartitionTable, dev: &Path) -> Result<(), Report<DiskError>> {
     let script = sfdisk_script(table);
 
-    println!("{script}");
+    debug!(%script, "writing partition table");
 
     run!(["sfdisk", "--no-reread", dev].with_stdin(script))
         .whatever("unable to write partition table")?;

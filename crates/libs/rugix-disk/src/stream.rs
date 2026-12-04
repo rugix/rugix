@@ -75,24 +75,16 @@ impl<R: Read> ImgStream<R> {
             }
             let num_sectors = num_partitions.div_ceil(4);
             let mut entries = Vec::new();
-            for _ in 0..num_sectors {
+            for sector in 0..num_sectors {
                 this.read_next_sector()?;
-                for idx in 0..4 {
+                let in_sector = (num_partitions - sector * 4).min(4) as usize;
+                for idx in 0..in_sector {
                     let entry = &this.buffer[idx * 128..(idx + 1) * 128];
-                    let ty = PartitionType::Gpt(Guid::from_bytes(entry[..16].try_into().unwrap()));
-                    if ty.is_free() {
-                        continue;
+                    if let Some(entry) = PartitionEntry::from_bytes_gpt(entry)? {
+                        entries.push(entry);
                     }
-                    let start = u64::from_le_bytes(entry[32..32 + 8].try_into().unwrap());
-                    let end = u64::from_le_bytes(entry[40..40 + 8].try_into().unwrap());
-                    entries.push(PartitionEntry {
-                        ty,
-                        start,
-                        size: end - start,
-                    });
                 }
             }
-            println!("{entries:#?}");
             entries.sort_by_key(|entry| entry.start);
             this.pending = entries.into();
         }
@@ -160,7 +152,11 @@ impl<R: Read> ImgStream<R> {
                         return Err(ImgStreamError::Invalid("invalid second entry of EBR"));
                     }
                     // Address of next EBR is relative to first EBR.
-                    second.start += self.extended.as_ref().unwrap().start;
+                    second.start += self
+                        .extended
+                        .as_ref()
+                        .expect("EBRs are only reached through the MBR's extended entry")
+                        .start;
                     self.pending.push_back(second);
                 }
             } else {
@@ -283,6 +279,43 @@ impl PartitionEntry {
         }
     }
 
+    /// Parse a GPT partition entry, returning `None` for unused entries.
+    ///
+    /// # Panics
+    ///
+    /// Panics in case the given slice does not consist of exactly 128 bytes.
+    fn from_bytes_gpt(entry: &[u8]) -> Result<Option<Self>, ImgStreamError> {
+        let entry: &[u8; 128] = entry.try_into().expect("GPT entries have 128 bytes");
+        let ty = PartitionType::Gpt(Guid::from_bytes(
+            entry[..16].try_into().expect("slice has 16 bytes"),
+        ));
+        if ty.is_free() {
+            return Ok(None);
+        }
+        let start = u64::from_le_bytes(entry[32..40].try_into().expect("slice has 8 bytes"));
+        // The ending LBA is inclusive.
+        let last = u64::from_le_bytes(entry[40..48].try_into().expect("slice has 8 bytes"));
+        if last < start {
+            return Err(ImgStreamError::Invalid(
+                "GPT partition ends before it starts",
+            ));
+        }
+        if last
+            .checked_add(1)
+            .and_then(|end| end.checked_mul(SECTOR_SIZE_U64))
+            .is_none()
+        {
+            return Err(ImgStreamError::Invalid(
+                "GPT partition exceeds the addressable size",
+            ));
+        }
+        Ok(Some(Self {
+            ty,
+            start,
+            size: last - start + 1,
+        }))
+    }
+
     /// Indicates whether the partition entry is free.
     fn is_free(&self) -> bool {
         // Free entries in the partition table have their type set to 0x00.
@@ -324,5 +357,52 @@ impl Display for PartitionEntry {
             "type: {}, start: {}, size: {}",
             self.ty, self.start, self.size
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Read;
+
+    use super::ImgStream;
+    use super::SECTOR_SIZE;
+
+    /// Build a GPT image with one partition spanning the given inclusive sector range.
+    fn gpt_image(start: u64, last: u64) -> Vec<u8> {
+        let mut image = vec![0; 8 * SECTOR_SIZE];
+        // Protective MBR entry.
+        image[446 + 4] = 0xEE;
+        image[446 + 8..446 + 12].copy_from_slice(&1u32.to_le_bytes());
+        image[446 + 12..446 + 16].copy_from_slice(&7u32.to_le_bytes());
+        image[510..512].copy_from_slice(&[0x55, 0xAA]);
+        let header = &mut image[SECTOR_SIZE..2 * SECTOR_SIZE];
+        header[..8].copy_from_slice(b"EFI PART");
+        header[80..84].copy_from_slice(&1u32.to_le_bytes());
+        header[84..88].copy_from_slice(&128u32.to_le_bytes());
+        let entry = &mut image[2 * SECTOR_SIZE..2 * SECTOR_SIZE + 128];
+        entry[..16].fill(0xAB);
+        entry[32..40].copy_from_slice(&start.to_le_bytes());
+        entry[40..48].copy_from_slice(&last.to_le_bytes());
+        image[4 * SECTOR_SIZE..].fill(0x42);
+        image
+    }
+
+    /// Verifies that a GPT partition includes its ending sector.
+    #[test]
+    fn gpt_partitions_include_their_last_sector() {
+        let image = gpt_image(4, 5);
+        let mut stream = ImgStream::new(&image[..]).unwrap();
+        let mut partition = stream.next_partition().unwrap().unwrap();
+        let mut content = Vec::new();
+        partition.read_to_end(&mut content).unwrap();
+        assert_eq!(content, vec![0x42; 2 * SECTOR_SIZE]);
+        assert!(stream.next_partition().unwrap().is_none());
+    }
+
+    /// Verifies that malformed GPT entries are rejected instead of panicking.
+    #[test]
+    fn malformed_gpt_entries_are_rejected() {
+        assert!(ImgStream::new(&gpt_image(5, 4)[..]).is_err());
+        assert!(ImgStream::new(&gpt_image(4, u64::MAX)[..]).is_err());
     }
 }

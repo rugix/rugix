@@ -150,8 +150,8 @@ use reportify::whatever;
 use si_crypto_hashes::HashAlgorithm;
 use si_crypto_hashes::HashDigest;
 
-use crate::BLOCK_SIZE_LIMIT;
 use crate::BUNDLE_HEADER_SIZE_LIMIT;
+use crate::BundleError;
 use crate::BundleResult;
 use crate::PAYLOAD_HEADER_SIZE_LIMIT;
 use crate::SIGNATURES_SIZE_LIMIT;
@@ -200,6 +200,11 @@ pub struct BundleReader {
     signatures: Option<Signatures>,
     next_payload: usize,
     finished: bool,
+    /// Whether a payload was returned but not consumed completely, or reading failed.
+    ///
+    /// The reader's position within the bundle is then unknown, so it reads no further
+    /// payloads.
+    mid_payload: bool,
 }
 
 impl BundleReader {
@@ -231,7 +236,7 @@ impl BundleReader {
         if let Some(digest) = header_hash
             && digest.algorithm().hash(&bundle_header) != digest
         {
-            bail!("invalid header hash");
+            return Err(BundleError::Integrity.report("invalid header hash"));
         }
         let header = decode_slice::<format::BundleHeader>(&bundle_header)?;
         let signatures = read_optional_metadata(&mut source)?;
@@ -244,6 +249,7 @@ impl BundleReader {
             header_raw: bundle_header,
             next_payload: 0,
             finished: false,
+            mid_payload: false,
         })
     }
 
@@ -282,9 +288,16 @@ impl BundleReader {
     ///
     /// Consume or skip the returned payload before requesting another. A result of
     /// `None` also verifies that all declared payloads and closing framing were read.
+    ///
+    /// Fails if the previous payload was not consumed completely or reading it failed.
     pub fn next_payload(&mut self) -> BundleResult<Option<PayloadReader<'_>>> {
+        if self.mid_payload {
+            bail!("the previous payload was not consumed completely");
+        }
+        self.mid_payload = true;
         if self.next_payload >= self.header.payload_index.len() {
             self.finish_payloads()?;
+            self.mid_payload = false;
             return Ok(None);
         }
         let this_payload = self.next_payload;
@@ -306,7 +319,7 @@ impl BundleReader {
             .raw()
             != entry.header_hash.raw
         {
-            bail!("invalid payload header hash");
+            return Err(BundleError::Integrity.report("invalid payload header hash"));
         }
         let remaining_data = skip_until_value(&mut self.cursor, tags::PAYLOAD_DATA)?;
         Ok(Some(PayloadReader {
@@ -408,6 +421,7 @@ impl PayloadReader<'_> {
         if self.reader.next_payload >= self.reader.header.payload_index.len() {
             self.reader.finish_payloads()?;
         }
+        self.reader.mid_payload = false;
         Ok(())
     }
 
@@ -495,13 +509,14 @@ impl PayloadReader<'_> {
         }
         let payload_hash = payload_hasher.finalize();
         if payload_hash.raw() != self.reader.header.payload_index[self.idx].file_hash.raw {
-            bail!("payload hash mismatch");
+            return Err(BundleError::Integrity.report("payload hash mismatch"));
         }
         target.finalize()?;
         skip_until_end(&mut self.reader.cursor, tags::PAYLOAD)?;
         if self.reader.next_payload >= self.reader.header.payload_index.len() {
             self.reader.finish_payloads()?;
         }
+        self.reader.mid_payload = false;
         Ok(DecodedPayloadInfo {
             hash: payload_hash,
             size: bytes_written,
@@ -630,7 +645,9 @@ fn read_into_vec_at_depth(
 ) -> BundleResult<()> {
     const MAX_NESTING_DEPTH: usize = 64;
     if depth > MAX_NESTING_DEPTH {
-        bail!("STLV nesting depth exceeds {MAX_NESTING_DEPTH}");
+        return Err(
+            BundleError::Limit.report(format!("STLV nesting depth exceeds {MAX_NESTING_DEPTH}"))
+        );
     }
     write_atom_head(output, head).whatever("unable to buffer STLV atom")?;
     match head {
@@ -647,7 +664,7 @@ fn read_into_vec_at_depth(
                     .read_exact(&mut output[offset..])
                     .whatever("unable to read value")?;
             } else {
-                bail!("value too long");
+                return Err(BundleError::Limit.report("value too long"));
             }
         }
         AtomHead::Start { tag: start_tag } => loop {
@@ -753,18 +770,25 @@ fn uncompress_bytes(format: CompressionFormat, bytes: &[u8]) -> BundleResult<Vec
     uncompress_bytes_with_limit(format, bytes, PAYLOAD_HEADER_SIZE_LIMIT.raw as usize)
 }
 
-/// Size of an encoded block, checked against [`BLOCK_SIZE_LIMIT`] before allocation.
-fn encoded_block_size(range: &std::ops::Range<u64>) -> BundleResult<usize> {
+/// Size of an encoded block, checked against the payload's block size `limit` before
+/// allocation.
+fn encoded_block_size(range: &std::ops::Range<u64>, limit: NumBytes) -> BundleResult<usize> {
     let size = range.end - range.start;
-    if size > BLOCK_SIZE_LIMIT.raw {
-        bail!("encoded block of {size} bytes exceeds the {BLOCK_SIZE_LIMIT} limit");
+    if size > limit.raw {
+        return Err(BundleError::Limit.report(format!(
+            "encoded block of {size} bytes exceeds the {limit} limit"
+        )));
     }
     usize::try_from(size).whatever("encoded block does not fit into memory")
 }
 
-/// Decompress a block, checking its size against [`BLOCK_SIZE_LIMIT`].
-fn uncompress_block(format: CompressionFormat, bytes: &[u8]) -> BundleResult<Vec<u8>> {
-    uncompress_bytes_with_limit(format, bytes, BLOCK_SIZE_LIMIT.raw as usize)
+/// Decompress a block, checking its size against the payload's block size `limit`.
+fn uncompress_block(
+    format: CompressionFormat,
+    bytes: &[u8],
+    limit: NumBytes,
+) -> BundleResult<Vec<u8>> {
+    uncompress_bytes_with_limit(format, bytes, limit.raw as usize)
 }
 
 fn uncompress_bytes_with_limit(
@@ -780,6 +804,7 @@ mod tests {
     use byte_calc::NumBytes;
     use si_crypto_hashes::HashAlgorithm;
 
+    use crate::BundleError;
     use crate::format;
     use crate::format::stlv::AtomHead;
     use crate::format::stlv::write_atom_head;
@@ -827,12 +852,63 @@ mod tests {
             bytes.extend(format::encode::to_vec(&empty_header(), tags::BUNDLE_HEADER));
             bytes.extend(format::encode::to_vec(&signatures, tags::SIGNATURES));
             write_segment_start(&mut bytes, tags::PAYLOADS).unwrap();
-            assert_eq!(
-                BundleReader::start(stream(&bytes), None).is_ok(),
-                accepted,
-                "count={count} size={size}"
-            );
+            match BundleReader::start(stream(&bytes), None) {
+                Ok(_) => assert!(accepted, "count={count} size={size}"),
+                Err(error) => {
+                    assert!(!accepted, "count={count} size={size}");
+                    assert_eq!(BundleError::of(&error), BundleError::Limit);
+                }
+            }
         }
+    }
+
+    /// Verifies that tampered payloads and headers fail with integrity errors.
+    #[test]
+    fn tampering_is_reported_as_an_integrity_error() {
+        let directory = tempfile::tempdir().unwrap();
+        let bundle_dir = directory.path().join("bundle");
+        std::fs::create_dir_all(bundle_dir.join("payloads")).unwrap();
+        std::fs::write(bundle_dir.join("payloads/file"), [0x5a; 8192]).unwrap();
+        std::fs::write(
+            bundle_dir.join("rugix-bundle.toml"),
+            "update-type = \"full\"\n[[payloads]]\nfilename = \"file\"\n\
+             delivery = { type = \"app-file\", app = \"example\", path = \"file\" }\n\
+             block-encoding = { chunker = \"fixed-4\" }\n",
+        )
+        .unwrap();
+        let bundle = directory.path().join("bundle.rugixb");
+        let header_hash = crate::builder::pack(&bundle_dir, &bundle).unwrap();
+        let mut bytes = std::fs::read(&bundle).unwrap();
+
+        let wrong_hash = HashAlgorithm::Sha256.hash::<std::sync::Arc<[u8]>>(b"other");
+        let Err(error) = BundleReader::start(stream(&bytes), Some(wrong_hash)) else {
+            panic!("a wrong header hash must be rejected");
+        };
+        assert_eq!(BundleError::of(&error), BundleError::Integrity);
+
+        let payload = bytes
+            .windows(4096)
+            .position(|window| window == [0x5a; 4096])
+            .unwrap();
+        bytes[payload + 100] ^= 0xff;
+        let mut reader = BundleReader::start(stream(&bytes), Some(header_hash.clone())).unwrap();
+        let payload = reader.next_payload().unwrap().unwrap();
+        let output = tempfile::tempfile().unwrap();
+        let Err(error) = payload.decode_into(output, None, &mut |_| {}) else {
+            panic!("a tampered payload must be rejected");
+        };
+        assert_eq!(BundleError::of(&error), BundleError::Integrity);
+        assert!(
+            reader.next_payload().is_err(),
+            "a reader must not continue after a failed payload"
+        );
+
+        let mut reader = BundleReader::start(stream(&bytes), Some(header_hash)).unwrap();
+        drop(reader.next_payload().unwrap().unwrap());
+        assert!(
+            reader.next_payload().is_err(),
+            "a reader must not continue after an unconsumed payload"
+        );
     }
 
     #[test]
@@ -892,6 +968,7 @@ mod tests {
             signatures: None,
             next_payload: 0,
             finished: false,
+            mid_payload: false,
         };
 
         assert!(reader.next_payload().is_err());

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::path::Path;
+use tracing::warn;
 
 use serde::Deserialize;
 use serde::Serialize;
@@ -42,7 +43,7 @@ impl UBootEnv {
             .map(|entry| {
                 std::str::from_utf8(entry)
                     .map_err(|err| {
-                        eprintln!("invalid UTF-8 in entry: {entry:?}");
+                        warn!(?entry, "invalid UTF-8 in U-Boot environment entry");
                         UBootEnvLoadError::InvalidUtf8(err)
                     })
                     .and_then(|entry| entry.split_once('=').ok_or(UBootEnvLoadError::InvalidEntry))

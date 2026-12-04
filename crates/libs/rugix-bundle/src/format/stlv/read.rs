@@ -169,7 +169,7 @@ mod tests {
             read: Arc::clone(&read),
         }))
         .unwrap();
-        pretty_print(&mut reader, None).unwrap();
+        pretty_print(&mut reader, None, &mut std::io::sink(), false).unwrap();
         assert!(read.load(Ordering::Relaxed) <= 16 * 1024);
         assert!(reader.skip(NumBytes::new(1)).is_err());
     }

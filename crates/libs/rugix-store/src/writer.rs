@@ -47,6 +47,8 @@ pub struct ObjectWriter {
     staging: TempDir,
     chunker_algorithm: ChunkerAlgorithm,
     chunker: AnyChunker,
+    /// Largest chunk of the writer's chunker.
+    chunk_size_limit: NumBytes,
     algorithm: HashAlgorithm,
     /// Bytes of the current stream chunk.
     pending: Vec<u8>,
@@ -89,6 +91,7 @@ impl ObjectWriter {
         Ok(Self {
             layout,
             staging,
+            chunk_size_limit: rugix_bundle::block_size_limit(&chunker_algorithm),
             chunker_algorithm,
             chunker,
             algorithm,
@@ -162,7 +165,14 @@ impl ObjectWriter {
         data: &[u8],
         compressed: Option<(CompressionFormat, &[u8])>,
     ) -> StoreResult<()> {
-        let size = u32::try_from(data.len()).whatever("chunk is larger than 4 GiB")?;
+        if data.len() as u64 > self.chunk_size_limit.raw {
+            bail!(
+                "chunk of {} bytes exceeds the {} limit",
+                data.len(),
+                self.chunk_size_limit
+            );
+        }
+        let size = u32::try_from(data.len()).expect("the chunk size limit fits into `u32`");
         if !self.staged.contains_key(hash) && self.layout.find_chunk(self.algorithm, hash).is_none()
         {
             self.stage_chunk(hash, data, compressed)?;
@@ -213,7 +223,14 @@ impl ObjectWriter {
                 .find_chunk(self.algorithm, hash)
                 .ok_or_else(|| whatever!("chunk at offset {offset} is missing"))?,
         };
-        chunk::read(&path, compression, self.algorithm, hash)
+        chunk::read(
+            &path,
+            compression,
+            self.algorithm,
+            hash,
+            self.sizes[chunk],
+            self.chunk_size_limit,
+        )
     }
 }
 
@@ -278,6 +295,10 @@ impl PayloadTarget for &mut ObjectWriter {
 }
 
 /// Rename a file into place, creating its parent directory.
+///
+/// Unlike [`rugix_fs::fsutils::atomic_write`], this does not synchronize anything.
+/// Committing a writer synchronizes the store's filesystem once before and once after
+/// moving all its files into place, instead of once per file.
 fn move_into_place(from: &Path, to: &Path) -> io::Result<()> {
     fs::create_dir_all(to.parent().expect("store files are in subdirectories"))?;
     fs::rename(from, to)

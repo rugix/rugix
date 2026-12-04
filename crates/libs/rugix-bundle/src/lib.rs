@@ -32,6 +32,7 @@ use reader::expect_start;
 use reader::read_into_vec;
 use reportify::Report;
 use reportify::ResultExt;
+use rugix_fs::fsutils::AtomicFile;
 use si_crypto_hashes::HashDigest;
 
 use crate::format::Bytes;
@@ -55,9 +56,55 @@ pub const BUNDLE_MAGIC: &[u8] = &[
     0x49, 0xaf, 0x64, 0x33, 0x40, // Start bundle header.
 ];
 
-reportify::new_whatever_type! {
-    /// Error reading or writing a bundle.
-    pub BundleError
+/// Kind of failure of a bundle operation.
+///
+/// Most failures, such as malformed bundles and I/O errors, are of kind
+/// [`BundleError::Other`]. Callers that react to specific kinds, for example by fetching
+/// a corrupted download again, use [`BundleError::of`] to find the most specific kind of
+/// a report, including its causes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BundleError {
+    /// Content does not match the hash that the bundle declares for it.
+    Integrity,
+    /// A size or resource limit was exceeded.
+    Limit,
+    /// Any other failure.
+    Other,
+}
+
+impl BundleError {
+    /// Most specific kind of the report or of its causes.
+    pub fn of(report: &Report<BundleError>) -> BundleError {
+        let mut kind = *report.error();
+        let mut cause = report.context().cause();
+        while kind == BundleError::Other
+            && let Some(report) = cause
+        {
+            if let Some(error) = report.downcast_error::<BundleError>() {
+                kind = *error;
+            }
+            cause = report.context().cause();
+        }
+        kind
+    }
+
+    /// Create a report of this kind with the given message.
+    pub(crate) fn report(self, message: impl reportify::IntoMessage) -> Report<BundleError> {
+        Report::new(self).message(message)
+    }
+}
+
+impl reportify::Error for BundleError {
+    fn message(&self) -> Option<&dyn std::fmt::Display> {
+        None
+    }
+}
+
+impl reportify::Whatever for BundleError {
+    fn new() -> Self {
+        BundleError::Other
+    }
 }
 
 /// Result with [`BundleError`] as error type.
@@ -67,11 +114,22 @@ const BUNDLE_HEADER_SIZE_LIMIT: NumBytes = NumBytes::kibibytes(128);
 // We need a large limit here as the payload header may contain a block index.
 const PAYLOAD_HEADER_SIZE_LIMIT: NumBytes = NumBytes::mebibytes(32);
 
-/// Largest encoded or decoded payload block that readers accept.
+/// Smallest limit for the size of an encoded or decoded payload block.
 ///
-/// Bounds the memory a single block needs before its hash has been checked. The largest
-/// fixed-size blocks, `fixed-65535`, are just below this limit.
-const BLOCK_SIZE_LIMIT: NumBytes = NumBytes::mebibytes(64);
+/// Bounds the memory a single block needs before its hash has been checked. See
+/// [`block_size_limit`] for the limit of a given chunker.
+pub const BLOCK_SIZE_LIMIT: NumBytes = NumBytes::mebibytes(64);
+
+/// Largest encoded or decoded block of a payload divided with `chunker`.
+///
+/// This is [`BLOCK_SIZE_LIMIT`] unless the chunker produces larger blocks, as Casync
+/// chunkers with an average block size above 16 MiB do. Then it is the chunker's largest
+/// block plus what compression may add to it, so that every block a valid chunker
+/// produces is accepted. The largest limit, for `casync-65535`, is about 257 MiB.
+pub fn block_size_limit(chunker: &rugix_chunker::ChunkerAlgorithm) -> NumBytes {
+    let largest = chunker.max_block_size();
+    BLOCK_SIZE_LIMIT.max(largest + largest / 1024 + NumBytes::kibibytes(64))
+}
 
 // Signature metadata is attacker-controlled and must have a bounded parsing cost.
 const SIGNATURES_SIZE_LIMIT: NumBytes = NumBytes::kibibytes(256);
@@ -135,7 +193,7 @@ pub fn add_bundle_signature(bundle: &Path, signature: Vec<u8>, out: &Path) -> Bu
     validate_signatures(&signatures)?;
     let signature_bytes = format::encode::to_vec(&signatures, format::tags::SIGNATURES);
     if signature_bytes.len() as u64 > SIGNATURES_SIZE_LIMIT.raw {
-        reportify::bail!("signature section exceeds the 256 KiB size limit");
+        return Err(BundleError::Limit.report("signature section exceeds the 256 KiB size limit"));
     }
     atomic_output(out, |bundle_file| {
         write_segment_start(bundle_file, format::tags::BUNDLE)
@@ -156,83 +214,23 @@ pub fn add_bundle_signature(bundle: &Path, signature: Vec<u8>, out: &Path) -> Bu
     })
 }
 
+/// Write a bundle to `dst`, replacing it atomically and durably once `write` succeeds.
+///
+/// If `write` fails, `dst` keeps its previous content.
 pub(crate) fn atomic_output<T>(
     dst: &Path,
     write: impl FnOnce(&mut dyn Write) -> BundleResult<T>,
 ) -> BundleResult<T> {
-    // A bare file name has an empty parent, which cannot be opened to sync the directory.
-    let parent = dst
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let mut temporary = tempfile::Builder::new()
-        .prefix(".rugix-bundle-")
-        .tempfile_in(parent)
-        .whatever("unable to create temporary bundle file")?;
+    let mut file = AtomicFile::create(dst).whatever("unable to create temporary bundle file")?;
     let result = {
-        #[cfg(test)]
-        let mut fault_writer = FaultWriter::new(temporary.as_file_mut());
-        #[cfg(test)]
-        let output: &mut dyn Write = &mut fault_writer;
-        #[cfg(not(test))]
-        let output: &mut dyn Write = temporary.as_file_mut();
-        let mut writer = BufWriter::new(output);
+        let mut writer = BufWriter::new(&mut file);
         let result = write(&mut writer)?;
         writer.flush().whatever("unable to flush bundle output")?;
         result
     };
-    temporary
-        .as_file()
-        .sync_all()
-        .whatever("unable to synchronize bundle output")?;
-    temporary
-        .persist(dst)
-        .map_err(|error| error.error)
+    file.commit()
         .whatever("unable to install completed bundle")?;
-    std::fs::File::open(parent)
-        .whatever("unable to open bundle output directory")?
-        .sync_all()
-        .whatever("unable to synchronize bundle output directory")?;
     Ok(result)
-}
-
-#[cfg(test)]
-std::thread_local! {
-    static OUTPUT_FAIL_AFTER: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
-}
-
-#[cfg(test)]
-struct FaultWriter<'a> {
-    inner: &'a mut std::fs::File,
-    remaining: usize,
-}
-
-#[cfg(test)]
-impl<'a> FaultWriter<'a> {
-    fn new(inner: &'a mut std::fs::File) -> Self {
-        let remaining = OUTPUT_FAIL_AFTER.get();
-        Self { inner, remaining }
-    }
-}
-
-#[cfg(test)]
-impl Write for FaultWriter<'_> {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        if self.remaining == 0 {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::StorageFull,
-                "injected disk-full failure",
-            ));
-        }
-        let length = bytes.len().min(self.remaining);
-        let written = Write::write(&mut self.inner, &bytes[..length])?;
-        self.remaining -= written;
-        Ok(written)
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.inner.flush()
-    }
 }
 
 pub(crate) fn paths_refer_to_same_file(input: &Path, output: &Path) -> BundleResult<bool> {
@@ -250,23 +248,47 @@ pub(crate) fn paths_refer_to_same_file(input: &Path, output: &Path) -> BundleRes
 /// Bound per-signature parsing work and the number of cryptographic attempts.
 fn validate_signatures(signatures: &format::Signatures) -> BundleResult<()> {
     if signatures.cms_signatures.len() > MAX_CMS_SIGNATURES {
-        reportify::bail!("bundle exceeds the 16 CMS signature limit");
+        return Err(BundleError::Limit.report("bundle exceeds the 16 CMS signature limit"));
     }
     if signatures
         .cms_signatures
         .iter()
         .any(|signature| signature.raw.len() > MAX_CMS_SIGNATURE_SIZE)
     {
-        reportify::bail!("CMS signature exceeds the 16 KiB size limit");
+        return Err(BundleError::Limit.report("CMS signature exceeds the 16 KiB size limit"));
     }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use byte_calc::NumBytes;
+
+    use super::BLOCK_SIZE_LIMIT;
     use super::atomic_output;
+    use super::block_size_limit;
     use super::paths_refer_to_same_file;
     use crate::BundleResult;
+
+    /// Verifies that every valid chunker's blocks, compressed or not, fit the limit.
+    #[test]
+    fn block_size_limits_admit_every_valid_chunker() {
+        for chunker in [
+            "fixed-64",
+            "fixed-65535",
+            "casync-64",
+            "casync-16384",
+            "casync-65535",
+        ] {
+            let chunker = chunker.parse().unwrap();
+            let limit = block_size_limit(&chunker);
+            assert!(limit >= BLOCK_SIZE_LIMIT, "{chunker}");
+            let largest = chunker.max_block_size();
+            assert!(limit > largest + NumBytes::kibibytes(16), "{chunker}");
+        }
+        let largest = block_size_limit(&"casync-65535".parse().unwrap());
+        assert!(largest < NumBytes::mebibytes(258));
+    }
 
     #[test]
     fn failed_atomic_output_preserves_existing_file() {
@@ -281,15 +303,6 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(std::fs::read(&output).unwrap(), b"existing");
         assert!(paths_refer_to_same_file(&output, &output).unwrap());
-
-        super::OUTPUT_FAIL_AFTER.set(3);
-        let result = atomic_output(&output, |writer| -> BundleResult<()> {
-            writer.write_all(b"more than three bytes").unwrap();
-            Ok(())
-        });
-        super::OUTPUT_FAIL_AFTER.set(usize::MAX);
-        assert!(result.is_err());
-        assert_eq!(std::fs::read(&output).unwrap(), b"existing");
     }
 
     #[test]

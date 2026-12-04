@@ -145,6 +145,7 @@ use console::style;
 
 use byte_calc::ByteLen;
 use byte_calc::NumBytes;
+use reportify::ResultExt;
 use reportify::bail;
 
 use crate::BundleResult;
@@ -419,10 +420,12 @@ pub trait TagNameResolver {
     fn resolve(&self, tag: Tag) -> Option<&str>;
 }
 
-/// Read and pretty print the structure of an STLV stream to stderr.
+/// Read and pretty print the structure of an STLV stream to `out`, styled if `colors`.
 pub fn pretty_print(
     source: &mut dyn StlvRead,
     resolver: Option<&dyn TagNameResolver>,
+    out: &mut dyn io::Write,
+    colors: bool,
 ) -> BundleResult<()> {
     let mut indent = 0;
     while let Some(head) = read_atom_head(source)? {
@@ -435,35 +438,47 @@ pub fn pretty_print(
                 if length > MAX_LENGTH {
                     source.skip(length - MAX_LENGTH)?;
                 }
-                eprintln!(
+                writeln!(
+                    out,
                     "{:indent$}{} [{:.2}] = \"{}\"",
                     "",
-                    style(DisplayTag { resolver, tag }).for_stderr().green(),
-                    style(length).for_stderr().blue(),
+                    style(DisplayTag { resolver, tag })
+                        .force_styling(colors)
+                        .green(),
+                    style(length).force_styling(colors).blue(),
                     style(DisplayBytes {
                         bytes: buffer,
                         limit: 64,
                         truncated: length > 64,
                     })
-                    .for_stderr()
+                    .force_styling(colors)
                     .black()
-                );
+                )
+                .whatever("unable to write STLV structure")?;
             }
             AtomHead::Start { tag } => {
-                eprintln!(
+                writeln!(
+                    out,
                     "{:indent$}<{}",
                     "",
-                    style(DisplayTag { resolver, tag }).for_stderr().cyan()
-                );
+                    style(DisplayTag { resolver, tag })
+                        .force_styling(colors)
+                        .cyan()
+                )
+                .whatever("unable to write STLV structure")?;
                 indent += 2;
             }
             AtomHead::End { tag } => {
                 indent = indent.saturating_sub(2);
-                eprintln!(
+                writeln!(
+                    out,
                     "{:indent$}{}>",
                     "",
-                    style(DisplayTag { resolver, tag }).for_stderr().cyan()
-                );
+                    style(DisplayTag { resolver, tag })
+                        .force_styling(colors)
+                        .cyan()
+                )
+                .whatever("unable to write STLV structure")?;
             }
         }
     }

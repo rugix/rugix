@@ -9,13 +9,16 @@ use std::path::Path;
 
 use block_index::index_for_block_encoding;
 use block_table::BlockTable;
+use byte_calc::ByteLen;
 use byte_calc::NumBytes;
 use reportify::ResultExt;
 use reportify::bail;
 use tracing::debug;
 use tracing::trace;
 
+use crate::BundleError;
 use crate::BundleResult;
+use crate::block_size_limit;
 use crate::format;
 use crate::format::Bytes;
 use crate::manifest::BlockEncoding;
@@ -46,6 +49,7 @@ fn encode_payload_file_with(
     let mut payload_data =
         std::fs::File::create(payload_data).whatever("unable to create payload data file")?;
     let deduplicate = block_encoding.deduplicate.unwrap_or(false);
+    let block_size_limit = block_size_limit(&block_encoding.chunker);
 
     let cores = std::thread::available_parallelism()
         .map(std::num::NonZeroUsize::get)
@@ -69,6 +73,12 @@ fn encode_payload_file_with(
                 while let Ok((idx, block)) = input_rx.recv() {
                     let result = (|| -> BundleResult<Vec<u8>> {
                         let entry = block_index.entry(block);
+                        if entry.size > block_size_limit {
+                            return Err(BundleError::Limit.report(format!(
+                                "block of {} exceeds the {block_size_limit} limit",
+                                entry.size
+                            )));
+                        }
                         payload_file
                             .seek(std::io::SeekFrom::Start(entry.offset.raw))
                             .whatever("unable to seek in payload file")?;
@@ -82,16 +92,22 @@ fn encode_payload_file_with(
                         payload_file
                             .read_exact(&mut block_data)
                             .whatever("unable to read payload block")?;
-                        match &block_encoding.compression {
+                        let encoded = match &block_encoding.compression {
                             Some(manifest::Compression::Xz(compression)) => {
                                 crate::compression::compress(
                                     compression.level.unwrap_or(6),
                                     &block_data,
                                 )
-                                .whatever("unable to compress payload block")
+                                .whatever("unable to compress payload block")?
                             }
-                            None => Ok(block_data),
+                            None => block_data,
+                        };
+                        if encoded.byte_len() > block_size_limit {
+                            return Err(BundleError::Limit.report(format!(
+                                "encoded block exceeds the {block_size_limit} limit"
+                            )));
                         }
+                        Ok(encoded)
                     })();
 
                     if output_tx.send((idx, result)).is_err() {
@@ -102,28 +118,33 @@ fn encode_payload_file_with(
         }
         drop(output_tx);
 
+        // Workers run ahead of the writer by at most this many blocks, which bounds the
+        // encoded blocks waiting to be written in order.
+        let window = 4 * cores;
+        let mut input_tx = Some(input_tx);
+        let mut blocks = block_index.iter();
         let mut blocks_sent = 0;
-        debug!("sending blocks to worker threads");
-        for block in block_index.iter() {
-            if !deduplicate || block_table.insert(&block_index, block) {
-                input_tx
-                    .send((blocks_sent, block))
-                    .map_err(std::io::Error::other)
-                    .whatever("block encoding worker stopped unexpectedly")?;
-                blocks_sent += 1;
-            }
-        }
-        debug!(
-            "done sending blocks to worker threads, blocks sent: {}",
-            blocks_sent
-        );
-
-        drop(input_tx);
-
-        debug!("receiving blocks from worker threads");
         let mut sort_buffer = BTreeMap::new();
         let mut next_index = 0;
-        while next_index < blocks_sent {
+        loop {
+            while let Some(tx) = &input_tx
+                && blocks_sent - next_index < window
+            {
+                match blocks.next() {
+                    Some(block) => {
+                        if !deduplicate || block_table.insert(&block_index, block) {
+                            tx.send((blocks_sent, block))
+                                .map_err(std::io::Error::other)
+                                .whatever("block encoding worker stopped unexpectedly")?;
+                            blocks_sent += 1;
+                        }
+                    }
+                    None => input_tx = None,
+                }
+            }
+            if input_tx.is_none() && next_index == blocks_sent {
+                break;
+            }
             let (idx, block_data) = output_rx
                 .recv()
                 .map_err(std::io::Error::other)

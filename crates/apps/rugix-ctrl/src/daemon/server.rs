@@ -1,16 +1,23 @@
 //! Unix socket server for privileged operation execution.
 
 use std::fs;
+use std::io::Read;
 use std::os::unix::fs::FileTypeExt;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+use std::time::Instant;
 
 use reportify::Report;
 use reportify::ResultExt;
 use reportify::bail;
+use reportify::render::ColorMode;
+use reportify::render::RenderOptions;
 use tracing::error;
 use tracing::info;
 use tracing::warn;
@@ -35,6 +42,22 @@ use crate::operations::local::LocalExecutor;
 use crate::system::SystemError;
 use crate::system::SystemResult;
 
+/// Connections handled at the same time. Further clients are turned away.
+const MAX_CONNECTIONS: usize = 16;
+
+/// Time a client has to send its complete request after connecting.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Time the daemon waits for a client to send more of a streamed bundle or to accept
+/// more output.
+///
+/// Operations themselves have no deadline, as streamed bundle installations may take
+/// arbitrarily long while they make progress.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// Time the daemon waits for a rejected client to accept the rejection.
+const REJECTION_TIMEOUT: Duration = Duration::from_secs(1);
+
 pub(crate) fn serve(settings: DaemonSettings) -> SystemResult<()> {
     prepare_socket(&settings.socket_path)?;
     let listener = UnixListener::bind(&settings.socket_path)
@@ -49,15 +72,34 @@ pub(crate) fn serve(settings: DaemonSettings) -> SystemResult<()> {
     let daemon_info = settings.info();
     info!(socket = %settings.socket_path.display(), "Rugix Ctrl daemon listening");
 
+    let active = Arc::new(AtomicUsize::new(0));
     loop {
-        let (socket, _) = listener
+        let (mut socket, _) = listener
             .accept()
             .whatever("unable to accept daemon connection")?;
+        if active.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+            active.fetch_sub(1, Ordering::SeqCst);
+            warn!("rejecting daemon connection: too many active connections");
+            if let Err(error) = socket.set_write_timeout(Some(REJECTION_TIMEOUT)) {
+                warn!(error = ?error, "unable to bound busy daemon response");
+                continue;
+            }
+            if let Err(error) = write_error(
+                &mut socket,
+                ErrorKind::Protocol,
+                "daemon is busy, try again later".to_owned(),
+            ) {
+                warn!(error = ?error, "unable to report busy daemon");
+            }
+            continue;
+        }
+        let connection = ActiveConnection(active.clone());
         let config = config.clone();
         let policy = policy.clone();
         let daemon_info = daemon_info.clone();
         let max_control_frame_size = settings.max_control_frame_size;
         std::thread::spawn(move || {
+            let _connection = connection;
             if let Err(error) = handle_connection(
                 socket,
                 &config,
@@ -78,18 +120,28 @@ fn handle_connection(
     daemon_info: &DaemonInfo,
     max_control_frame_size: usize,
 ) -> SystemResult<()> {
-    let request = match read_request(&mut socket, max_control_frame_size) {
+    socket
+        .set_write_timeout(Some(IDLE_TIMEOUT))
+        .whatever("unable to set daemon write timeout")?;
+    let request = match read_request(
+        &mut DeadlineReader::new(&socket, REQUEST_TIMEOUT),
+        max_control_frame_size,
+    ) {
         Ok(request) => request,
         Err(error) => {
-            let message = format!("{error:?}");
-            if let Err(write_error) = write_error(&mut socket, ErrorKind::Protocol, message) {
+            if let Err(write_error) =
+                write_error(&mut socket, ErrorKind::Protocol, client_message(&error))
+            {
                 warn!(error = ?write_error, "unable to report daemon protocol error");
             }
             return Err(error);
         }
     };
+    socket
+        .set_read_timeout(Some(IDLE_TIMEOUT))
+        .whatever("unable to set daemon read timeout")?;
     if let Err(error) = policy.authorize(&request) {
-        write_error(&mut socket, ErrorKind::Operation, format!("{error:?}"))?;
+        write_error(&mut socket, ErrorKind::Operation, client_message(&error))?;
         return Ok(());
     }
     dispatch(request, socket, config, daemon_info)
@@ -169,7 +221,66 @@ fn execute_operation<O: Operation>(
         Ok(output) => write_output(socket, &output),
         Err(error) => {
             error!(error = ?error, "daemon operation failed");
-            write_error(socket, ErrorKind::Operation, format!("{error:?}"))
+            write_error(socket, ErrorKind::Operation, client_message(&error))
+        }
+    }
+}
+
+/// Render an error for a client.
+///
+/// Clients may be less privileged than the daemon, so the rendering leaves out source
+/// locations and backtraces.
+fn client_message(error: &Report<SystemError>) -> String {
+    error.render(
+        RenderOptions::new()
+            .ascii()
+            .compact()
+            .color(ColorMode::Never),
+    )
+}
+
+/// Reader of a socket that fails once a deadline has passed.
+///
+/// A socket's read timeout bounds each read. This reader bounds all reads together, so
+/// a client cannot hold a connection by sending a byte now and then.
+struct DeadlineReader<'socket> {
+    socket: &'socket UnixStream,
+    deadline: Instant,
+}
+
+impl<'socket> DeadlineReader<'socket> {
+    fn new(socket: &'socket UnixStream, timeout: Duration) -> Self {
+        Self {
+            socket,
+            deadline: Instant::now() + timeout,
+        }
+    }
+}
+
+impl Read for DeadlineReader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let timed_out = || {
+            std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "client did not send its request in time",
+            )
+        };
+        let remaining = self.deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(timed_out());
+        }
+        self.socket.set_read_timeout(Some(remaining))?;
+        match (&mut &*self.socket).read(buf) {
+            // Reads that exceed the socket's timeout fail with `WouldBlock` on Unix.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                Err(timed_out())
+            }
+            result => result,
         }
     }
 }
@@ -258,14 +369,29 @@ impl Drop for SocketGuard {
     }
 }
 
+/// Counts a connection as active until dropped.
+struct ActiveConnection(Arc<AtomicUsize>);
+
+impl Drop for ActiveConnection {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::io::Read;
+    use std::io::Write;
     use std::net::Shutdown;
     use std::os::unix::net::UnixStream;
     use std::path::PathBuf;
+    use std::time::Duration;
+    use std::time::Instant;
 
     use indexmap::IndexMap;
 
+    use super::DeadlineReader;
+    use super::client_message;
     use super::handle_connection;
     use crate::config::config::Config;
     use crate::config::output::AppListEntryOutput;
@@ -313,5 +439,32 @@ mod tests {
                 decode_response(&payload, "unable to decode app list").unwrap();
             server.join().unwrap();
         });
+    }
+
+    #[test]
+    fn requests_trickled_byte_by_byte_hit_the_deadline() {
+        let (mut client, server) = UnixStream::pair().unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                // Stops once the reader gives up and closes its end.
+                while client.write_all(&[0]).is_ok() {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            });
+            let start = Instant::now();
+            let mut reader = DeadlineReader::new(&server, Duration::from_millis(200));
+            let error = reader.read_exact(&mut [0; 1024]).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+            assert!(start.elapsed() < Duration::from_secs(5));
+            drop(server);
+        });
+    }
+
+    #[test]
+    fn client_messages_leave_out_source_locations() {
+        let error = reportify::Report::<crate::system::SystemError>::whatever("operation failed");
+        let message = client_message(&error);
+        assert!(message.contains("operation failed"));
+        assert!(!message.contains(file!()), "{message}");
     }
 }

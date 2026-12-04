@@ -43,4 +43,4 @@ cp generated/rugix_bundle.compose.ImageOptions.schema.json ../../../schemas/rugi
 cp generated/rugix_bundle.compose.ImageMetadata.schema.json ../../../schemas/rugix-compose-image-metadata.schema.json
 )
 
-cargo +"$RUSTFMT_TOOLCHAIN" fmt
+cargo +"$NIGHTLY_TOOLCHAIN" fmt

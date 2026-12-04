@@ -1,0 +1,42 @@
+//! Reads arbitrary bytes as a bundle, both streamed and with random access, and decodes
+//! every payload. Both readers must decode the same payloads when both succeed.
+
+#![no_main]
+
+use std::io::Cursor;
+
+use libfuzzer_sys::fuzz_target;
+use rugix_bundle::BundleResult;
+use rugix_bundle::reader::BundleReader;
+use rugix_bundle::reader::BundleSource;
+use rugix_bundle::reader::PayloadTarget;
+
+/// Payload target keeping the decoded payload in memory.
+struct Memory(Vec<u8>);
+
+impl PayloadTarget for &mut Memory {
+    fn write(&mut self, bytes: &[u8]) -> BundleResult<()> {
+        self.0.extend_from_slice(bytes);
+        Ok(())
+    }
+}
+
+/// Decode every payload of a bundle.
+fn read(source: BundleSource) -> BundleResult<Vec<Vec<u8>>> {
+    let mut reader = BundleReader::start(source, None)?;
+    let mut payloads = Vec::new();
+    while let Some(payload) = reader.next_payload()? {
+        let mut memory = Memory(Vec::new());
+        payload.decode_into(&mut memory, None, &mut |_| {})?;
+        payloads.push(memory.0);
+    }
+    Ok(payloads)
+}
+
+fuzz_target!(|data: &[u8]| {
+    let streamed = read(BundleSource::StreamSource(Box::new(Cursor::new(data.to_vec()))));
+    let seeked = BundleSource::from_seekable(Cursor::new(data.to_vec())).and_then(read);
+    if let (Ok(streamed), Ok(seeked)) = (streamed, seeked) {
+        assert_eq!(streamed, seeked, "readers decoded different payloads");
+    }
+});

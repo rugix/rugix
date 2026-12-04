@@ -50,7 +50,12 @@ impl Object {
         {
             bail!("object {id} is malformed");
         }
-        Ok(Self { index })
+        let object = Self { index };
+        let limit = object.chunk_size_limit();
+        if object.chunks().any(|(_, size)| u64::from(size) > limit.raw) {
+            bail!("object {id} has a chunk exceeding the {limit} limit");
+        }
+        Ok(object)
     }
 
     /// Encode the object and compute its ID.
@@ -61,6 +66,13 @@ impl Object {
 
     pub(crate) fn algorithm(&self) -> HashAlgorithm {
         self.index.hash_algorithm
+    }
+
+    /// Largest chunk of the object's chunker.
+    ///
+    /// Bounds the memory reading a single chunk needs before its hash has been checked.
+    pub(crate) fn chunk_size_limit(&self) -> NumBytes {
+        rugix_bundle::block_size_limit(&self.index.chunker)
     }
 
     /// Hash and size of the chunk at `index` in content order.

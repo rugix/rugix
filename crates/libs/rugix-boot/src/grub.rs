@@ -1,13 +1,27 @@
-//! Utilities for the Grub boot flow.
+//! GRUB environment blocks of the GRUB boot flow.
+//!
+//! # Crash Consistency
+//!
+//! The configuration partition holds two copies of the environment that selects the
+//! default boot group, `primary.grubenv` and `secondary.grubenv`, each with a SHA-1
+//! digest file. GRUB loads every copy whose digest matches, the secondary first, so the
+//! primary wins when both are valid. Rugix Ctrl updates the secondary copy before the
+//! primary one, so a crash leaves at least one valid copy with either the old or the new
+//! boot group. [`write_with_hash`] replaces each file atomically and durably.
+//!
+//! The spare flag in `boot_spare.grubenv` has no digest. If it is damaged, GRUB boots
+//! the default boot group, which is always safe.
 
 use std::collections::HashMap;
-use std::fs::File;
-use std::fs::{self};
+use std::fs;
 use std::io::Write;
 use std::path::Path;
 
 use reportify::Report;
 use reportify::ResultExt;
+use reportify::bail;
+use rugix_fs::fsutils::AtomicFile;
+use rugix_fs::fsutils::atomic_write;
 use sha1::Digest;
 use sha1::Sha1;
 use thiserror::Error;
@@ -102,35 +116,37 @@ reportify::new_whatever_type! {
     pub GrubEnvError
 }
 
+/// Write a GRUB environment block to `path` together with its SHA-1 digest file.
+///
+/// The digest file is replaced before the environment, so a crash in between leaves a
+/// digest that does not match the environment. The GRUB configuration then ignores
+/// this copy and uses the other one; see the [module documentation](self).
 pub fn write_with_hash(
     values: &HashMap<String, String>,
     path: &Path,
     abs_path: &str,
 ) -> Result<(), Report<GrubEnvError>> {
     let encoded = grub_envblk_encode(values).whatever("unable to encode Grub environment")?;
-    let mut path_new = path.to_path_buf().into_os_string();
-    path_new.push(".new");
-    let mut bootpart_new = File::create(&path_new).whatever("unable to create new environment")?;
-    bootpart_new
+    let mut environment = AtomicFile::create(path).whatever("unable to create new environment")?;
+    environment
         .write_all(encoded.as_bytes())
         .whatever("unable to write new environment")?;
-    bootpart_new
-        .flush()
-        .whatever("unable to flush new environment")?;
-    bootpart_new
-        .sync_all()
-        .whatever("unable to sync new environment")?;
     let mut path_sha1 = path.to_path_buf().into_os_string();
     path_sha1.push(".sha1");
     let mut hash = Sha1::new();
     hash.update(encoded);
     let digest = hex::encode(hash.finalize());
-    std::fs::write(&path_sha1, format!("{digest}  {abs_path}"))
-        .whatever("unable to write digest file")?;
-    std::fs::rename(path_new, path).whatever("unable to rename Grub environment")?;
-    Ok(())
+    atomic_write(
+        Path::new(&path_sha1),
+        format!("{digest}  {abs_path}").as_bytes(),
+    )
+    .whatever("unable to write digest file")?;
+    environment
+        .commit()
+        .whatever("unable to replace Grub environment")
 }
 
+/// Write the default GRUB environments of the configuration partition.
 pub fn grub_write_defaults(config_path: &Path) -> Result<(), Report<GrubEnvError>> {
     let mut bootpart = HashMap::new();
     bootpart.insert(RUGIX_BOOTPART.to_owned(), "2".to_owned());
@@ -147,12 +163,13 @@ pub fn grub_write_defaults(config_path: &Path) -> Result<(), Report<GrubEnvError
     )?;
     let mut boot_spare = HashMap::new();
     boot_spare.insert(RUGIX_BOOT_SPARE.to_owned(), "false".to_owned());
-    std::fs::write(
-        config_path.join("rugpi/boot_spare.grubenv"),
-        grub_envblk_encode(&boot_spare).whatever("unable to encode Grub environment")?,
+    atomic_write(
+        &config_path.join("rugpi/boot_spare.grubenv"),
+        grub_envblk_encode(&boot_spare)
+            .whatever("unable to encode Grub environment")?
+            .as_bytes(),
     )
-    .whatever("unable to write Grub environment")?;
-    Ok(())
+    .whatever("unable to write Grub environment")
 }
 
 pub type GrubEnv = HashMap<String, String>;
@@ -165,26 +182,17 @@ pub fn load_grub_env<P: AsRef<Path>>(path: P) -> Result<GrubEnv, Report<GrubEnvE
     inner(path.as_ref())
 }
 
+/// Replace the GRUB environment at `path` atomically and durably.
+///
+/// Fails if the directory of `path` does not exist, as GRUB would not find the
+/// environment there.
 pub fn save_grub_env<P: AsRef<Path>>(path: P, env: &GrubEnv) -> Result<(), Report<GrubEnvError>> {
-    fn inner(path: &Path, env: &GrubEnv) -> Result<(), Report<GrubEnvError>> {
-        let mut tmp_path = path.to_path_buf();
-        tmp_path.as_mut_os_string().push(".tmp");
-        let mut tmp_file = fs::File::create(&tmp_path)
-            .whatever("unable to create temporary Grub environment file")?;
-        tmp_file
-            .write_all(
-                grub_envblk_encode(env)
-                    .whatever("unable to encode Grub environment")?
-                    .as_bytes(),
-            )
-            .whatever("unable to write to temporary Grub environment file")?;
-        tmp_file
-            .sync_all()
-            .whatever("unable to sync temporary Grub environment file")?;
-        fs::rename(&tmp_path, path).whatever("unable to replace Grub environment file")?;
-        Ok(())
+    let path = path.as_ref();
+    let encoded = grub_envblk_encode(env).whatever("unable to encode Grub environment")?;
+    if !path.parent().is_some_and(Path::is_dir) {
+        bail!("directory of Grub environment {path:?} does not exist");
     }
-    inner(path.as_ref(), env)
+    atomic_write(path, encoded.as_bytes()).whatever("unable to replace Grub environment file")
 }
 
 #[cfg(test)]
@@ -211,6 +219,27 @@ mod tests {
         assert_eq!(
             DEFAULT,
             grub_envblk_encode(&grub_envblk_decode(DEFAULT).unwrap()).unwrap()
+        );
+    }
+
+    #[test]
+    fn environments_are_written_with_matching_digests() {
+        use sha1::Digest;
+
+        let dir = tempfile::tempdir().unwrap();
+        super::grub_write_defaults(dir.path()).unwrap();
+        for name in ["primary", "secondary"] {
+            let path = dir.path().join(format!("rugpi/{name}.grubenv"));
+            let environment = std::fs::read(&path).unwrap();
+            let digest = hex::encode(sha1::Sha1::digest(&environment));
+            assert_eq!(
+                std::fs::read_to_string(path.with_extension("grubenv.sha1")).unwrap(),
+                format!("{digest}  /rugpi/{name}.grubenv")
+            );
+        }
+        assert_eq!(
+            std::fs::read_dir(dir.path().join("rugpi")).unwrap().count(),
+            5
         );
     }
 }
