@@ -120,17 +120,21 @@ impl DeltaBundles<'_> {
             old_payload_idx,
             new_payload_idx,
         )?;
+        // A delta to or from a payload that is a delta itself would reconstruct a patch
+        // instead of the payload.
+        for (which, manifest, idx) in [
+            ("old", self.old_manifest, old_payload_idx),
+            ("new", &*self.new_manifest, new_payload_idx),
+        ] {
+            if manifest.payloads[idx].delta_encoding.is_some() {
+                bail!("payload {idx} of the {which} bundle is already delta-encoded");
+            }
+        }
         let new_filename_patched = format!("{new_filename}.xdelta");
         let old_path = self.old_dir.join("payloads").join(&old_filename);
         let new_path = self.new_dir.join("payloads").join(&new_filename);
-        let hash_algorithm = self
-            .new_manifest
-            .hash_algorithm
-            .map_or(si_crypto_hashes::HashAlgorithm::Sha512_256, |algorithm| {
-                algorithm.0
-            });
-        let old_hash = hash_file(hash_algorithm.into(), &old_path)?;
-        let new_hash = hash_file(hash_algorithm.into(), &new_path)?;
+        let old_hashes = delta_input_hashes(self.old_manifest, self.new_manifest, &old_path)?;
+        let new_hash = hash_file(bundle_hash_algorithm(self.new_manifest).into(), &new_path)?;
         let patch_path = self.new_dir.join("payloads").join(&new_filename_patched);
         xdelta_compress(&old_path, &new_path, &patch_path)?;
         std::fs::remove_file(&new_path).whatever("unable to replace new payload with its delta")?;
@@ -148,7 +152,11 @@ impl DeltaBundles<'_> {
         );
         new_payload.delta_encoding = Some(DeltaEncoding::new(
             (vec![DeltaEncodingInput {
-                hashes: vec![old_hash.into()].into(),
+                hashes: old_hashes
+                    .into_iter()
+                    .map(Into::into)
+                    .collect::<Vec<_>>()
+                    .into(),
             }])
             .into(),
             DeltaEncodingFormat::Xdelta,
@@ -156,6 +164,33 @@ impl DeltaBundles<'_> {
         ));
         Ok(())
     }
+}
+
+/// Hashes of an old payload by which devices find it as the input of a delta.
+///
+/// Devices record an installed payload under the hash algorithm of its bundle, so the
+/// old bundle's algorithm comes first. The new bundle's algorithm follows if it differs.
+fn delta_input_hashes(
+    old_manifest: &BundleManifest,
+    new_manifest: &BundleManifest,
+    old_path: &Path,
+) -> BundleResult<Vec<HashDigest>> {
+    let old_algorithm = bundle_hash_algorithm(old_manifest);
+    let new_algorithm = bundle_hash_algorithm(new_manifest);
+    let mut hashes = vec![hash_file(old_algorithm.into(), old_path)?];
+    if new_algorithm != old_algorithm {
+        hashes.push(hash_file(new_algorithm.into(), old_path)?);
+    }
+    Ok(hashes)
+}
+
+/// Hash algorithm of a bundle, which hashes its header and payloads.
+fn bundle_hash_algorithm(manifest: &BundleManifest) -> si_crypto_hashes::HashAlgorithm {
+    manifest
+        .hash_algorithm
+        .map_or(si_crypto_hashes::HashAlgorithm::Sha512_256, |algorithm| {
+            algorithm.0
+        })
 }
 
 /// Read the manifest of an unpacked bundle.
@@ -195,7 +230,7 @@ fn slot_payload_index(manifest: &BundleManifest, slot: &str) -> Option<usize> {
 #[tracing::instrument(level = Level::DEBUG)]
 fn hash_file(algorithm: HashAlgorithm, path: &Path) -> BundleResult<HashDigest> {
     let mut file = std::fs::File::open(path).whatever("unable to open payload for hashing")?;
-    let mut buffer = vec![0u8; 8096];
+    let mut buffer = vec![0u8; 8192];
     let mut hasher = algorithm.hasher();
     loop {
         let chunk_size = file
@@ -218,6 +253,7 @@ mod tests {
     use rugix_bundle::manifest::SlotDeliveryConfig;
     use rugix_bundle::manifest::UpdateType;
 
+    use super::delta_input_hashes;
     use super::delta_payload_filenames;
     use super::slot_payload_index;
 
@@ -247,5 +283,58 @@ mod tests {
         assert_eq!(slot_payload_index(&old, "a"), Some(0));
         assert_eq!(slot_payload_index(&new, "a"), Some(1));
         assert_eq!(slot_payload_index(&old, "missing"), None);
+    }
+
+    /// Verifies that payloads that are already delta-encoded are rejected on both sides.
+    #[test]
+    fn delta_encoded_payloads_are_rejected() {
+        use rugix_bundle::manifest::DeltaEncoding;
+        use rugix_bundle::manifest::DeltaEncodingFormat;
+
+        let directory = tempfile::tempdir().unwrap();
+        let plain = BundleManifest::new(UpdateType::Full, vec![payload("a", "a.img")].into());
+        let mut encoded = plain.clone();
+        encoded.payloads[0].delta_encoding = Some(DeltaEncoding::new(
+            Vec::new().into(),
+            DeltaEncodingFormat::Xdelta,
+            si_crypto_hashes::HashAlgorithm::Sha256.hash(b"").into(),
+        ));
+        for (old, new) in [(&encoded, &plain), (&plain, &encoded)] {
+            let mut new = new.clone();
+            let mut bundles = super::DeltaBundles {
+                old_dir: directory.path(),
+                new_dir: directory.path(),
+                old_manifest: old,
+                new_manifest: &mut new,
+                disable_compression: false,
+            };
+            let error = bundles.encode_payload(0, 0).unwrap_err();
+            assert!(format!("{error:?}").contains("already delta-encoded"));
+        }
+    }
+
+    /// Verifies that a delta names its input by the hash algorithm of the old bundle,
+    /// under which devices recorded the old payload, and also by that of the new one.
+    #[test]
+    fn delta_inputs_use_the_old_hash_algorithm_first() {
+        use rugix_bundle::manifest::HashAlgorithm;
+        use si_crypto_hashes::HashAlgorithm as Algorithm;
+
+        let directory = tempfile::tempdir().unwrap();
+        let old_path = directory.path().join("old.img");
+        std::fs::write(&old_path, b"old payload").unwrap();
+        let mut old = BundleManifest::new(UpdateType::Full, vec![payload("a", "a.img")].into());
+        old.hash_algorithm = Some(HashAlgorithm::from(Algorithm::Sha256));
+        let new = BundleManifest::new(UpdateType::Full, vec![payload("a", "a.img")].into());
+
+        let hashes = delta_input_hashes(&old, &new, &old_path).unwrap();
+        assert_eq!(
+            hashes,
+            [
+                Algorithm::Sha256.hash(b"old payload"),
+                Algorithm::Sha512_256.hash(b"old payload"),
+            ]
+        );
+        assert_eq!(delta_input_hashes(&new, &new, &old_path).unwrap().len(), 1);
     }
 }

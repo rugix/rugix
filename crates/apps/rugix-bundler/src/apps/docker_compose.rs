@@ -527,8 +527,6 @@ fn skopeo_copy_to_docker_archive(
 ) -> BundleResult<()> {
     let mut cmd = skopeo_command();
     cmd.arg("copy");
-    // App pack commands reserve stdout for the bundle hash.
-    cmd.stdout(Stdio::from(std::io::stderr()));
     add_platform_overrides(&mut cmd, platform);
     cmd.arg(source);
     cmd.arg(format!("docker-archive:{}:{bundle_tag}", output.display()));
@@ -741,7 +739,10 @@ fn command_output(mut cmd: Command, action: &str) -> BundleResult<String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
+/// Run a command for its effect, passing its output on to stderr.
 fn command_status(mut cmd: Command, action: &str) -> BundleResult<()> {
+    // App pack commands reserve stdout for the bundle hash.
+    cmd.stdout(Stdio::from(std::io::stderr()));
     let status = cmd
         .status()
         .whatever_with(|_| format!("unable to run {action}"))?;

@@ -50,6 +50,7 @@ exit 1
         r#"#!/usr/bin/env bash
 set -euo pipefail
 if [[ "${1:-}" == "build" ]]; then
+    echo "STEP 1/1: FROM scratch"
     exit 0
 fi
 if [[ "${1:-}" == "image" && "${2:-}" == "inspect" ]]; then
@@ -111,4 +112,8 @@ services:
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(temp.path().join("app.rugixb").is_file());
+    // Stdout carries only the bundle hash, even though the builder writes to stdout.
+    let stdout = String::from_utf8(output.stdout).expect("stdout should be UTF-8");
+    assert_eq!(stdout.lines().count(), 1, "{stdout}");
+    assert!(!stdout.contains("STEP"), "{stdout}");
 }
