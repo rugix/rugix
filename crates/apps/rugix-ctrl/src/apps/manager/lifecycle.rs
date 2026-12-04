@@ -36,8 +36,28 @@ impl AppManager {
             }) => {
                 let from = from
                     .map(|generation| AppDeployment::new(generation, from_configuration_revision));
-                let to =
+                let mut to =
                     to.map(|generation| AppDeployment::new(generation, to_configuration_revision));
+                if from != to && self.recovery_adds_component_problems(app_name, to)? {
+                    warn!(
+                        app = app_name,
+                        ?to,
+                        "rolling back interrupted switch, it would add component problems"
+                    );
+                    // The target may have started before the interruption. The state keeps
+                    // naming it until it is stopped, so that a later recovery stops it too.
+                    if let Some(target) = to
+                        && let Err(error) = self.run_deactivate(app_name, target, true)
+                    {
+                        error!(
+                            app = app_name,
+                            generation = target.generation,
+                            "app stays down until the rejected generation can be stopped"
+                        );
+                        return Err(error);
+                    }
+                    to = from;
+                }
                 if recovery.unwrap_or(false) {
                     warn!(
                         app = app_name,
@@ -84,31 +104,30 @@ impl AppManager {
                 // Try to recover by activating the previously working generation first. If there
                 // was none, or if that also fails, try the generation that originally failed. The
                 // underlying issue may have been transient.
-                let target = match from {
-                    Some(generation) => AppDeployment::new(generation, from_configuration_revision),
-                    None => AppDeployment::new(to, to_configuration_revision),
-                };
-                info!(
-                    app = %app_name,
-                    from,
-                    to,
-                    target = target.generation,
-                    %message,
-                    "recovering from error state"
-                );
-                if let Err(e) = self.run_activate(app_name, target, true) {
-                    warn!(
-                        app = app_name,
-                        target = target.generation,
-                        "recovery activation failed: {e:?}"
-                    );
-                    self.write_state(app_name, &failed_state)?;
-                    // If we tried `from` and it failed, fall back to `to`.
-                    if from.is_some() {
-                        info!(app = app_name, to, "falling back to failed generation");
-                        let target = AppDeployment::new(to, to_configuration_revision);
-                        if let Err(e) = self.run_activate(app_name, target, true) {
-                            warn!(app = app_name, to, "fallback activation also failed: {e:?}");
+                info!(app = %app_name, from, to, %message, "recovering from error state");
+                let targets = from
+                    .map(|generation| AppDeployment::new(generation, from_configuration_revision))
+                    .into_iter()
+                    .chain([AppDeployment::new(to, to_configuration_revision)]);
+                for target in targets {
+                    // The app contributes no components in the error state, so other apps
+                    // may have claimed them meanwhile.
+                    if self.recovery_adds_component_problems(app_name, Some(target))? {
+                        warn!(
+                            app = app_name,
+                            target = target.generation,
+                            "skipping recovery target, it conflicts with other components"
+                        );
+                        continue;
+                    }
+                    match self.run_activate(app_name, target, true) {
+                        Ok(()) => break,
+                        Err(e) => {
+                            warn!(
+                                app = app_name,
+                                target = target.generation,
+                                "recovery activation failed: {e:?}"
+                            );
                             self.write_state(app_name, &failed_state)?;
                         }
                     }
@@ -120,14 +139,44 @@ impl AppManager {
         Ok(())
     }
 
+    /// Whether recovering `app` to `target`, or deactivating it for `None`, adds problems
+    /// to the installed components.
+    ///
+    /// Recovery restores deployments that passed the compatibility check before, but
+    /// other apps may have changed since. Only problems that the target adds block
+    /// it, so that unrelated problems never keep an app from recovering.
+    fn recovery_adds_component_problems(
+        &self,
+        app: &str,
+        target: Option<AppDeployment>,
+    ) -> AppsResult<bool> {
+        let installed = crate::components::InstalledComponents::load(self)
+            .whatever("unable to load installed components")?;
+        let generation = target
+            .map(|target| {
+                let root = self
+                    .generation_dir(app, target.generation)?
+                    .join(".rugix/components");
+                AppsResult::Ok((target.generation, root))
+            })
+            .transpose()?;
+        installed
+            .app_change_adds_problems(app, generation)
+            .whatever("unable to check app compatibility")
+    }
+
     /// Check for and recover interrupted transitions across all apps.
     ///
-    /// Acquires the lock for each app internally.
+    /// Acquires the lock for each app internally, and the activation lock while an app
+    /// recovers, so that recoveries check compatibility like other app changes.
     pub fn recover_all(&self) -> AppsResult<()> {
         let apps = self.list_apps()?;
         for app_name in &apps {
-            match self.lock_app(app_name) {
-                Ok(lock) => {
+            match self
+                .lock_app(app_name)
+                .and_then(|lock| Ok((self.lock_activation(&lock)?, lock)))
+            {
+                Ok((_activation, lock)) => {
                     if let Err(e) = self.recover_app(&lock) {
                         warn!(app = %app_name, "recovery failed: {e:?}");
                     }

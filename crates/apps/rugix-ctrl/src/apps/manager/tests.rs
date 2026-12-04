@@ -1148,3 +1148,120 @@ fn synchronization_failure_prevents_generation_completion() {
     assert!(result.is_err());
     assert!(!completed.get());
 }
+
+/// Recovery leaves an app in the error state rather than activating a generation that
+/// claims what another app claimed meanwhile, even if other problems exist already.
+#[test]
+fn recovery_skips_generations_with_conflicting_components() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = AppManager::new(
+        tempdir.path().join("apps"),
+        Store::new(tempdir.path().join("store")),
+        AppsConfig::new(),
+    )
+    .with_locks_dir(tempdir.path().join("app-locks"));
+    let claim = "[[claims]]\nid = \"network.tcp.8080\"\n";
+    for (app, component) in [
+        // `client` requires `example`, so the components miss a capability while
+        // `example` fails. Only the claim of `other` must block its recovery.
+        (
+            "example",
+            format!("[[provides]]\nid = \"service.example\"\n\n{claim}"),
+        ),
+        ("other", claim.to_owned()),
+        (
+            "client",
+            "[[requires]]\nid = \"service.example\"\n".to_owned(),
+        ),
+    ] {
+        setup_generation(&manager, app, 1, "#!/bin/sh\nexit 0\n");
+        let components = manager
+            .generation_dir(app, 1)
+            .unwrap()
+            .join(".rugix/components");
+        std::fs::create_dir_all(&components).unwrap();
+        std::fs::write(
+            components.join("component.toml"),
+            format!("id = \"app.{app}\"\n\n{component}"),
+        )
+        .unwrap();
+    }
+    for app in ["other", "client"] {
+        let lock = manager.lock_app(app).unwrap();
+        activate(&manager, &lock, 1).unwrap();
+    }
+
+    let lock = manager.lock_app("example").unwrap();
+    manager
+        .write_state("example", &AppState::Error(AppStateError::new(1, "failed")))
+        .unwrap();
+    manager.recover_app(&lock).unwrap();
+    assert!(matches!(
+        manager.read_state("example").unwrap(),
+        AppState::Error(_)
+    ));
+
+    // Without the conflict, recovery activates the generation.
+    let other = manager.lock_app("other").unwrap();
+    manager.deactivate(&other).unwrap();
+    drop(other);
+    manager.recover_app(&lock).unwrap();
+    assert!(matches!(
+        manager.read_state("example").unwrap(),
+        AppState::Active(_)
+    ));
+}
+
+/// Recovery stops the rejected target of an interrupted switch before rolling back, and
+/// keeps naming it in the state until it is stopped.
+#[test]
+fn recovery_stops_rejected_switch_targets_before_rolling_back() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = AppManager::new(
+        tempdir.path().join("apps"),
+        Store::new(tempdir.path().join("store")),
+        AppsConfig::new(),
+    )
+    .with_locks_dir(tempdir.path().join("app-locks"));
+    setup_generation(&manager, "example", 1, "#!/bin/sh\nexit 0\n");
+    setup_generation(
+        &manager,
+        "example",
+        2,
+        "#!/bin/sh\n[ \"$1\" = deactivate ] && [ -e \"$RUGIX_APP_DIR/fail\" ] && exit 1\nexit 0\n",
+    );
+    setup_generation(&manager, "other", 1, "#!/bin/sh\nexit 0\n");
+    for (app, generation) in [("example", 2), ("other", 1)] {
+        let components = manager
+            .generation_dir(app, generation)
+            .unwrap()
+            .join(".rugix/components");
+        std::fs::create_dir_all(&components).unwrap();
+        std::fs::write(
+            components.join("component.toml"),
+            format!("id = \"app.{app}\"\n\n[[claims]]\nid = \"network.tcp.8080\"\n"),
+        )
+        .unwrap();
+    }
+    let other = manager.lock_app("other").unwrap();
+    activate(&manager, &other, 1).unwrap();
+    drop(other);
+
+    let lock = manager.lock_app("example").unwrap();
+    let switching =
+        AppState::Switching(AppStateSwitching::new().with_from(Some(1)).with_to(Some(2)));
+    manager.write_state("example", &switching).unwrap();
+    std::fs::write(manager.app_dir("example").join("fail"), "").unwrap();
+    assert!(manager.recover_app(&lock).is_err());
+    assert!(matches!(
+        manager.read_state("example").unwrap(),
+        AppState::Switching(state) if state.to == Some(2)
+    ));
+
+    std::fs::remove_file(manager.app_dir("example").join("fail")).unwrap();
+    manager.recover_app(&lock).unwrap();
+    assert!(matches!(
+        manager.read_state("example").unwrap(),
+        AppState::Active(state) if state.generation == 1
+    ));
+}

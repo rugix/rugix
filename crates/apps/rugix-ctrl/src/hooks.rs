@@ -52,7 +52,8 @@ impl HooksLoader {
         };
         for entry in read_dir {
             let entry = entry.whatever("unable to read stage")?;
-            if entry.file_type().map(|t| !t.is_dir()).unwrap_or(true) {
+            // Stages and hooks may be symbolic links, for example, to share a hook.
+            if !entry.path().is_dir() {
                 continue;
             }
             let stage_name = entry.file_name().to_string_lossy().into_owned();
@@ -62,7 +63,7 @@ impl HooksLoader {
             let mut stage_hooks = Vec::new();
             for entry in read_dir {
                 let entry = entry.whatever("unable to read hook")?;
-                if entry.file_type().map(|t| !t.is_file()).unwrap_or(true) {
+                if !entry.path().is_file() {
                     continue;
                 }
                 let filename = entry.file_name();
@@ -131,6 +132,9 @@ impl Hooks {
             if opts.silent {
                 cmd.stderr(Stdio::null());
                 cmd.stdout(Stdio::null());
+            } else {
+                // Standard output carries Rugix Ctrl's own output, such as JSON events.
+                cmd.stdout(std::io::stderr());
             }
             let status = cmd.status().whatever_with(|_| {
                 format!("unable to start hook \"{operation}/{stage}/{name}\"")
@@ -198,6 +202,34 @@ mod tests {
             fs::read_to_string(&log).unwrap(),
             "10-z update pre\n20-a update pre\n20-b update pre\n"
         );
+    }
+
+    /// Verifies that a hook shared through a symbolic link runs in every stage.
+    #[test]
+    fn symlinked_hooks_run() {
+        let directory = tempfile::tempdir().unwrap();
+        let log = directory.path().join("log");
+        let shared = directory.path().join("shared");
+        write_hook(
+            &shared,
+            &format!("#!/bin/sh\necho \"$2\" >> {}\n", log.display()),
+        );
+        let hooks_dir = directory.path().join("hooks");
+        fs::create_dir_all(hooks_dir.join("update/pre")).unwrap();
+        std::os::unix::fs::symlink(&shared, hooks_dir.join("update/pre/10-shared")).unwrap();
+        std::os::unix::fs::symlink(hooks_dir.join("update/pre"), hooks_dir.join("update/post"))
+            .unwrap();
+        let hooks = HooksLoader {
+            directory: hooks_dir,
+        }
+        .load_hooks("update")
+        .unwrap();
+        for stage in ["pre", "post"] {
+            hooks
+                .run_hooks(stage, Default::default(), &RunOptions::default())
+                .unwrap();
+        }
+        assert_eq!(fs::read_to_string(&log).unwrap(), "pre\npost\n");
     }
 
     /// Verifies that hooks that cannot start or exit unsuccessfully fail the stage.

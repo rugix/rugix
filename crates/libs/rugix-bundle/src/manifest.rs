@@ -68,6 +68,34 @@ pub fn owned_image_prefix(app: &str) -> String {
     format!("localhost/rugix-apps/{app}/")
 }
 
+/// Directory of an app generation that Rugix Ctrl keeps for itself, for example, for
+/// the marker of a complete installation.
+pub const APP_GENERATION_RESERVED_DIR: &str = ".rugix";
+
+/// Directory within [`APP_GENERATION_RESERVED_DIR`] for health nodes that app payloads
+/// provide.
+pub const APP_GENERATION_HEALTH_NODES_DIR: &str = ".rugix/health/nodes";
+
+/// Fail if an app payload would write `path`, relative to the generation directory, into
+/// [`APP_GENERATION_RESERVED_DIR`].
+///
+/// Payloads may provide health nodes in [`APP_GENERATION_HEALTH_NODES_DIR`] and create
+/// the directories leading to it.
+pub fn validate_app_generation_path(
+    path: &ValidatedRelativePath,
+    is_dir: bool,
+) -> BundleResult<()> {
+    let path_ref = path.as_path();
+    let health_nodes = std::path::Path::new(APP_GENERATION_HEALTH_NODES_DIR);
+    if !path_ref.starts_with(APP_GENERATION_RESERVED_DIR)
+        || path_ref.starts_with(health_nodes)
+        || (is_dir && health_nodes.starts_with(path_ref))
+    {
+        return Ok(());
+    }
+    reportify::bail!("path {path} is reserved for Rugix Ctrl")
+}
+
 /// Validate that an app name is safe for use in file paths, systemd unit names, and
 /// Docker project names.
 ///
@@ -109,9 +137,10 @@ pub fn validate_manifest(manifest: &BundleManifest) -> BundleResult<()> {
             DeliveryConfig::AppFile(config) => {
                 validate_app_name(&config.app)
                     .whatever_with(|_| format!("invalid app name for payload {payload_idx}"))?;
-                ValidatedRelativePath::new(config.path.clone()).whatever_with(|_| {
+                let path = ValidatedRelativePath::new(config.path.clone()).whatever_with(|_| {
                     format!("invalid app-file path for payload {payload_idx}")
                 })?;
+                validate_app_generation_path(&path, false)?;
                 if config.store == Some(true) && config.mode.is_some() {
                     reportify::bail!(
                         "payload {payload_idx} declares a file mode for a stored file"
@@ -180,6 +209,28 @@ mod tests {
             ))
             .is_err()
         );
+
+        let health_node = Payload::new(
+            DeliveryConfig::AppFile(AppFileDeliveryConfig::new(
+                "example".to_owned(),
+                ".rugix/health/nodes/example.json".to_owned(),
+            )),
+            "payload".to_owned(),
+        );
+        let manifest = BundleManifest::new(UpdateType::Full, vec![health_node].into());
+        assert!(validate_manifest(&manifest).is_ok());
+
+        for path in [".rugix", ".rugix/complete", ".rugix/health"] {
+            let app_file = Payload::new(
+                DeliveryConfig::AppFile(AppFileDeliveryConfig::new(
+                    "example".to_owned(),
+                    path.to_owned(),
+                )),
+                "payload".to_owned(),
+            );
+            let manifest = BundleManifest::new(UpdateType::Full, vec![app_file].into());
+            assert!(validate_manifest(&manifest).is_err(), "{path:?}");
+        }
     }
 
     /// Verifies a bundle may only carry app payloads for a single app.

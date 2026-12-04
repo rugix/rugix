@@ -105,13 +105,7 @@ impl InstalledComponents {
 
     /// Check the loaded component set for internal consistency.
     pub fn check_output(&self) -> ComponentsCheckOutput {
-        let component_set = ComponentSet::new(
-            self.components
-                .iter()
-                .map(|component| component.component.clone())
-                .collect(),
-        );
-        let report = component_set.check();
+        let report = self.component_set().check();
         let consistent = report.is_consistent();
         let problems = report
             .problems()
@@ -189,6 +183,39 @@ impl InstalledComponents {
             component_root,
         ))?;
         Ok(candidate.check_output())
+    }
+
+    /// Whether changing the active generation of an app adds problems to the installed
+    /// components, where a `generation` of `None` deactivates the app.
+    ///
+    /// Unlike the consistency checks, this ignores problems that exist already, so that
+    /// they never block changes that are unrelated to them.
+    pub fn app_change_adds_problems(
+        &self,
+        app: &str,
+        generation: Option<(u64, PathBuf)>,
+    ) -> CtrlResult<bool> {
+        let mut candidate = self.without_locations(|location| is_app_location(location, app));
+        if let Some((generation, component_root)) = generation {
+            candidate.load_root(ComponentLocation::app(
+                app.to_owned(),
+                generation,
+                component_root,
+            ))?;
+        }
+        let existing = normalized_problems(&self.component_set());
+        Ok(normalized_problems(&candidate.component_set())
+            .iter()
+            .any(|problem| !existing.contains(problem)))
+    }
+
+    fn component_set(&self) -> ComponentSet {
+        ComponentSet::new(
+            self.components
+                .iter()
+                .map(|component| component.component.clone())
+                .collect(),
+        )
     }
 
     fn root_outputs(&self) -> Vec<ComponentRootOutput> {
@@ -510,6 +537,17 @@ impl ComponentLocation {
             .with_app(self.app.clone().map(Into::into))
             .with_generation(self.generation)
     }
+}
+
+/// Problems of a component set, independent of the order in which components were loaded.
+fn normalized_problems(component_set: &ComponentSet) -> Vec<Problem> {
+    let mut problems = component_set.check().problems().to_vec();
+    for problem in &mut problems {
+        if let Problem::DuplicateClaim { components, .. } = problem {
+            components.sort();
+        }
+    }
+    problems
 }
 
 fn is_system_location(location: &ComponentLocation) -> bool {

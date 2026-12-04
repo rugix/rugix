@@ -477,6 +477,11 @@ fn activate_app(
                 reportify::whatever!("no previously activated generation found for {app}")
             })?,
     };
+    // The check holds until the activation, as no other app changes its components
+    // meanwhile.
+    let _activation = manager
+        .lock_activation(&lock)
+        .whatever("unable to lock app activation")?;
     if skip_compatibility_check {
         warn!("skipping app compatibility check");
     } else {
@@ -510,6 +515,9 @@ fn deactivate_app(
     events: &mut dyn EventSink<AppLifecycleEvent>,
 ) -> CtrlResult<()> {
     let lock = manager.lock_app(app).whatever("unable to lock app")?;
+    let _activation = manager
+        .lock_activation(&lock)
+        .whatever("unable to lock app activation")?;
     if skip_compatibility_check {
         warn!("skipping app compatibility check");
     } else {
@@ -541,6 +549,9 @@ fn rollback_app(
     events: &mut dyn EventSink<AppLifecycleEvent>,
 ) -> CtrlResult<()> {
     let lock = manager.lock_app(app).whatever("unable to lock app")?;
+    let _activation = manager
+        .lock_activation(&lock)
+        .whatever("unable to lock app activation")?;
     if skip_compatibility_check {
         warn!("skipping app compatibility check");
     } else {
@@ -559,6 +570,9 @@ fn remove_app(
     events: &mut dyn EventSink<AppLifecycleEvent>,
 ) -> CtrlResult<()> {
     let lock = manager.lock_app(app).whatever("unable to lock app")?;
+    let activation = manager
+        .lock_activation(&lock)
+        .whatever("unable to lock app activation")?;
     if skip_compatibility_check {
         warn!("skipping app compatibility check");
     } else {
@@ -566,7 +580,8 @@ fn remove_app(
     }
     manager.remove_app(&lock).whatever("unable to remove app")?;
     // Garbage collection waits for unrelated installations, which must not hold up
-    // operations on this app.
+    // operations on this app or activations of others.
+    drop(activation);
     drop(lock);
     collect_store_garbage(manager);
     Ok(())

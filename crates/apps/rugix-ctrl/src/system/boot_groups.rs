@@ -32,6 +32,10 @@ impl BootGroups {
         let mut groups = Vec::new();
         match config {
             Some(config) => {
+                crate::system::slots::validate_names(
+                    "boot group",
+                    config.iter().map(|(group_name, _)| &**group_name),
+                )?;
                 for (group_name, group_config) in config.iter() {
                     let mut map = IndexMap::new();
                     for (alias, name) in &group_config.slots {

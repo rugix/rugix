@@ -382,8 +382,13 @@ fn find_delta_source<'system>(
     input: &format::DeltaEncodingInput,
 ) -> CtrlResult<&'system Slot> {
     for (_, slot) in system.slots().iter() {
-        let Ok(Some(slot_state)) = payload_db::get_stored_state(slot.name()) else {
-            continue;
+        let slot_state = match payload_db::get_stored_state(slot.name()) {
+            Ok(Some(slot_state)) => slot_state,
+            Ok(None) => continue,
+            Err(error) => {
+                warn!(slot_name = slot.name(), ?error, "unable to read slot state");
+                continue;
+            }
         };
         for input_hash in &input.hashes {
             let Some(slot_hash) = slot_state.hashes.get(&input_hash.algorithm()) else {
@@ -424,6 +429,16 @@ fn open_slot_target(slot: &Slot) -> CtrlResult<fs::File> {
 /// Only immutable slots keep their recorded content, so only their hash and size are
 /// recorded for later delta updates.
 fn record_slot_state(slot: &Slot, decoded_payload_info: &DecodedPayloadInfo) -> CtrlResult<()> {
+    // A file slot created by the install exists durably only once its directory is synced.
+    if let SlotKind::File { path } = slot.kind() {
+        let parent = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        fs::File::open(parent)
+            .and_then(|directory| directory.sync_all())
+            .whatever("unable to synchronize directory of file slot")?;
+    }
     store_installed_block_index(slot, decoded_payload_info)?;
     let immutable = slot.is_immutable();
     payload_db::save_slot_state(
@@ -695,21 +710,46 @@ fn finalize_payload_and_record<T>(
 }
 
 #[derive(Debug)]
+/// Update handler that receives a payload on its standard input.
+///
+/// The handler sees the end of its input only once the whole payload is verified. If
+/// the payload fails, the handler and the processes it started are killed instead.
 struct CustomTarget {
     child: Child,
 }
 
 impl CustomTarget {
     fn new<'arg>(mut command: impl Iterator<Item = &'arg str>) -> CtrlResult<Self> {
+        use std::os::unix::process::CommandExt;
         let Some(program) = command.next() else {
             bail!("custom update handler cannot be an empty sequence");
         };
         let child = std::process::Command::new(program)
             .args(command)
             .stdin(std::process::Stdio::piped())
+            // Standard output carries Rugix Ctrl's own output, such as JSON events.
+            .stdout(std::io::stderr())
+            // A process group of its own lets a failed payload kill the whole handler.
+            .process_group(0)
             .spawn()
             .whatever("unable to spawn custom update handler")?;
         Ok(Self { child })
+    }
+}
+
+impl Drop for CustomTarget {
+    fn drop(&mut self) {
+        // Unless `finalize` closed the input, the payload failed. Kill the handler before
+        // its input closes, so that it never takes a truncated payload for a complete one.
+        if self.child.stdin.is_some() {
+            let group = nix::unistd::Pid::from_raw(self.child.id() as i32);
+            if let Err(error) = nix::sys::signal::killpg(group, nix::sys::signal::SIGKILL) {
+                warn!(?error, "unable to kill custom update handler");
+            }
+            if let Err(error) = self.child.wait() {
+                warn!(?error, "unable to wait for killed custom update handler");
+            }
+        }
     }
 }
 
@@ -747,6 +787,29 @@ impl PayloadTarget for CustomTarget {
 
 #[cfg(test)]
 mod tests {
+    /// Verifies that an update handler whose payload fails never sees the end of its
+    /// input, and that the processes it started are killed with it.
+    #[test]
+    fn failed_payloads_kill_their_update_handler() {
+        use rugix_bundle::reader::PayloadTarget;
+
+        let directory = tempfile::tempdir().unwrap();
+        let marker = directory.path().join("complete");
+        let script = format!("cat > /dev/null && touch {}", marker.display());
+        let mut target =
+            super::CustomTarget::new(["/bin/sh", "-c", script.as_str()].into_iter()).unwrap();
+        target.write(b"partial payload").unwrap();
+        drop(target);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!marker.exists());
+
+        let mut target =
+            super::CustomTarget::new(["/bin/sh", "-c", script.as_str()].into_iter()).unwrap();
+        target.write(b"complete payload").unwrap();
+        target.finalize().unwrap();
+        assert!(marker.exists());
+    }
+
     use std::cell::Cell;
     use std::fs;
     use std::io;

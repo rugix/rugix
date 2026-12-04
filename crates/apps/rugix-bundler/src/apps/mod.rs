@@ -115,6 +115,7 @@ fn tar_append_dir(archive: &mut tar::Builder<File>, name: &str, src: &Path) -> B
                 bail!("non-UTF-8 filename in directory {}", dir.display());
             };
             let entry_name = format!("{}/{}", prefix, file_name_str);
+            check_generation_path(&entry_name, path.is_dir())?;
             if path.is_dir() {
                 let id = directory_id(&path)?;
                 if ancestors.contains(&id) {
@@ -137,6 +138,7 @@ fn tar_append_dir(archive: &mut tar::Builder<File>, name: &str, src: &Path) -> B
         }
         Ok(())
     }
+    check_generation_path(name, true)?;
     let mut header = tar::Header::new_gnu();
     header.set_entry_type(tar::EntryType::Directory);
     header.set_size(0);
@@ -146,6 +148,13 @@ fn tar_append_dir(archive: &mut tar::Builder<File>, name: &str, src: &Path) -> B
         .append_data(&mut header, name, &[][..])
         .whatever("unable to add directory entry to archive")?;
     walk(archive, name, src, &mut vec![directory_id(src)?])
+}
+
+/// Fail early for an archive entry that Rugix Ctrl rejects, such as one in `.rugix`.
+fn check_generation_path(name: &str, is_dir: bool) -> BundleResult<()> {
+    let path = rugix_fs::path::ValidatedRelativePath::new(name)
+        .whatever_with(|_| format!("invalid app archive path {name:?}"))?;
+    rugix_bundle::manifest::validate_app_generation_path(&path, is_dir)
 }
 
 /// Write an `app.toml` entry with an explicit format version into a tar archive.
@@ -196,6 +205,7 @@ fn tar_append_includes(archive: &mut tar::Builder<File>, includes: &[PathBuf]) -
         if include.is_dir() {
             tar_append_dir(archive, name, include)?;
         } else {
+            check_generation_path(name, false)?;
             tar_append_file(archive, include, name)?;
         }
     }
