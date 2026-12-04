@@ -126,7 +126,8 @@ mod tests {
     use super::SeekReader;
     use crate::format::stlv::AtomHead;
     use crate::format::stlv::Tag;
-    use crate::format::stlv::pretty_print;
+    use crate::format::stlv::read_atom_head;
+    use crate::format::stlv::skip;
     use crate::format::stlv::write_atom_head;
     use crate::format::stlv::write_segment_end;
     use crate::format::stlv::write_segment_start;
@@ -170,7 +171,11 @@ mod tests {
             read: Arc::clone(&read),
         }))
         .unwrap();
-        pretty_print(&mut reader, None, &mut std::io::sink(), false).unwrap();
+        while let Some(head) = read_atom_head(&mut reader).unwrap() {
+            if matches!(head, AtomHead::Value { .. }) {
+                skip(&mut reader, head).unwrap();
+            }
+        }
         assert!(read.load(Ordering::Relaxed) <= 16 * 1024);
         assert!(reader.skip(NumBytes::new(1)).is_err());
     }

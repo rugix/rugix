@@ -10,6 +10,7 @@ homepage.workspace = true
 publish = false
 
 [dependencies]
+byte-calc.workspace = true
 bytes.workspace = true
 clap.workspace = true
 console.workspace = true

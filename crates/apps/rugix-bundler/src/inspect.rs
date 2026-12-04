@@ -1,9 +1,14 @@
 //! Inspecting the payloads and the raw structure of bundles.
 
+use std::fmt;
 use std::fs::File;
+use std::io;
 
+use byte_calc::NumBytes;
+use console::style;
 use reportify::ResultExt;
 use rugix_bundle::BundleResult;
+use rugix_bundle::format::stlv;
 use rugix_bundle::format::tags::TagNameResolver;
 use rugix_bundle::reader::BundleReader;
 use rugix_bundle::reader::BundleSource;
@@ -53,7 +58,7 @@ pub(crate) fn print_structure(print_cmd: &PrintCmd) -> BundleResult<()> {
     let mut source = rugix_bundle::format::stlv::SeekReader::new(std::io::BufReader::new(
         File::open(&print_cmd.bundle).whatever("unable to open bundle")?,
     ))?;
-    rugix_bundle::format::stlv::pretty_print(
+    pretty_print(
         &mut source,
         Some(&TagNameResolver),
         &mut std::io::stderr(),
@@ -61,4 +66,125 @@ pub(crate) fn print_structure(print_cmd: &PrintCmd) -> BundleResult<()> {
     )
     .whatever("unable to print bundle structure")?;
     Ok(())
+}
+
+/// Read and pretty print the structure of an STLV stream to `out`, styled if `colors`.
+fn pretty_print(
+    source: &mut dyn stlv::Read,
+    resolver: Option<&dyn stlv::TagNameResolver>,
+    out: &mut dyn io::Write,
+    colors: bool,
+) -> BundleResult<()> {
+    let mut indent = 0;
+    while let Some(head) = stlv::read_atom_head(source)? {
+        match head {
+            stlv::AtomHead::Value { tag, length } => {
+                const MAX_LENGTH: NumBytes = NumBytes::new(64);
+                // Size is at most 64 and should fit into usize.
+                let buffer = &mut [0; 64][..length.min(MAX_LENGTH).get() as usize];
+                source.read_exact(buffer)?;
+                if length > MAX_LENGTH {
+                    source.skip(length - MAX_LENGTH)?;
+                }
+                writeln!(
+                    out,
+                    "{:indent$}{} [{:.2}] = \"{}\"",
+                    "",
+                    style(DisplayTag { resolver, tag })
+                        .force_styling(colors)
+                        .green(),
+                    style(length).force_styling(colors).blue(),
+                    style(DisplayBytes {
+                        bytes: buffer,
+                        limit: 64,
+                        truncated: length > NumBytes::new(64),
+                    })
+                    .force_styling(colors)
+                    .black()
+                )
+                .whatever("unable to write STLV structure")?;
+            }
+            stlv::AtomHead::Start { tag } => {
+                writeln!(
+                    out,
+                    "{:indent$}<{}",
+                    "",
+                    style(DisplayTag { resolver, tag })
+                        .force_styling(colors)
+                        .cyan()
+                )
+                .whatever("unable to write STLV structure")?;
+                indent += 2;
+            }
+            stlv::AtomHead::End { tag } => {
+                indent = indent.saturating_sub(2);
+                writeln!(
+                    out,
+                    "{:indent$}{}>",
+                    "",
+                    style(DisplayTag { resolver, tag })
+                        .force_styling(colors)
+                        .cyan()
+                )
+                .whatever("unable to write STLV structure")?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Auxiliary struct for displaying tags.
+struct DisplayTag<'r> {
+    /// Tag to display.
+    tag: stlv::Tag,
+    /// Optional resolver for tag names.
+    resolver: Option<&'r dyn stlv::TagNameResolver>,
+}
+
+impl fmt::Display for DisplayTag<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.resolver {
+            Some(resolver) => fmt::Write::write_fmt(
+                f,
+                format_args!(
+                    "{} ({})",
+                    resolver.resolve(self.tag).unwrap_or("UNKNOWN"),
+                    self.tag
+                ),
+            ),
+            None => fmt::Display::fmt(&self.tag, f),
+        }
+    }
+}
+
+/// Auxiliary struct for displaying bytes.
+#[derive(Debug)]
+struct DisplayBytes<T> {
+    /// Bytes to display.
+    bytes: T,
+    /// Soft character limit.
+    limit: usize,
+    /// Whether the bytes have already been truncated.
+    truncated: bool,
+}
+
+impl<T: AsRef<[u8]>> fmt::Display for DisplayBytes<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut remaining = self.limit;
+        let mut truncated = self.truncated;
+        for &byte in self.bytes.as_ref() {
+            if remaining == 0 {
+                truncated = true;
+                break;
+            }
+            for c in std::ascii::escape_default(byte) {
+                fmt::Write::write_char(f, c as char)?;
+                remaining = remaining.saturating_sub(1);
+            }
+        }
+        if truncated {
+            fmt::Write::write_str(f, " ...")?;
+        }
+        Ok(())
+    }
 }

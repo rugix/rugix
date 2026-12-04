@@ -141,11 +141,8 @@ use std::fmt;
 use std::io::Write;
 use std::io::{self};
 
-use console::style;
-
 use byte_calc::ByteLen;
 use byte_calc::NumBytes;
-use reportify::ResultExt;
 use reportify::bail;
 
 use crate::BundleResult;
@@ -418,127 +415,6 @@ pub fn skip(source: &mut dyn StlvRead, head: AtomHead) -> BundleResult<()> {
 pub trait TagNameResolver {
     /// Resolve the name of the given tag.
     fn resolve(&self, tag: Tag) -> Option<&str>;
-}
-
-/// Read and pretty print the structure of an STLV stream to `out`, styled if `colors`.
-pub fn pretty_print(
-    source: &mut dyn StlvRead,
-    resolver: Option<&dyn TagNameResolver>,
-    out: &mut dyn io::Write,
-    colors: bool,
-) -> BundleResult<()> {
-    let mut indent = 0;
-    while let Some(head) = read_atom_head(source)? {
-        match head {
-            AtomHead::Value { tag, length } => {
-                const MAX_LENGTH: NumBytes = NumBytes::new(64);
-                // Size is at most 64 and should fit into usize.
-                let buffer = &mut [0; 64][..length.min(MAX_LENGTH).get() as usize];
-                source.read_exact(buffer)?;
-                if length > MAX_LENGTH {
-                    source.skip(length - MAX_LENGTH)?;
-                }
-                writeln!(
-                    out,
-                    "{:indent$}{} [{:.2}] = \"{}\"",
-                    "",
-                    style(DisplayTag { resolver, tag })
-                        .force_styling(colors)
-                        .green(),
-                    style(length).force_styling(colors).blue(),
-                    style(DisplayBytes {
-                        bytes: buffer,
-                        limit: 64,
-                        truncated: length > NumBytes::new(64),
-                    })
-                    .force_styling(colors)
-                    .black()
-                )
-                .whatever("unable to write STLV structure")?;
-            }
-            AtomHead::Start { tag } => {
-                writeln!(
-                    out,
-                    "{:indent$}<{}",
-                    "",
-                    style(DisplayTag { resolver, tag })
-                        .force_styling(colors)
-                        .cyan()
-                )
-                .whatever("unable to write STLV structure")?;
-                indent += 2;
-            }
-            AtomHead::End { tag } => {
-                indent = indent.saturating_sub(2);
-                writeln!(
-                    out,
-                    "{:indent$}{}>",
-                    "",
-                    style(DisplayTag { resolver, tag })
-                        .force_styling(colors)
-                        .cyan()
-                )
-                .whatever("unable to write STLV structure")?;
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Auxiliary struct for displaying tags.
-struct DisplayTag<'r> {
-    /// Tag to display.
-    tag: Tag,
-    /// Optional resolver for tag names.
-    resolver: Option<&'r dyn TagNameResolver>,
-}
-
-impl fmt::Display for DisplayTag<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.resolver {
-            Some(resolver) => fmt::Write::write_fmt(
-                f,
-                format_args!(
-                    "{} ({})",
-                    resolver.resolve(self.tag).unwrap_or("UNKNOWN"),
-                    self.tag
-                ),
-            ),
-            None => fmt::Display::fmt(&self.tag, f),
-        }
-    }
-}
-
-/// Auxiliary struct for displaying bytes.
-#[derive(Debug)]
-struct DisplayBytes<T> {
-    /// Bytes to display.
-    bytes: T,
-    /// Soft character limit.
-    limit: usize,
-    /// Whether the bytes have already been truncated.
-    truncated: bool,
-}
-
-impl<T: AsRef<[u8]>> fmt::Display for DisplayBytes<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut remaining = self.limit;
-        let mut truncated = self.truncated;
-        for &byte in self.bytes.as_ref() {
-            if remaining == 0 {
-                truncated = true;
-                break;
-            }
-            for c in std::ascii::escape_default(byte) {
-                fmt::Write::write_char(f, c as char)?;
-                remaining = remaining.saturating_sub(1);
-            }
-        }
-        if truncated {
-            fmt::Write::write_str(f, " ...")?;
-        }
-        Ok(())
-    }
 }
 
 /// Read a single byte.
