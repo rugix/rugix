@@ -16,9 +16,9 @@ use reportify::bail;
 use tracing::debug;
 use tracing::trace;
 
-use crate::BLOCK_SIZE_LIMIT;
 use crate::BundleError;
 use crate::BundleResult;
+use crate::block_size_limit;
 use crate::format;
 use crate::format::Bytes;
 use crate::manifest::BlockEncoding;
@@ -49,6 +49,7 @@ fn encode_payload_file_with(
     let mut payload_data =
         std::fs::File::create(payload_data).whatever("unable to create payload data file")?;
     let deduplicate = block_encoding.deduplicate.unwrap_or(false);
+    let block_size_limit = block_size_limit(&block_encoding.chunker);
 
     let cores = std::thread::available_parallelism()
         .map(std::num::NonZeroUsize::get)
@@ -72,9 +73,9 @@ fn encode_payload_file_with(
                 while let Ok((idx, block)) = input_rx.recv() {
                     let result = (|| -> BundleResult<Vec<u8>> {
                         let entry = block_index.entry(block);
-                        if entry.size > BLOCK_SIZE_LIMIT {
+                        if entry.size > block_size_limit {
                             return Err(BundleError::Limit.report(format!(
-                                "block of {} exceeds the {BLOCK_SIZE_LIMIT} limit; use a chunker with smaller blocks",
+                                "block of {} exceeds the {block_size_limit} limit",
                                 entry.size
                             )));
                         }
@@ -101,9 +102,9 @@ fn encode_payload_file_with(
                             }
                             None => block_data,
                         };
-                        if encoded.byte_len() > BLOCK_SIZE_LIMIT {
+                        if encoded.byte_len() > block_size_limit {
                             return Err(BundleError::Limit.report(format!(
-                                "encoded block exceeds the {BLOCK_SIZE_LIMIT} limit"
+                                "encoded block exceeds the {block_size_limit} limit"
                             )));
                         }
                         Ok(encoded)

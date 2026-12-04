@@ -97,7 +97,7 @@ impl<'source> BlockFetcher<'source> {
             }
             PlannedBlock::Encoded { range, local } => {
                 let local_data = local.as_ref().and_then(|local| {
-                    match read_local(local).and_then(|data| {
+                    match read_local(local, self.plan.block_size_limit).and_then(|data| {
                         verify(self.plan.algorithm, hash, &data)?;
                         Ok(data)
                     }) {
@@ -115,30 +115,35 @@ impl<'source> BlockFetcher<'source> {
                     (data, None)
                 } else if let Some(ranges) = &mut self.ranges {
                     let mut encoded = if local.is_some() {
-                        ranges.fallback(range.clone())?
+                        ranges.fallback(range.clone(), self.plan.block_size_limit)?
                     } else {
-                        ranges.read(range.clone())?
+                        ranges.read(range.clone(), self.plan.block_size_limit)?
                     };
                     let mut retries = 0;
                     loop {
-                        let decoded = decode(self.plan.compression, encoded).and_then(|decoded| {
-                            verify(self.plan.algorithm, hash, &decoded.0)?;
-                            Ok(decoded)
-                        });
+                        let decoded =
+                            decode(self.plan.compression, encoded, self.plan.block_size_limit)
+                                .and_then(|decoded| {
+                                    verify(self.plan.algorithm, hash, &decoded.0)?;
+                                    Ok(decoded)
+                                });
                         match decoded {
                             Ok(decoded) => break decoded,
                             Err(error) if retries < 2 => {
                                 warn!(block = self.next_block, %error, "downloaded block rejected, fetching replacement");
                                 retries += 1;
-                                encoded = ranges.fallback(range.clone())?;
+                                encoded =
+                                    ranges.fallback(range.clone(), self.plan.block_size_limit)?;
                             }
                             Err(error) => return Err(error),
                         }
                     }
                 } else {
-                    let mut encoded = vec![0; encoded_block_size(range)?];
+                    let mut encoded =
+                        vec![0; encoded_block_size(range, self.plan.block_size_limit)?];
                     self.source.read_exact(&mut encoded)?;
-                    let decoded = decode(self.plan.compression, encoded)?;
+                    let decoded =
+                        decode(self.plan.compression, encoded, self.plan.block_size_limit)?;
                     verify(self.plan.algorithm, hash, &decoded.0)?;
                     decoded
                 };
@@ -217,6 +222,8 @@ struct BlockPlan {
     algorithm: HashAlgorithm,
     compression: Option<CompressionFormat>,
     chunker: rugix_chunker::ChunkerAlgorithm,
+    /// Largest encoded or decoded block of the payload.
+    block_size_limit: NumBytes,
 }
 
 enum PlannedBlock {
@@ -320,6 +327,7 @@ impl BlockPlan {
             hashes,
             algorithm: encoding.hash_algorithm,
             compression: encoding.compression,
+            block_size_limit: crate::block_size_limit(&encoding.chunker),
             chunker: encoding.chunker,
         })
     }
@@ -351,22 +359,26 @@ impl BlockPlan {
     }
 }
 
-fn read_local(block: &StoredBlock) -> BundleResult<Vec<u8>> {
+fn read_local(block: &StoredBlock, limit: NumBytes) -> BundleResult<Vec<u8>> {
     let mut file = File::open(&block.file).whatever("unable to open stored block")?;
     file.seek(SeekFrom::Start(block.offset.raw))
         .whatever("unable to seek stored block")?;
-    let mut data = vec![0; encoded_block_size(&(0..block.size.raw))?];
+    let mut data = vec![0; encoded_block_size(&(0..block.size.raw), limit)?];
     std::io::Read::read_exact(&mut file, &mut data).whatever("unable to read stored block")?;
-    Ok(decode(block.compression, data)?.0)
+    Ok(decode(block.compression, data, limit)?.0)
 }
 
 /// Decode block bytes, returning the decoded bytes and the compressed input, if any.
 fn decode(
     compression: Option<CompressionFormat>,
     encoded: Vec<u8>,
+    limit: NumBytes,
 ) -> BundleResult<(Vec<u8>, Option<Vec<u8>>)> {
     match compression {
-        Some(compression) => Ok((uncompress_block(compression, &encoded)?, Some(encoded))),
+        Some(compression) => Ok((
+            uncompress_block(compression, &encoded, limit)?,
+            Some(encoded),
+        )),
         None => Ok((encoded, None)),
     }
 }

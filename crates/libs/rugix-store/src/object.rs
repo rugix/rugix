@@ -9,7 +9,6 @@ use rugix_bundle::format;
 use rugix_chunker::ChunkerAlgorithm;
 use si_crypto_hashes::HashAlgorithm;
 
-use crate::CHUNK_SIZE_LIMIT;
 use crate::ObjectId;
 use crate::StoreResult;
 use crate::layout::Layout;
@@ -52,11 +51,9 @@ impl Object {
             bail!("object {id} is malformed");
         }
         let object = Self { index };
-        if object
-            .chunks()
-            .any(|(_, size)| u64::from(size) > CHUNK_SIZE_LIMIT.raw)
-        {
-            bail!("object {id} has a chunk exceeding the {CHUNK_SIZE_LIMIT} limit");
+        let limit = object.chunk_size_limit();
+        if object.chunks().any(|(_, size)| u64::from(size) > limit.raw) {
+            bail!("object {id} has a chunk exceeding the {limit} limit");
         }
         Ok(object)
     }
@@ -69,6 +66,13 @@ impl Object {
 
     pub(crate) fn algorithm(&self) -> HashAlgorithm {
         self.index.hash_algorithm
+    }
+
+    /// Largest chunk of the object's chunker.
+    ///
+    /// Bounds the memory reading a single chunk needs before its hash has been checked.
+    pub(crate) fn chunk_size_limit(&self) -> NumBytes {
+        rugix_bundle::block_size_limit(&self.index.chunker)
     }
 
     /// Hash and size of the chunk at `index` in content order.

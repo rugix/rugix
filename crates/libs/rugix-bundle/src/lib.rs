@@ -114,11 +114,22 @@ const BUNDLE_HEADER_SIZE_LIMIT: NumBytes = NumBytes::kibibytes(128);
 // We need a large limit here as the payload header may contain a block index.
 const PAYLOAD_HEADER_SIZE_LIMIT: NumBytes = NumBytes::mebibytes(32);
 
-/// Largest encoded or decoded payload block that bundles may contain.
+/// Smallest limit for the size of an encoded or decoded payload block.
 ///
-/// Bounds the memory a single block needs before its hash has been checked. The largest
-/// fixed-size blocks, `fixed-65535`, are just below this limit.
+/// Bounds the memory a single block needs before its hash has been checked. See
+/// [`block_size_limit`] for the limit of a given chunker.
 pub const BLOCK_SIZE_LIMIT: NumBytes = NumBytes::mebibytes(64);
+
+/// Largest encoded or decoded block of a payload divided with `chunker`.
+///
+/// This is [`BLOCK_SIZE_LIMIT`] unless the chunker produces larger blocks, as Casync
+/// chunkers with an average block size above 16 MiB do. Then it is the chunker's largest
+/// block plus what compression may add to it, so that every block a valid chunker
+/// produces is accepted. The largest limit, for `casync-65535`, is about 257 MiB.
+pub fn block_size_limit(chunker: &rugix_chunker::ChunkerAlgorithm) -> NumBytes {
+    let largest = chunker.max_block_size();
+    BLOCK_SIZE_LIMIT.max(largest + largest / 1024 + NumBytes::kibibytes(64))
+}
 
 // Signature metadata is attacker-controlled and must have a bounded parsing cost.
 const SIGNATURES_SIZE_LIMIT: NumBytes = NumBytes::kibibytes(256);
@@ -251,9 +262,33 @@ fn validate_signatures(signatures: &format::Signatures) -> BundleResult<()> {
 
 #[cfg(test)]
 mod tests {
+    use byte_calc::NumBytes;
+
+    use super::BLOCK_SIZE_LIMIT;
     use super::atomic_output;
+    use super::block_size_limit;
     use super::paths_refer_to_same_file;
     use crate::BundleResult;
+
+    /// Verifies that every valid chunker's blocks, compressed or not, fit the limit.
+    #[test]
+    fn block_size_limits_admit_every_valid_chunker() {
+        for chunker in [
+            "fixed-64",
+            "fixed-65535",
+            "casync-64",
+            "casync-16384",
+            "casync-65535",
+        ] {
+            let chunker = chunker.parse().unwrap();
+            let limit = block_size_limit(&chunker);
+            assert!(limit >= BLOCK_SIZE_LIMIT, "{chunker}");
+            let largest = chunker.max_block_size();
+            assert!(limit > largest + NumBytes::kibibytes(16), "{chunker}");
+        }
+        let largest = block_size_limit(&"casync-65535".parse().unwrap());
+        assert!(largest < NumBytes::mebibytes(258));
+    }
 
     #[test]
     fn failed_atomic_output_preserves_existing_file() {

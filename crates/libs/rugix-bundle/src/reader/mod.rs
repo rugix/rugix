@@ -150,7 +150,6 @@ use reportify::whatever;
 use si_crypto_hashes::HashAlgorithm;
 use si_crypto_hashes::HashDigest;
 
-use crate::BLOCK_SIZE_LIMIT;
 use crate::BUNDLE_HEADER_SIZE_LIMIT;
 use crate::BundleError;
 use crate::BundleResult;
@@ -771,20 +770,25 @@ fn uncompress_bytes(format: CompressionFormat, bytes: &[u8]) -> BundleResult<Vec
     uncompress_bytes_with_limit(format, bytes, PAYLOAD_HEADER_SIZE_LIMIT.raw as usize)
 }
 
-/// Size of an encoded block, checked against [`BLOCK_SIZE_LIMIT`] before allocation.
-fn encoded_block_size(range: &std::ops::Range<u64>) -> BundleResult<usize> {
+/// Size of an encoded block, checked against the payload's block size `limit` before
+/// allocation.
+fn encoded_block_size(range: &std::ops::Range<u64>, limit: NumBytes) -> BundleResult<usize> {
     let size = range.end - range.start;
-    if size > BLOCK_SIZE_LIMIT.raw {
+    if size > limit.raw {
         return Err(BundleError::Limit.report(format!(
-            "encoded block of {size} bytes exceeds the {BLOCK_SIZE_LIMIT} limit"
+            "encoded block of {size} bytes exceeds the {limit} limit"
         )));
     }
     usize::try_from(size).whatever("encoded block does not fit into memory")
 }
 
-/// Decompress a block, checking its size against [`BLOCK_SIZE_LIMIT`].
-fn uncompress_block(format: CompressionFormat, bytes: &[u8]) -> BundleResult<Vec<u8>> {
-    uncompress_bytes_with_limit(format, bytes, BLOCK_SIZE_LIMIT.raw as usize)
+/// Decompress a block, checking its size against the payload's block size `limit`.
+fn uncompress_block(
+    format: CompressionFormat,
+    bytes: &[u8],
+    limit: NumBytes,
+) -> BundleResult<Vec<u8>> {
+    uncompress_bytes_with_limit(format, bytes, limit.raw as usize)
 }
 
 fn uncompress_bytes_with_limit(

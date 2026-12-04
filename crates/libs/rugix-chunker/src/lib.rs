@@ -57,6 +57,19 @@ impl ChunkerAlgorithm {
             )),
         }
     }
+
+    /// Largest block the algorithm produces.
+    pub fn max_block_size(&self) -> NumBytes {
+        match self {
+            ChunkerAlgorithm::Casync { avg_block_size_kib } => {
+                CasyncChunkerOptions::avg(NumBytes::kibibytes((*avg_block_size_kib).into()))
+                    .max_chunk_size
+            }
+            ChunkerAlgorithm::Fixed { block_size_kib } => {
+                NumBytes::kibibytes((*block_size_kib).into())
+            }
+        }
+    }
 }
 
 impl std::fmt::Display for ChunkerAlgorithm {
@@ -216,9 +229,20 @@ impl Chunker for FixedSizeChunker {
 
 #[cfg(test)]
 mod tests {
+    use byte_calc::NumBytes;
+
     use super::AnyChunker;
     use super::Chunker;
     use super::ChunkerAlgorithm;
+
+    /// Verifies the largest block of each algorithm, which bounds what readers accept.
+    #[test]
+    fn largest_blocks_follow_the_options() {
+        let fixed: ChunkerAlgorithm = "fixed-64".parse().unwrap();
+        assert_eq!(fixed.max_block_size(), NumBytes::kibibytes(64));
+        let casync: ChunkerAlgorithm = "casync-64".parse().unwrap();
+        assert_eq!(casync.max_block_size(), NumBytes::kibibytes(256));
+    }
 
     /// Deterministic bytes that do not repeat.
     fn content() -> Vec<u8> {

@@ -22,7 +22,6 @@ use si_crypto_hashes::HashAlgorithm;
 use tempfile::TempDir;
 use tracing::debug;
 
-use crate::CHUNK_SIZE_LIMIT;
 use crate::ObjectId;
 use crate::RefName;
 use crate::StoreResult;
@@ -48,6 +47,8 @@ pub struct ObjectWriter {
     staging: TempDir,
     chunker_algorithm: ChunkerAlgorithm,
     chunker: AnyChunker,
+    /// Largest chunk of the writer's chunker.
+    chunk_size_limit: NumBytes,
     algorithm: HashAlgorithm,
     /// Bytes of the current stream chunk.
     pending: Vec<u8>,
@@ -90,6 +91,7 @@ impl ObjectWriter {
         Ok(Self {
             layout,
             staging,
+            chunk_size_limit: rugix_bundle::block_size_limit(&chunker_algorithm),
             chunker_algorithm,
             chunker,
             algorithm,
@@ -163,10 +165,11 @@ impl ObjectWriter {
         data: &[u8],
         compressed: Option<(CompressionFormat, &[u8])>,
     ) -> StoreResult<()> {
-        if data.len() as u64 > CHUNK_SIZE_LIMIT.raw {
+        if data.len() as u64 > self.chunk_size_limit.raw {
             bail!(
-                "chunk of {} bytes exceeds the {CHUNK_SIZE_LIMIT} limit",
-                data.len()
+                "chunk of {} bytes exceeds the {} limit",
+                data.len(),
+                self.chunk_size_limit
             );
         }
         let size = u32::try_from(data.len()).expect("the chunk size limit fits into `u32`");
@@ -220,7 +223,14 @@ impl ObjectWriter {
                 .find_chunk(self.algorithm, hash)
                 .ok_or_else(|| whatever!("chunk at offset {offset} is missing"))?,
         };
-        chunk::read(&path, compression, self.algorithm, hash, self.sizes[chunk])
+        chunk::read(
+            &path,
+            compression,
+            self.algorithm,
+            hash,
+            self.sizes[chunk],
+            self.chunk_size_limit,
+        )
     }
 }
 

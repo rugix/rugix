@@ -136,7 +136,8 @@ pub(crate) fn verify(layout: &Layout) -> StoreResult<Vec<String>> {
                 ));
                 continue;
             };
-            if let Err(error) = chunk::read(&path, compression, algorithm, hash, size) {
+            let limit = object.chunk_size_limit();
+            if let Err(error) = chunk::read(&path, compression, algorithm, hash, size, limit) {
                 problems.push(format!("ref {name}: {error}"));
             }
         }

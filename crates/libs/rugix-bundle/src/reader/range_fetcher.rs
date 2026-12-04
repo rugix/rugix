@@ -1,5 +1,6 @@
 //! Bounded lookahead and prioritized fallback reads using blocking worker threads.
 
+use byte_calc::NumBytes;
 use std::collections::VecDeque;
 use std::io::Read;
 use std::ops::Range;
@@ -47,10 +48,10 @@ impl RangeFetcher {
     }
 
     /// Consume a block from the already scheduled, ordered missing-byte intervals.
-    pub(crate) fn read(&mut self, range: Range<u64>) -> BundleResult<Vec<u8>> {
+    pub(crate) fn read(&mut self, range: Range<u64>, limit: NumBytes) -> BundleResult<Vec<u8>> {
         let mut output = Vec::new();
         output
-            .try_reserve_exact(super::encoded_block_size(&range)?)
+            .try_reserve_exact(super::encoded_block_size(&range, limit)?)
             .whatever("unable to allocate encoded block")?;
         let mut position = range.start;
         while position < range.end {
@@ -84,13 +85,10 @@ impl RangeFetcher {
     }
 
     /// Reserve a separate response slot and prioritize a block needed by the consumer.
-    pub(crate) fn fallback(&self, range: Range<u64>) -> BundleResult<Vec<u8>> {
+    pub(crate) fn fallback(&self, range: Range<u64>, limit: NumBytes) -> BundleResult<Vec<u8>> {
         let mut output = Vec::new();
         output
-            .try_reserve_exact(
-                usize::try_from(range.end - range.start)
-                    .whatever("encoded block does not fit into memory")?,
-            )
+            .try_reserve_exact(super::encoded_block_size(&range, limit)?)
             .whatever("unable to allocate fallback block")?;
         let mut start = range.start;
         while start < range.end {
