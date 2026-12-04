@@ -129,13 +129,10 @@ pub fn pack(path: &Path, dst: &Path) -> BundleResult<HashDigest> {
                 None
             },
             header_hash: Bytes {
-                raw: hash_algorithm
-                    .hash::<Box<[u8]>>(&payload_header)
-                    .raw()
-                    .to_vec(),
+                raw: hash_algorithm.hash(&payload_header).as_bytes().to_vec(),
             },
             file_hash: Bytes {
-                raw: payload_file_hash.raw().to_vec(),
+                raw: payload_file_hash.as_bytes().to_vec(),
             },
             delta_encoding: payload
                 .delta_encoding
@@ -146,10 +143,10 @@ pub fn pack(path: &Path, dst: &Path) -> BundleResult<HashDigest> {
                         .inputs
                         .iter()
                         .map(|input| format::DeltaEncodingInput {
-                            hashes: input.hashes.iter().map(|hash| hash.0.clone()).collect(),
+                            hashes: input.hashes.iter().map(|hash| hash.0).collect(),
                         })
                         .collect(),
-                    original_hash: encoding.original_hash.0.clone(),
+                    original_hash: encoding.original_hash.0,
                 }),
         });
         prepared_payloads.push(PreparedPayload {

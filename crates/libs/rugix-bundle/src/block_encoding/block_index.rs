@@ -280,9 +280,9 @@ impl BlockIndexBuilder {
     /// Finalize the current block.
     fn finalize_block(&mut self) {
         let hasher = self.index.config.hash_algorithm.hasher();
-        let hash = std::mem::replace(&mut self.hasher, hasher).finalize::<Box<[u8]>>();
+        let hash = std::mem::replace(&mut self.hasher, hasher).finalize();
         let entry = BlockIndexEntry {
-            hash: hash.raw(),
+            hash: hash.as_bytes(),
             offset: self.pending_block_offset,
             size: self.pending_block_size,
         };

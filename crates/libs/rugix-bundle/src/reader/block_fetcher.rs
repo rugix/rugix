@@ -384,7 +384,7 @@ fn decode(
 }
 
 fn verify(algorithm: HashAlgorithm, expected: &[u8], data: &[u8]) -> BundleResult<()> {
-    if algorithm.hash::<Box<[u8]>>(data).raw() != expected {
+    if algorithm.hash(data).as_bytes() != expected {
         return Err(BundleError::Integrity.report("invalid block hash"));
     }
     Ok(())
@@ -896,8 +896,8 @@ mod tests {
         let provider = FirstBlock {
             file,
             hash: HashAlgorithm::Sha512_256
-                .hash::<Box<[u8]>>(&fixture.payload[..64 * 1024])
-                .raw()
+                .hash(&fixture.payload[..64 * 1024])
+                .as_bytes()
                 .to_vec(),
         };
         let (source, state) = fixture.ranged(Fault::None);
@@ -923,8 +923,8 @@ mod tests {
         let provider = FirstBlock {
             file,
             hash: HashAlgorithm::Sha512_256
-                .hash::<Box<[u8]>>(&fixture.payload[..64 * 1024])
-                .raw()
+                .hash(&fixture.payload[..64 * 1024])
+                .as_bytes()
                 .to_vec(),
         };
         let source = BundleSource::StreamSource(Box::new(io::Cursor::new(fixture.bytes.to_vec())));

@@ -154,8 +154,8 @@ impl ObjectWriter {
     /// Record the pending bytes of the stream as a chunk.
     fn add_pending_chunk(&mut self) -> StoreResult<()> {
         let data = std::mem::take(&mut self.pending);
-        let hash = self.algorithm.hash::<Box<[u8]>>(&data);
-        self.add_chunk(hash.raw(), &data, None)
+        let hash = self.algorithm.hash(&data);
+        self.add_chunk(hash.as_bytes(), &data, None)
     }
 
     /// Record a chunk of the content and stage it unless the store has it already.

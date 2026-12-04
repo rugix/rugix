@@ -312,13 +312,7 @@ impl BundleReader {
             header_atom,
             PAYLOAD_HEADER_SIZE_LIMIT,
         )?;
-        if self
-            .header
-            .hash_algorithm
-            .hash::<Box<[u8]>>(&header_bytes)
-            .raw()
-            != entry.header_hash.raw
-        {
+        if self.header.hash_algorithm.hash(&header_bytes).as_bytes() != entry.header_hash.raw {
             return Err(BundleError::Integrity.report("invalid payload header hash"));
         }
         let remaining_data = skip_until_value(&mut self.cursor, tags::PAYLOAD_DATA)?;
@@ -508,7 +502,7 @@ impl PayloadReader<'_> {
             );
         }
         let payload_hash = payload_hasher.finalize();
-        if payload_hash.raw() != self.reader.header.payload_index[self.idx].file_hash.raw {
+        if payload_hash.as_bytes() != self.reader.header.payload_index[self.idx].file_hash.raw {
             return Err(BundleError::Integrity.report("payload hash mismatch"));
         }
         target.finalize()?;
@@ -880,7 +874,7 @@ mod tests {
         let header_hash = crate::builder::pack(&bundle_dir, &bundle).unwrap();
         let mut bytes = std::fs::read(&bundle).unwrap();
 
-        let wrong_hash = HashAlgorithm::Sha256.hash::<std::sync::Arc<[u8]>>(b"other");
+        let wrong_hash = HashAlgorithm::Sha256.hash(b"other");
         let Err(error) = BundleReader::start(stream(&bytes), Some(wrong_hash)) else {
             panic!("a wrong header hash must be rejected");
         };
@@ -891,7 +885,7 @@ mod tests {
             .position(|window| window == [0x5a; 4096])
             .unwrap();
         bytes[payload + 100] ^= 0xff;
-        let mut reader = BundleReader::start(stream(&bytes), Some(header_hash.clone())).unwrap();
+        let mut reader = BundleReader::start(stream(&bytes), Some(header_hash)).unwrap();
         let payload = reader.next_payload().unwrap().unwrap();
         let output = tempfile::tempfile().unwrap();
         let Err(error) = payload.decode_into(output, None, &mut |_| {}) else {
@@ -934,13 +928,10 @@ mod tests {
             type_app_file: None,
             type_app_archive: None,
             header_hash: format::Bytes {
-                raw: hash_algorithm
-                    .hash::<Box<[u8]>>(&header_bytes)
-                    .raw()
-                    .to_vec(),
+                raw: hash_algorithm.hash(&header_bytes).as_bytes().to_vec(),
             },
             file_hash: format::Bytes {
-                raw: hash_algorithm.hash::<Box<[u8]>>(&[]).raw().to_vec(),
+                raw: hash_algorithm.hash(&[]).as_bytes().to_vec(),
             },
             delta_encoding: None,
         };

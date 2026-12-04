@@ -35,7 +35,7 @@ impl Object {
     pub(crate) fn load(layout: &Layout, id: &ObjectId) -> StoreResult<Self> {
         let path = layout.object_path(id);
         let bytes = fs::read(&path).whatever_with(|_| format!("unable to read object {id}"))?;
-        if id.algorithm().hash::<Box<[u8]>>(&bytes).raw() != id.raw() {
+        if id.algorithm().hash(&bytes).as_bytes() != id.as_bytes() {
             bail!("object {id} does not match its ID");
         }
         let index: format::BlockIndex = format::decode::decode_slice(&bytes)

@@ -448,25 +448,14 @@ fn main() -> BundleResult<()> {
             let reader = BundleReader::start(source, inspect_cmd.bundle_hash)?;
             println!("Payloads:");
             for (idx, entry) in reader.header().payload_index.iter().enumerate() {
+                let file = HashDigest::new(reader.header().hash_algorithm, &entry.file_hash.raw)
+                    .whatever("invalid payload file hash")?;
                 if let Some(slot_type) = &entry.type_slot {
-                    println!(
-                        "  {idx}: slot={:?} file={}",
-                        slot_type.slot,
-                        HashDigest::new_unchecked(
-                            reader.header().hash_algorithm,
-                            &entry.file_hash.raw
-                        )
-                    );
+                    println!("  {idx}: slot={:?} file={}", slot_type.slot, file);
                 }
                 if let Some(type_execute) = &entry.type_execute {
                     let command = type_execute.handler.join(" ");
-                    println!(
-                        "  {idx}: execute({command}) file={}",
-                        HashDigest::new_unchecked(
-                            reader.header().hash_algorithm,
-                            &entry.file_hash.raw
-                        )
-                    );
+                    println!("  {idx}: execute({command}) file={}", file);
                 }
                 if let Some(type_app_file) = &entry.type_app_file {
                     println!(
@@ -474,20 +463,13 @@ fn main() -> BundleResult<()> {
                         type_app_file.app,
                         type_app_file.path,
                         type_app_file.store == Some(true),
-                        HashDigest::new_unchecked(
-                            reader.header().hash_algorithm,
-                            &entry.file_hash.raw
-                        )
+                        file
                     );
                 }
                 if let Some(type_app_archive) = &entry.type_app_archive {
                     println!(
                         "  {idx}: app-archive app={:?} file={}",
-                        type_app_archive.app,
-                        HashDigest::new_unchecked(
-                            reader.header().hash_algorithm,
-                            &entry.file_hash.raw
-                        )
+                        type_app_archive.app, file
                     );
                 }
             }

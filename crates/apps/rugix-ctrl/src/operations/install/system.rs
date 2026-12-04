@@ -414,7 +414,7 @@ fn record_slot_state(slot: &Slot, decoded_payload_info: &DecodedPayloadInfo) -> 
             hashes: if immutable {
                 [(
                     decoded_payload_info.hash.algorithm(),
-                    decoded_payload_info.hash.clone(),
+                    decoded_payload_info.hash,
                 )]
                 .into_iter()
                 .collect()
@@ -815,7 +815,7 @@ mod tests {
         let boot_flow = boot_flows::from_config(None, None, &groups).unwrap();
         let system = System::for_boot_flow_test(slots, groups, None, boot_flow);
         let options = BundleInstallOptions {
-            bundle_hash: Some(hash.clone()),
+            bundle_hash: Some(hash),
             insecure_allow_missing_block_index: allow_missing_index,
             ..BundleInstallOptions::default()
         };

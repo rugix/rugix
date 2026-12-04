@@ -670,7 +670,7 @@ mod tests {
         let old_dir = manager.generation_dir("example", 1).unwrap();
         fs::create_dir_all(&old_dir).unwrap();
         let state = PayloadState {
-            hashes: [(hash.algorithm(), hash.clone())].into_iter().collect(),
+            hashes: [(hash.algorithm(), hash)].into_iter().collect(),
             ..PayloadState::default()
         };
         AppManager::save_payload_states(

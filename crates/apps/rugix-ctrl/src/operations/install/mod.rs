@@ -594,11 +594,11 @@ fn start_verified_bundle(
 ) -> SystemResult<BundleReader> {
     let bundle_reader = match kind {
         BundleKind::App => {
-            BundleReader::start_with_options(source, options.bundle_hash.clone(), reader_options)
+            BundleReader::start_with_options(source, options.bundle_hash, reader_options)
                 .whatever("unable to read app bundle")?
         }
         BundleKind::System => {
-            BundleReader::start_with_options(source, options.bundle_hash.clone(), reader_options)
+            BundleReader::start_with_options(source, options.bundle_hash, reader_options)
                 .whatever("unable to read bundle")?
         }
     };

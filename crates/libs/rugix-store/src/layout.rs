@@ -126,7 +126,11 @@ impl Layout {
 
     /// Path of the object with the given ID.
     pub(crate) fn object_path(&self, object: &ObjectId) -> PathBuf {
-        hashed_path(&self.root.join("objects"), object.algorithm(), object.raw())
+        hashed_path(
+            &self.root.join("objects"),
+            object.algorithm(),
+            object.as_bytes(),
+        )
     }
 
     /// List all committed chunks.
@@ -162,7 +166,7 @@ impl Layout {
         for (algorithm, name, path) in hashed_files(&self.root.join("objects"))? {
             match decode_hash(algorithm, &name) {
                 Some(hash) => objects.push((
-                    ObjectId::new(algorithm, hash.into()).expect("hash has the algorithm's size"),
+                    ObjectId::new(algorithm, &hash).expect("hash has the algorithm's size"),
                     path,
                 )),
                 None => warn!(path = ?path, "ignoring object with invalid name"),

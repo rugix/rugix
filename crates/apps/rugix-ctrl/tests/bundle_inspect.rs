@@ -130,8 +130,8 @@ impl Fixture {
             "id = 'versions'\nprovides = [{ id = 'app', version = '4.1.7' }]\n",
         )
         .unwrap();
-        let base_hash = HashAlgorithm::Sha256.hash::<Vec<u8>>(b"base").to_string();
-        let output_hash = HashAlgorithm::Sha256.hash::<Vec<u8>>(b"result").to_string();
+        let base_hash = HashAlgorithm::Sha256.hash(b"base").to_string();
+        let output_hash = HashAlgorithm::Sha256.hash(b"result").to_string();
         fs::write(root.join("rugix-bundle.toml"), format!(r#"
 update-type = "incremental"
 hash-algorithm = "sha512-256"

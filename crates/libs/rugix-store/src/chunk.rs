@@ -65,7 +65,7 @@ pub(crate) fn read(
     if data.len() != size {
         bail!("chunk {path:?} has an unexpected size");
     }
-    if algorithm.hash::<Box<[u8]>>(&data).raw() != hash {
+    if algorithm.hash(&data).as_bytes() != hash {
         bail!("chunk {path:?} does not match its hash");
     }
     Ok(data)

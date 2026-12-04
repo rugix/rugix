@@ -3,7 +3,6 @@
 use std::collections::HashSet;
 use std::io::Read;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use clap::Subcommand;
 use reportify::ResultExt;
@@ -43,7 +42,7 @@ pub fn run(cmd: &SimulationCmd) -> BundleResult<()> {
                     .whatever("invalid chunker configuration")?
                     .chunks(&old)
                 {
-                    let hash = HashAlgorithm::Sha256.hash::<Arc<[u8]>>(chunk);
+                    let hash = HashAlgorithm::Sha256.hash(chunk);
                     table.insert(hash);
                     old_blocks += 1;
                 }

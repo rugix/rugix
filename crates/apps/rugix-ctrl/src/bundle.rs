@@ -98,7 +98,7 @@ fn inspect_reader(reader: &BundleReader) -> SystemResult<BundleInspectOutput> {
                             )
                         })
                         .collect(),
-                    delta.original_hash.clone().into(),
+                    delta.original_hash.into(),
                 )
             });
             Ok(BundlePayloadOutput::new(
@@ -127,7 +127,7 @@ fn manifest_output(manifest: &str) -> SystemResult<BundleManifestOutput> {
 
 /// Attach the bundle's hash algorithm to a declared payload digest.
 fn payload_digest(algorithm: HashAlgorithm, bytes: &[u8]) -> SystemResult<HashDigest> {
-    HashDigest::new(algorithm, bytes.into()).whatever("invalid payload digest")
+    HashDigest::new(algorithm, bytes).whatever("invalid payload digest")
 }
 
 /// Require one delivery mechanism and convert it to the public inspection format.

@@ -150,7 +150,7 @@ impl ChunkCollector {
             group_number,
             chunk_number,
         };
-        self.table.insert(hash.clone(), addr);
+        self.table.insert(*hash, addr);
         Ok(addr)
     }
 
