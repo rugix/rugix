@@ -35,7 +35,7 @@ impl From<casync::errors::InvalidChunkerOptionsError> for InvalidChunkerAlgorith
 /// Algorithm dividing content into blocks.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ChunkerAlgorithm {
-    /// Content-defined blocks compatible with Casync, of the given average size.
+    /// Content-defined blocks with the algorithm of Casync, of the given average size.
     Casync {
         /// Average block size in KiB.
         avg_block_size_kib: u16,
@@ -157,7 +157,7 @@ impl<'de> Deserialize<'de> for ChunkerAlgorithm {
 pub enum AnyChunker {
     /// Chunker for fixed size blocks.
     Fixed(FixedSizeChunker),
-    /// Chunker for Casync-compatible blocks.
+    /// Chunker using the algorithm of Casync.
     Casync(CasyncChunker),
 }
 
@@ -172,9 +172,14 @@ impl Chunker for AnyChunker {
 
 /// Trait for chunking byte streams into blocks.
 pub trait Chunker {
-    /// Scan for the next block boundary and return it.
+    /// Scan a stream for the next block boundary.
     ///
-    /// The function returns an offset of the chunk into the provided slice.
+    /// Feed the stream in pieces of any size. If the current block ends within `bytes`,
+    /// returns the offset after its last byte. The chunker has then consumed only
+    /// `bytes[..offset]`, and the caller passes the rest again to find the next boundary.
+    /// For non-empty `bytes`, the offset is greater than zero.
+    /// Otherwise, returns `None` after consuming all of `bytes` as part of the current
+    /// block. The boundaries do not depend on how the stream is split.
     fn scan(&mut self, bytes: &[u8]) -> Option<usize>;
 
     /// Iterator over the chunks of a byte slice.
@@ -279,26 +284,28 @@ mod tests {
     #[test]
     fn block_boundaries_are_stable() {
         let content = content();
-        for (algorithm, count, first) in [
-            (
-                "casync-16",
-                65,
-                [4601, 16931, 11605, 55972, 17798, 17788, 27875, 6738],
-            ),
-            (
-                "casync-64",
-                17,
-                [18247, 136593, 60756, 51236, 40932, 18920, 169913, 49118],
-            ),
-            ("fixed-4", 256, [4096; 8]),
+        let casync_16 = [
+            4601, 16931, 11605, 55972, 17798, 17788, 27875, 6738, 8747, 17801, 20466, 30041, 13863,
+            39108, 28053, 10243, 22479, 4204, 28778, 20676, 5002, 14072, 9541, 11596, 10848, 4574,
+            12834, 12993, 4252, 7808, 7898, 6663, 7646, 27414, 14371, 15170, 14992, 4502, 12044,
+            8722, 39142, 14406, 4783, 31583, 19632, 6113, 11843, 8624, 20249, 10953, 5708, 27901,
+            5754, 13737, 13597, 54989, 16421, 21882, 15191, 32528, 24049, 8449, 4207, 15336, 4790,
+        ];
+        let casync_64 = [
+            18247, 136593, 60756, 51236, 40932, 18920, 169913, 49118, 21833, 99158, 25117, 107128,
+            24927, 41941, 18448, 19650, 144659,
+        ];
+        let fixed_4 = [4096; 256];
+        for (algorithm, expected) in [
+            ("casync-16", &casync_16[..]),
+            ("casync-64", &casync_64[..]),
+            ("fixed-4", &fixed_4[..]),
         ] {
             let sizes = chunker(algorithm)
                 .chunks(&content)
                 .map(<[u8]>::len)
                 .collect::<Vec<_>>();
-            assert_eq!(sizes.len(), count, "{algorithm}");
-            assert_eq!(sizes[..8], first, "{algorithm}");
-            assert_eq!(sizes.iter().sum::<usize>(), content.len(), "{algorithm}");
+            assert_eq!(sizes, expected, "{algorithm}");
         }
     }
 

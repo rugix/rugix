@@ -1,5 +1,7 @@
-//! [`Chunker`] compatible with [Casync's](https://github.com/systemd/casync) chunking
-//! algorithm.
+//! [`Chunker`] using the content-defined chunking algorithm of
+//! [Casync](https://github.com/systemd/casync).
+//!
+//! The boundaries are pinned by tests, not checked against Casync itself.
 
 use byte_calc::NumBytes;
 
@@ -94,7 +96,7 @@ impl Default for CasyncChunkerOptions {
     }
 }
 
-/// [`Chunker`] compatible with Casync.
+/// [`Chunker`] using the algorithm of Casync.
 #[derive(Debug, Clone)]
 pub struct CasyncChunker {
     /// Current hash value.
