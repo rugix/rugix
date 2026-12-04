@@ -2,15 +2,26 @@
 
 use std::fs::{self};
 use std::io::Read;
+use std::io::Write;
 use std::io::{self};
+use std::path::Path;
 
 use reportify::ResultExt;
 use reportify::bail;
+use reportify::whatever;
 use rugix_fs::path::ValidatedRelativePath;
 use tracing::info;
 
 use crate::apps::logs::LogQuery;
+use crate::cli::args::AppsCommand;
+use crate::cli::args::AppsConfigurationCommand;
+use crate::cli::args::AppsServiceManagerCommand;
+use crate::cli::args::AppsSystemdCommand;
+use crate::cli::exec::execute_operation;
+use crate::cli::source::read_explicit_root_certificate;
+use crate::cli::source::resolve_cli_bundle_source;
 use crate::config::output::AppFileOutput;
+use crate::config::output::AppLogRecord;
 use crate::error::SystemResult;
 use crate::operations::apps::ActivateApp;
 use crate::operations::apps::DeactivateApp;
@@ -30,10 +41,8 @@ use crate::operations::install::InstallBundle;
 use crate::operations::install::InstallTarget;
 use crate::system::payload_db::{self};
 
-use super::*;
-
 /// Run a `apps` subcommand.
-pub(super) fn run(cmd: &AppsCommand) -> SystemResult<()> {
+pub(crate) fn run(cmd: &AppsCommand) -> SystemResult<()> {
     match cmd {
         AppsCommand::Install {
             bundle,
@@ -326,4 +335,50 @@ pub(super) fn run(cmd: &AppsCommand) -> SystemResult<()> {
         }
     };
     Ok(())
+}
+
+/// Read and parse an application configuration document.
+fn read_app_configuration(path: &Path) -> SystemResult<crate::config::apps::AppConfiguration> {
+    let content = fs::read_to_string(path).whatever("unable to read app configuration file")?;
+    crate::apps::configuration::parse(&content).whatever("unable to parse app configuration")
+}
+
+/// Print log records as text or as JSON objects, one per line.
+///
+/// A record spans several lines of text if its message does.
+fn print_log_records(records: &[AppLogRecord], json: bool) -> io::Result<()> {
+    if json {
+        return records
+            .iter()
+            .try_for_each(|record| rugix_cli::json::print_json(record, true));
+    }
+    let mut stdout = io::stdout().lock();
+    for record in records {
+        crate::apps::logs::write_text(&mut stdout, record)?;
+    }
+    stdout.flush()
+}
+
+/// Resolve an optional generation argument, defaulting to the active generation.
+fn resolve_cli_generation(
+    manager: &crate::apps::manager::AppManager,
+    app: &str,
+    generation: Option<u64>,
+) -> SystemResult<u64> {
+    match generation {
+        Some(generation) => Ok(generation),
+        None => manager
+            .current_generation(app)
+            .whatever("unable to read app state")?
+            .ok_or_else(|| whatever!("no active generation for app {app}")),
+    }
+}
+
+pub(crate) fn load_cli_app_manager() -> SystemResult<crate::apps::manager::AppManager> {
+    let config = crate::apps::config::load_apps_config().whatever("unable to load apps config")?;
+    Ok(crate::apps::manager::AppManager::new(
+        crate::apps::config::apps_dir(),
+        crate::store::open(),
+        config,
+    ))
 }

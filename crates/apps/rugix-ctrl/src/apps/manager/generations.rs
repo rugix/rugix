@@ -158,7 +158,7 @@ impl AppManager {
     }
 
     /// Update the generation metadata to record the current time as `last_activated`.
-    pub(super) fn mark_activated(
+    pub(crate) fn mark_activated(
         gen_dir: &Path,
         configuration_revision: Option<u64>,
     ) -> AppsResult<()> {
@@ -260,7 +260,7 @@ impl AppManager {
     /// Removes the complete marker first so that an interrupted removal leaves
     /// the generation in an incomplete state rather than appearing valid. Stored
     /// files remain in the store until its next garbage collection.
-    pub(super) fn remove_generation(&self, app_name: &str, gen_number: u64) -> std::io::Result<()> {
+    pub(crate) fn remove_generation(&self, app_name: &str, gen_number: u64) -> std::io::Result<()> {
         let gen_dir = self.generation_dir_unchecked(app_name, gen_number);
         let complete_marker = gen_dir.join(".rugix/complete");
         if complete_marker.exists() {

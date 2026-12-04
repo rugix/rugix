@@ -21,7 +21,7 @@ use super::BootFlowCapabilities;
 #[derive(Debug)]
 pub struct CustomBootFlow {
     /// Path to the boot flow executable.
-    pub(super) controller: PathBuf,
+    pub(crate) controller: PathBuf,
 }
 
 impl BootFlow for CustomBootFlow {

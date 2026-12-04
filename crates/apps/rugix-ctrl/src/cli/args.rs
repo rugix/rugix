@@ -1,14 +1,16 @@
 //! Command line arguments.
 
-use crate::http_source::parse_max_range_size;
+use std::num::NonZeroU64;
+use std::num::NonZeroUsize;
+use std::path::PathBuf;
+
 use clap::Parser;
 use clap::ValueEnum;
 use rugix_bundle::manifest::ChunkerAlgorithm;
 use si_crypto_hashes::HashAlgorithm;
 use si_crypto_hashes::HashDigest;
-use std::num::NonZeroU64;
-use std::num::NonZeroUsize;
-use std::path::PathBuf;
+
+use crate::http_source::parse_max_range_size;
 
 #[derive(Debug, Clone, ValueEnum)]
 pub enum Boolean {

@@ -180,7 +180,7 @@ impl AppManager {
     /// On activation failure, attempts to roll back to the `from` generation.
     ///
     /// If rollback also fails, transitions to the `Error` state.
-    pub(super) fn do_switch(
+    pub(crate) fn do_switch(
         &self,
         app_name: &str,
         from: Option<AppDeployment>,
@@ -353,7 +353,7 @@ impl AppManager {
     }
 
     /// Run the orchestrator's deactivate operation for a specific generation.
-    pub(super) fn run_deactivate(
+    pub(crate) fn run_deactivate(
         &self,
         app_name: &str,
         deployment: AppDeployment,

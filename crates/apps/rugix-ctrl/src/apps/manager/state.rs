@@ -17,7 +17,7 @@ use super::validate_app_name;
 
 impl AppManager {
     /// Write the state of an app.
-    pub(super) fn write_state(&self, app_name: &str, state: &AppState) -> AppsResult<()> {
+    pub(crate) fn write_state(&self, app_name: &str, state: &AppState) -> AppsResult<()> {
         let path = self.state_path(app_name);
         let content =
             serde_json::to_string_pretty(state).whatever("unable to serialize app state")?;
@@ -27,7 +27,7 @@ impl AppManager {
     }
 
     /// Reconcile the derived generation symlink with the durable lifecycle state.
-    pub(super) fn sync_current_generation(
+    pub(crate) fn sync_current_generation(
         &self,
         app_name: &str,
         state: &AppState,
@@ -97,7 +97,7 @@ impl AppManager {
     }
 
     /// Persist a deployment pair as the active lifecycle state.
-    pub(super) fn write_active_state(
+    pub(crate) fn write_active_state(
         &self,
         app_name: &str,
         deployment: AppDeployment,
@@ -112,7 +112,7 @@ impl AppManager {
     }
 
     /// Select the current deployment or, without one, the newest complete generation.
-    pub(super) fn current_or_newest_complete_deployment(
+    pub(crate) fn current_or_newest_complete_deployment(
         &self,
         app_name: &str,
     ) -> AppsResult<AppDeployment> {

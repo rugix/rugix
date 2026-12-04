@@ -49,12 +49,12 @@ impl AppManager {
     }
 
     /// Read the desired device-specific configuration revision.
-    pub(super) fn read_configuration_revision(&self, app_name: &str) -> AppsResult<Option<u64>> {
+    pub(crate) fn read_configuration_revision(&self, app_name: &str) -> AppsResult<Option<u64>> {
         Ok(self.read_configuration_state(app_name)?.revision)
     }
 
     /// Persist the desired device-specific configuration revision.
-    pub(super) fn write_configuration_revision(
+    pub(crate) fn write_configuration_revision(
         &self,
         app_name: &str,
         revision: Option<u64>,
@@ -245,7 +245,7 @@ impl AppManager {
     }
 
     /// Load and validate the effective configuration for a deployment pair.
-    pub(super) fn resolve_configuration(
+    pub(crate) fn resolve_configuration(
         &self,
         app_name: &str,
         deployment: AppDeployment,

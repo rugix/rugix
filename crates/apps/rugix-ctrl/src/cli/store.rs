@@ -4,16 +4,16 @@ use reportify::ResultExt;
 use reportify::bail;
 use rugix_store::RefName;
 
+use super::args::StoreCommand;
+use crate::cli::apps::load_cli_app_manager;
 use crate::config::output::StoreGcOutput;
 use crate::config::output::StoreInfoOutput;
 use crate::config::output::StoreRefOutput;
 use crate::config::output::StoreVerifyOutput;
 use crate::error::SystemResult;
 
-use super::StoreCommand;
-
 /// Run a `store` command, printing its JSON output.
-pub(super) fn run(command: &StoreCommand) -> SystemResult<()> {
+pub(crate) fn run(command: &StoreCommand) -> SystemResult<()> {
     let store = crate::store::open();
     match command {
         StoreCommand::Info => {
@@ -67,7 +67,7 @@ pub(super) fn run(command: &StoreCommand) -> SystemResult<()> {
         }
         StoreCommand::Gc => {
             // Only Rugix Apps knows which of its refs are no longer needed.
-            let summary = super::load_cli_app_manager()?
+            let summary = load_cli_app_manager()?
                 .collect_store_garbage()
                 .whatever("unable to collect store garbage")?;
             print(&StoreGcOutput::new(
