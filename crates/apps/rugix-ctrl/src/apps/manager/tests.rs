@@ -75,7 +75,8 @@ fn failed_link_publication_restores_transition_state() {
             tempdir.path().join("apps"),
             Store::new(tempdir.path().join("store")),
             AppsConfig::new(),
-        );
+        )
+        .with_locks_dir(tempdir.path().join("app-locks"));
         setup_generation(&manager, "example", 1, "#!/bin/sh\nexit 0\n");
         setup_generation(
             &manager,
@@ -150,7 +151,8 @@ fn app_directories_with_newer_formats_are_refused() {
         tempdir.path().join("apps"),
         Store::new(tempdir.path().join("store")),
         AppsConfig::new(),
-    );
+    )
+    .with_locks_dir(tempdir.path().join("app-locks"));
     std::fs::create_dir_all(manager.app_dir("example")).unwrap();
     drop(manager.lock_app("example").unwrap());
     let format_path = manager.directory_format_path("example");
@@ -179,7 +181,8 @@ fn current_generation_link_follows_the_app_lifecycle() {
         tempdir.path().join("apps"),
         Store::new(tempdir.path().join("store")),
         AppsConfig::new(),
-    );
+    )
+    .with_locks_dir(tempdir.path().join("app-locks"));
     let script = r#"#!/bin/sh
 generation=$(basename "$RUGIX_APP_GENERATION_DIR")
 case "$1:$generation" in
@@ -234,7 +237,8 @@ fn recovery_reconciles_current_generation_links() {
         tempdir.path().join("apps"),
         Store::new(tempdir.path().join("store")),
         AppsConfig::new(),
-    );
+    )
+    .with_locks_dir(tempdir.path().join("app-locks"));
     setup_generation(&manager, "example", 1, "#!/bin/sh\nexit 0\n");
     let lock = manager.lock_app("example").unwrap();
     std::fs::write(
@@ -275,7 +279,8 @@ fn invalid_app_names_are_rejected_before_lock_paths_are_created() {
         apps_dir,
         Store::new(tempdir.path().join("store")),
         AppsConfig::new(),
-    );
+    )
+    .with_locks_dir(tempdir.path().join("app-locks"));
 
     assert!(manager.lock_app("../escape").is_err());
     assert!(manager.generation_dir("../escape", 1).is_err());
@@ -294,7 +299,8 @@ fn locking_missing_apps_creates_no_app() {
         tempdir.path().join("apps"),
         Store::new(tempdir.path().join("store")),
         AppsConfig::new(),
-    );
+    )
+    .with_locks_dir(tempdir.path().join("app-locks"));
     drop(manager.lock_app("missing").unwrap());
     assert!(!manager.app_dir("missing").exists());
     assert!(manager.list_apps().unwrap().is_empty());
@@ -308,9 +314,12 @@ fn removal_keeps_apps_locked() {
         tempdir.path().join("apps"),
         Store::new(tempdir.path().join("store")),
         AppsConfig::new(),
-    );
+    )
+    .with_locks_dir(tempdir.path().join("app-locks"));
     let remover = manager.lock_app("example").unwrap();
     let lock_path = manager.lock_path("example");
+    // Earlier versions, which a device may roll back to, list the apps directory.
+    assert!(!lock_path.starts_with(tempdir.path().join("apps")));
     std::thread::scope(|scope| {
         let waiter = scope.spawn(|| manager.lock_app("example").unwrap());
         // Give the waiter time to open the old lock file and block on it.
@@ -335,7 +344,8 @@ fn failed_activation_returns_error_after_successful_rollback() {
         tempdir.path().join("apps"),
         Store::new(tempdir.path().join("store")),
         AppsConfig::new(),
-    );
+    )
+    .with_locks_dir(tempdir.path().join("app-locks"));
     setup_generation(
         &manager,
         "example",
@@ -384,7 +394,8 @@ fn successful_activation_returns_success_and_persists_active_state() {
         tempdir.path().join("apps"),
         Store::new(tempdir.path().join("store")),
         AppsConfig::new(),
-    );
+    )
+    .with_locks_dir(tempdir.path().join("app-locks"));
     setup_generation(&manager, "example", 1, "#!/bin/sh\nexit 0\n");
 
     manager
@@ -403,7 +414,8 @@ fn failed_activation_and_rollback_persist_error_state() {
         tempdir.path().join("apps"),
         Store::new(tempdir.path().join("store")),
         AppsConfig::new(),
-    );
+    )
+    .with_locks_dir(tempdir.path().join("app-locks"));
     setup_generation(
         &manager,
         "example",
@@ -451,7 +463,8 @@ fn interrupted_switch_is_recovered_to_the_requested_deployment() {
         tempdir.path().join("apps"),
         Store::new(tempdir.path().join("store")),
         AppsConfig::new(),
-    );
+    )
+    .with_locks_dir(tempdir.path().join("app-locks"));
     setup_generation(&manager, "example", 1, "#!/bin/sh\nexit 0\n");
     setup_generation(
         &manager,
@@ -515,7 +528,8 @@ fn removal_deactivates_the_deployments_of_an_interrupted_switch() {
         tempdir.path().join("apps"),
         Store::new(tempdir.path().join("store")),
         AppsConfig::new(),
-    );
+    )
+    .with_locks_dir(tempdir.path().join("app-locks"));
     let log = tempdir.path().join("deactivations");
     let failure = tempdir.path().join("fail");
     let script = format!(
@@ -561,7 +575,8 @@ fn app_update_and_rollback_use_their_expected_configuration_revisions() {
         tempdir.path().join("apps"),
         Store::new(tempdir.path().join("store")),
         AppsConfig::new(),
-    );
+    )
+    .with_locks_dir(tempdir.path().join("app-locks"));
     setup_generation(&manager, "example", 1, "#!/bin/sh\nexit 0\n");
     setup_generation(&manager, "example", 2, "#!/bin/sh\nexit 0\n");
     write_configuration(&manager, "example", 1, r#"{"revision":1}"#);
@@ -619,7 +634,8 @@ fn inactive_configuration_is_used_during_the_next_activation() {
         tempdir.path().join("apps"),
         Store::new(tempdir.path().join("store")),
         AppsConfig::new(),
-    );
+    )
+    .with_locks_dir(tempdir.path().join("app-locks"));
     setup_generation(&manager, "example", 1, "#!/bin/sh\nexit 0\n");
     let lock = manager.lock_app("example").unwrap();
     let configuration = crate::apps::configuration::parse(r#"{"enabled":true}"#).unwrap();
@@ -649,7 +665,8 @@ fn activating_a_generation_with_a_stricter_schema_requires_a_matching_document()
         tempdir.path().join("apps"),
         Store::new(tempdir.path().join("store")),
         AppsConfig::new(),
-    );
+    )
+    .with_locks_dir(tempdir.path().join("app-locks"));
     setup_generation(&manager, "example", 1, "#!/bin/sh\nexit 0\n");
     setup_generation(&manager, "example", 2, "#!/bin/sh\nexit 0\n");
     declare_configuration_schema(
@@ -709,7 +726,8 @@ fn the_last_activated_generation_is_ordered_by_instant() {
         tempdir.path().join("apps"),
         Store::new(tempdir.path().join("store")),
         AppsConfig::new(),
-    );
+    )
+    .with_locks_dir(tempdir.path().join("app-locks"));
     for generation in 1..=3 {
         setup_generation(&manager, "example", generation, "#!/bin/sh\nexit 0\n");
     }
@@ -745,7 +763,8 @@ fn setting_an_identical_configuration_reuses_its_revision() {
         tempdir.path().join("apps"),
         Store::new(tempdir.path().join("store")),
         AppsConfig::new(),
-    );
+    )
+    .with_locks_dir(tempdir.path().join("app-locks"));
     setup_generation(
         &manager,
         "example",
@@ -786,7 +805,8 @@ fn configuration_changes_require_a_stable_lifecycle_state() {
         tempdir.path().join("apps"),
         Store::new(tempdir.path().join("store")),
         AppsConfig::new(),
-    );
+    )
+    .with_locks_dir(tempdir.path().join("app-locks"));
     setup_generation(&manager, "example", 1, "#!/bin/sh\nexit 0\n");
     manager
         .write_state(
@@ -809,7 +829,8 @@ fn failed_configuration_application_restores_the_last_working_revision() {
         tempdir.path().join("apps"),
         Store::new(tempdir.path().join("store")),
         AppsConfig::new(),
-    );
+    )
+    .with_locks_dir(tempdir.path().join("app-locks"));
     setup_generation(
         &manager,
         "example",
@@ -855,7 +876,8 @@ fn garbage_collection_preserves_current_and_recent_rollback_generation() {
         tempdir.path().join("apps"),
         Store::new(tempdir.path().join("store")),
         AppsConfig::new(),
-    );
+    )
+    .with_locks_dir(tempdir.path().join("app-locks"));
     for generation in 1..=4 {
         setup_generation(&manager, "example", generation, "#!/bin/sh\nexit 0\n");
     }
@@ -885,7 +907,8 @@ fn garbage_collection_keeps_staged_generations_until_superseded() {
         tempdir.path().join("apps"),
         Store::new(tempdir.path().join("store")),
         AppsConfig::new(),
-    );
+    )
+    .with_locks_dir(tempdir.path().join("app-locks"));
     for generation in 1..=5 {
         setup_generation(&manager, "example", generation, "#!/bin/sh\nexit 0\n");
     }
@@ -953,7 +976,8 @@ fn garbage_collection_releases_stored_files_of_removed_generations() {
         tempdir.path().join("apps"),
         Store::new(tempdir.path().join("store")),
         AppsConfig::new(),
-    );
+    )
+    .with_locks_dir(tempdir.path().join("app-locks"));
     for generation in 1..=3 {
         setup_generation(&manager, "example", generation, "#!/bin/sh\nexit 0\n");
         AppManager::mark_activated(
@@ -999,7 +1023,8 @@ fn new_generations_do_not_inherit_stale_stored_files() {
         tempdir.path().join("apps"),
         Store::new(tempdir.path().join("store")),
         AppsConfig::new(),
-    );
+    )
+    .with_locks_dir(tempdir.path().join("app-locks"));
     store_file(&manager, "example", 1);
 
     let lock = manager.lock_app("example").unwrap();
@@ -1016,7 +1041,8 @@ fn garbage_collection_preserves_only_configuration_revisions_needed_for_rollback
         tempdir.path().join("apps"),
         Store::new(tempdir.path().join("store")),
         AppsConfig::new(),
-    );
+    )
+    .with_locks_dir(tempdir.path().join("app-locks"));
     for generation in 1..=2 {
         setup_generation(&manager, "example", generation, "#!/bin/sh\nexit 0\n");
     }
@@ -1066,7 +1092,8 @@ fn garbage_collection_preserves_recovery_deployments() {
         tempdir.path().join("apps"),
         Store::new(tempdir.path().join("store")),
         AppsConfig::new(),
-    );
+    )
+    .with_locks_dir(tempdir.path().join("app-locks"));
     for (app, state) in [
         (
             "switching",

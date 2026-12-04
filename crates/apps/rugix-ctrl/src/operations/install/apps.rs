@@ -662,7 +662,8 @@ mod tests {
             tempdir.path().join("apps"),
             Store::new(tempdir.path().join("store")),
             AppsConfig::new(),
-        );
+        )
+        .with_locks_dir(tempdir.path().join("app-locks"));
         let path = ValidatedRelativePath::new("images/app.tar").unwrap();
         let content = b"content of the old image";
         let hash: HashDigest = DEFAULT_HASH_ALGORITHM.hash(content);
@@ -732,7 +733,8 @@ mod tests {
             tempdir.path().join("apps"),
             Store::new(tempdir.path().join("store")),
             AppsConfig::new(),
-        );
+        )
+        .with_locks_dir(tempdir.path().join("app-locks"));
         let path = ValidatedRelativePath::new("images/image.tar").unwrap();
         let dir = manager.generation_dir("example", 1).unwrap();
         fs::create_dir_all(dir.join("images")).unwrap();

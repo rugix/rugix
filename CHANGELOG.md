@@ -21,9 +21,9 @@
 - Error responses of the Rugix Ctrl daemon no longer include source locations
   or backtraces.
 
-- Rugix Ctrl keeps the lock files of apps in the `.locks` directory of the apps
-  directory, so that removing an app no longer deletes its lock while another
-  Rugix Ctrl process waits for it. Earlier versions use a different lock file,
+- Rugix Ctrl keeps the lock files of apps in `/run/rugix/app-locks`, so that
+  removing an app no longer deletes its lock while another Rugix Ctrl process
+  waits for it. Earlier versions use a different lock file,
   so do not run them alongside this version.
 
 - Rugix Bundler creates bundles with the usual permissions of new files again,

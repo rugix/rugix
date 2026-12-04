@@ -62,10 +62,19 @@ pub struct ResolvedGeneration {
     pub complete: bool,
 }
 
+/// Directory of the app lock files.
+///
+/// Locks only matter while a process holds them, so they live in `/run`, which every
+/// boot starts empty. Earlier Rugix Ctrl versions, which a device may roll back to, never
+/// see them in the apps directory.
+pub const APP_LOCKS_DIR: &str = "/run/rugix/app-locks";
+
 /// Manages app generations on the data partition.
 pub struct AppManager {
     /// Root directory for all apps.
     apps_dir: PathBuf,
+    /// Directory of the app lock files.
+    locks_dir: PathBuf,
     /// Store holding the files of generations that opt into it.
     store: Store,
     /// Resolved service manager name.
@@ -78,9 +87,17 @@ impl AppManager {
         let service_manager = config::effective_service_manager(&apps_config);
         Self {
             apps_dir,
+            locks_dir: PathBuf::from(APP_LOCKS_DIR),
             store,
             service_manager,
         }
+    }
+
+    /// Keep the lock files in `locks_dir` instead of [`APP_LOCKS_DIR`].
+    #[cfg(test)]
+    pub(crate) fn with_locks_dir(mut self, locks_dir: PathBuf) -> Self {
+        self.locks_dir = locks_dir;
+        self
     }
 
     /// Store holding the files of generations that opt into it.
@@ -109,7 +126,7 @@ impl AppManager {
 
     /// Acquire an exclusive advisory lock for the given app.
     ///
-    /// The lock file is `<apps_dir>/.locks/<app>`, outside the app directory, so that
+    /// The lock file is `<app>` in [`APP_LOCKS_DIR`], outside the app directory, so that
     /// removing an app does not remove its lock while the remover still holds it.
     /// Callers must hold the returned [`AppLock`] for the duration of the mutating
     /// operation. The lock is released when the guard is dropped.
@@ -180,7 +197,7 @@ impl AppManager {
 
     /// Path to the lock file of an app.
     fn lock_path(&self, app_name: &str) -> PathBuf {
-        self.apps_dir.join(".locks").join(app_name)
+        self.locks_dir.join(app_name)
     }
 
     /// Path to the directory of an app.
@@ -317,8 +334,6 @@ impl AppManager {
                 .whatever("unable to get file type")?
                 .is_dir()
                 && let Some(name) = entry.file_name().to_str()
-                // Names starting with a dot, such as `.locks`, belong to Rugix Ctrl.
-                && !name.starts_with('.')
             {
                 if validate_app_name(name).is_ok() {
                     apps.push(name.to_owned());
