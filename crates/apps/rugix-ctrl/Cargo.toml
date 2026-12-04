@@ -15,7 +15,6 @@ clap.workspace = true
 hashbrown.workspace = true
 hex.workspace = true
 indexmap.workspace = true
-indoc.workspace = true
 jiff.workspace = true
 jsonschema.workspace = true
 libc.workspace = true
@@ -44,6 +43,9 @@ tracing.workspace = true
 ureq.workspace = true
 uuid = { workspace = true, features = ["v4"] }
 xscript.workspace = true
+
+[dev-dependencies]
+indoc.workspace = true
 
 [build-dependencies]
 sidex-build-rs.workspace = true
