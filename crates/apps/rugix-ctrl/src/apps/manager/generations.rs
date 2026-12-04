@@ -7,7 +7,9 @@ use std::path::PathBuf;
 
 use reportify::ResultExt;
 use tracing::error;
+use tracing::warn;
 
+use super::ActivationOrder;
 use super::AppLock;
 use super::AppManager;
 use super::ResolvedGeneration;
@@ -40,6 +42,10 @@ impl AppManager {
             .whatever("unable to remove refs of stored files")?;
         let gen_dir = generations_dir.join(next.to_string());
         fs::create_dir_all(&gen_dir).whatever("unable to create generation directory")?;
+        // Finalization syncs the generation's own tree, which leaves the entries naming it.
+        for directory in [&generations_dir, &self.app_dir(app_name), &self.apps_dir] {
+            sync_directory(directory)?;
+        }
         Ok((next, gen_dir))
     }
 
@@ -109,8 +115,19 @@ impl AppManager {
     }
 
     /// Check whether a generation is complete (fully installed).
+    ///
+    /// Fails if the completion marker cannot be checked.
+    pub fn completion(gen_dir: &Path) -> std::io::Result<bool> {
+        match fs::symlink_metadata(gen_dir.join(".rugix/complete")) {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Check whether a generation is known to be complete (fully installed).
     pub fn is_complete(gen_dir: &Path) -> bool {
-        gen_dir.join(".rugix/complete").exists()
+        Self::completion(gen_dir).unwrap_or(false)
     }
 
     /// Read user-supplied metadata for a generation, if present.
@@ -156,23 +173,44 @@ impl AppManager {
         serde_json::from_str(&content).unwrap_or_default()
     }
 
-    /// Update the generation metadata to record the current time as `last_activated`.
+    /// Record an activation of a generation with the current time and the next activation
+    /// sequence of the app.
+    ///
+    /// Earlier Rugix Ctrl versions record activations without a sequence, for example
+    /// after a downgrade. Those activated after the newest activation with a sequence,
+    /// judged by their time, first get the following sequences in the order of their
+    /// time, so that they keep their place before this activation.
     pub(crate) fn mark_activated(
+        &self,
+        app_name: &str,
         gen_dir: &Path,
         configuration_revision: Option<u64>,
     ) -> AppsResult<()> {
-        let meta_path = gen_dir.join(".rugix/generation.json");
-        let content =
-            fs::read_to_string(&meta_path).whatever("unable to read generation metadata")?;
-        let mut generation: AppGeneration =
-            serde_json::from_str(&content).whatever("unable to parse generation metadata")?;
-        generation.last_activated = Some(jiff::Timestamp::now().to_string().into());
-        generation.configuration_revision = configuration_revision;
-        let updated = serde_json::to_string_pretty(&generation)
-            .whatever("unable to serialize generation metadata")?;
-        rugix_fs::durable::atomic_write(&meta_path, updated.as_bytes())
-            .whatever("unable to write generation metadata")?;
-        Ok(())
+        let mut generations = self.list_generations(app_name)?;
+        let mut sequence = generations
+            .iter()
+            .filter_map(|generation| generation.meta.activation_sequence)
+            .max()
+            .unwrap_or(0);
+        generations.retain(|generation| {
+            generation
+                .activation_order
+                .is_some_and(|order| order.needs_sequence())
+        });
+        generations.sort_by_key(|generation| generation.activation_order);
+        for generation in generations {
+            sequence = next_sequence(sequence)?;
+            update_generation_metadata(
+                &self.generation_dir_unchecked(app_name, generation.meta.number),
+                |generation| generation.activation_sequence = Some(sequence),
+            )?;
+        }
+        let sequence = next_sequence(sequence)?;
+        update_generation_metadata(gen_dir, |generation| {
+            generation.last_activated = Some(jiff::Timestamp::now().to_string().into());
+            generation.activation_sequence = Some(sequence);
+            generation.configuration_revision = configuration_revision;
+        })
     }
 
     /// List generations for a given app.
@@ -181,29 +219,47 @@ impl AppManager {
         self.read_directory_format_version(app_name)?;
         let generations_dir = self.generations_dir(app_name);
         let mut generations = Vec::new();
-        if !generations_dir.exists() {
-            return Ok(generations);
-        }
-        let entries =
-            fs::read_dir(&generations_dir).whatever("unable to read generations directory")?;
+        let entries = match fs::read_dir(&generations_dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(generations),
+            Err(error) => return Err(error).whatever("unable to read generations directory"),
+        };
         for entry in entries {
             let entry = entry.whatever("unable to read directory entry")?;
             if let Some(name) = entry.file_name().to_str()
                 && let Ok(number) = name.parse::<u64>()
             {
                 let gen_dir = entry.path();
-                let complete = Self::is_complete(&gen_dir);
+                let complete = Self::completion(&gen_dir);
+                if let Err(error) = &complete {
+                    warn!(path = ?gen_dir, %error, "unable to check whether generation is complete");
+                }
                 let meta_path = gen_dir.join(".rugix").join("generation.json");
-                let meta = if let Ok(content) = fs::read_to_string(&meta_path) {
-                    serde_json::from_str::<AppGeneration>(&content).ok()
-                } else {
-                    None
+                let meta = match fs::read_to_string(&meta_path) {
+                    Ok(content) => serde_json::from_str::<AppGeneration>(&content)
+                        .map(Some)
+                        .map_err(|error| error.to_string()),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                    Err(error) => Err(error.to_string()),
                 };
-                let meta = meta.unwrap_or_else(|| AppGeneration::new(number, String::new()));
-                generations.push(ResolvedGeneration { meta, complete });
+                if let Err(error) = &meta {
+                    warn!(path = ?meta_path, %error, "unable to read generation metadata");
+                }
+                let known = meta.is_ok() && complete.is_ok();
+                let meta = meta
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| AppGeneration::new(number, String::new()));
+                generations.push(ResolvedGeneration {
+                    meta,
+                    complete: complete.unwrap_or(false),
+                    known,
+                    activation_order: None,
+                });
             }
         }
         generations.sort_by_key(|g| g.meta.number);
+        ActivationOrder::assign(&mut generations);
         Ok(generations)
     }
 
@@ -223,28 +279,16 @@ impl AppManager {
             .map(|deployment| deployment.generation))
     }
 
-    /// Find the most recently activated generation (by `lastActivated` timestamp).
-    ///
-    /// Timestamps are parsed rather than compared as strings, because they carry
-    /// fractional seconds only when those are non-zero: `…:05Z` sorts after
-    /// `…:05.5Z` lexicographically. Generations activated within the same instant
-    /// are ordered by generation number.
+    /// Find the most recently activated generation.
     pub fn last_activated_generation(&self, app_name: &str) -> AppsResult<Option<u64>> {
         validate_app_name(app_name)?;
         let generations = self.list_generations(app_name)?;
         let best = generations
             .iter()
-            .filter_map(|generation| {
-                let activated = generation
-                    .meta
-                    .last_activated
-                    .as_deref()?
-                    .parse::<jiff::Timestamp>()
-                    .ok()?;
-                Some((activated, generation.meta.number))
-            })
-            .max();
-        Ok(best.map(|(_, number)| number))
+            .filter_map(|generation| generation.activation_order)
+            .max()
+            .map(|order| order.generation());
+        Ok(best)
     }
 
     /// Return the orchestrator declared by a generation.
@@ -256,15 +300,54 @@ impl AppManager {
 
     /// Remove a generation directory.
     ///
-    /// Removes the complete marker first so that an interrupted removal leaves
+    /// Removes the complete marker durably first so that an interrupted removal leaves
     /// the generation in an incomplete state rather than appearing valid. Stored
     /// files remain in the store until its next garbage collection.
     pub(crate) fn remove_generation(&self, app_name: &str, gen_number: u64) -> std::io::Result<()> {
         let gen_dir = self.generation_dir_unchecked(app_name, gen_number);
-        let complete_marker = gen_dir.join(".rugix/complete");
-        if complete_marker.exists() {
-            fs::remove_file(&complete_marker)?;
+        let rugix_dir = gen_dir.join(".rugix");
+        match fs::remove_file(rugix_dir.join("complete")) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        // Synchronizing even without a marker completes an earlier removal whose
+        // synchronization failed.
+        match fs::File::open(&rugix_dir) {
+            Ok(directory) => directory.sync_all()?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
         }
         fs::remove_dir_all(&gen_dir)
     }
+}
+
+/// Synchronize a directory, so that entries created in it survive a crash.
+pub(super) fn sync_directory(directory: &Path) -> AppsResult<()> {
+    fs::File::open(directory)
+        .and_then(|directory| directory.sync_all())
+        .whatever_with(|_| format!("unable to synchronize directory {directory:?}"))
+}
+
+/// Sequence following `sequence`.
+fn next_sequence(sequence: u64) -> AppsResult<u64> {
+    sequence
+        .checked_add(1)
+        .ok_or_else(|| reportify::whatever!("activation sequence is exhausted"))
+}
+
+/// Durably update the metadata of a generation.
+fn update_generation_metadata(
+    gen_dir: &Path,
+    update: impl FnOnce(&mut AppGeneration),
+) -> AppsResult<()> {
+    let meta_path = gen_dir.join(".rugix/generation.json");
+    let content = fs::read_to_string(&meta_path).whatever("unable to read generation metadata")?;
+    let mut generation: AppGeneration =
+        serde_json::from_str(&content).whatever("unable to parse generation metadata")?;
+    update(&mut generation);
+    let updated = serde_json::to_string_pretty(&generation)
+        .whatever("unable to serialize generation metadata")?;
+    rugix_fs::durable::atomic_write(&meta_path, updated.as_bytes())
+        .whatever("unable to write generation metadata")
 }

@@ -44,6 +44,12 @@ pub struct AppContext<'cx> {
 
 /// Trait for app lifecycle orchestrators.
 pub trait Orchestrator: Send + Sync {
+    /// Check that a generation has the files that the orchestrator requires.
+    ///
+    /// Runs before the generation is marked complete, so that packaging mistakes fail
+    /// the installation rather than a later activation.
+    fn validate(&self, generation_dir: &Path) -> AppsResult<()>;
+
     /// Activate a generation: set up resources, start the workload, and register
     /// auto-start behavior.
     fn activate(&self, ctx: &AppContext) -> AppsResult<()>;
@@ -65,6 +71,22 @@ pub trait Orchestrator: Send + Sync {
     ///
     /// The logs may stem from the workloads of several generations.
     fn log_sources(&self, ctx: &AppContext, query: &LogQuery) -> AppsResult<Vec<LogSource>>;
+}
+
+/// Fail unless `generation_dir` contains a regular file at `path`, which must be
+/// executable if `executable` is set.
+fn require_file(generation_dir: &Path, path: &str, executable: bool) -> AppsResult<()> {
+    use reportify::ResultExt;
+    use std::os::unix::fs::PermissionsExt;
+    let metadata = std::fs::metadata(generation_dir.join(path))
+        .whatever_with(|_| format!("generation has no `{path}`"))?;
+    if !metadata.is_file() {
+        reportify::bail!("`{path}` of the generation is not a file");
+    }
+    if executable && metadata.permissions().mode() & 0o111 == 0 {
+        reportify::bail!("`{path}` of the generation is not executable");
+    }
+    Ok(())
 }
 
 /// Look up an orchestrator by name.

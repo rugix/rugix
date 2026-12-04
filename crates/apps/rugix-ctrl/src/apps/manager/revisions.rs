@@ -173,6 +173,7 @@ impl AppManager {
             .whatever("unable to create app configurations directory")?;
         fs::set_permissions(&configurations_dir, fs::Permissions::from_mode(0o700))
             .whatever("unable to protect app configurations directory")?;
+        super::generations::sync_directory(&self.app_dir(app_name))?;
         rugix_fs::durable::atomic_write(&self.configuration_path(app_name, revision), &content)
             .whatever("unable to write app configuration revision")?;
         Ok(revision)

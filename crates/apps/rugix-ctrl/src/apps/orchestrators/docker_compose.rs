@@ -207,17 +207,21 @@ impl DockerCompose {
                 return;
             }
         };
-        let mut content = String::new();
-        for record in &records {
-            content.push_str(
-                &sidex::formats::json::to_string(record)
-                    .expect("log records can always be encoded as JSON"),
-            );
-            content.push('\n');
-        }
         let path = ctx.generation_dir.join(ACTIVATION_LOGS_PATH);
         let parent = path.parent().expect("activation logs path has parent");
-        if let Err(err) = fs::create_dir_all(parent).and_then(|()| fs::write(&path, content)) {
+        let written = fs::create_dir_all(parent)
+            .and_then(|()| fs::File::create(&path))
+            .and_then(|file| {
+                let mut file = io::BufWriter::new(file);
+                for record in &records {
+                    let mut record = sidex::formats::json::to_string(record)
+                        .expect("log records can always be encoded as JSON");
+                    record.push('\n');
+                    io::Write::write_all(&mut file, record.as_bytes())?;
+                }
+                io::Write::flush(&mut file)
+            });
+        if let Err(err) = written {
             warn!(
                 app = ctx.app_name,
                 path = ?path,
@@ -268,7 +272,7 @@ impl DockerCompose {
                 return;
             }
         };
-        match command.args(args).output() {
+        match output_bounded(command.args(args), MAX_DIAGNOSTICS_BYTES) {
             Ok(output) => {
                 if !output.status.success() {
                     let _ = writeln!(diagnostics, "command exited with {}", output.status);
@@ -374,6 +378,10 @@ impl DockerCompose {
 }
 
 impl Orchestrator for DockerCompose {
+    fn validate(&self, generation_dir: &Path) -> AppsResult<()> {
+        super::require_file(generation_dir, "docker-compose.yml", false)
+    }
+
     fn activate(&self, ctx: &AppContext) -> AppsResult<()> {
         Self::write_env_file(ctx)?;
         Self::load_images(ctx)?;
@@ -389,7 +397,10 @@ impl Orchestrator for DockerCompose {
                 .arg(timeout.to_string());
         }
 
-        let status = cmd.status().whatever("unable to run docker compose up")?;
+        let status = cmd
+            .stdout(io::stderr())
+            .status()
+            .whatever("unable to run docker compose up")?;
         if !status.success() {
             Self::save_activation_logs(ctx);
             let diagnostics = Self::activation_diagnostics(ctx);
@@ -405,60 +416,28 @@ impl Orchestrator for DockerCompose {
     }
 
     fn status(&self, ctx: &AppContext) -> AppsResult<AppStatus> {
+        // Without `--all`, containers that exited would be missing from the output.
         let output = Self::compose_cmd(ctx)?
-            .args(["ps", "--format", "json"])
+            .args(["ps", "--all", "--format", "json"])
             .output()
             .whatever("unable to run docker compose ps")?;
         if !output.status.success() {
             return Ok(AppStatus::Unknown);
         }
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        if stdout.trim().is_empty() {
-            return Ok(AppStatus::Stopped);
-        }
-        for line in stdout.lines() {
-            let line = line.trim();
-            if line.is_empty() {
-                continue;
-            }
-            let Ok(container) = serde_json::from_str::<ContainerStatus>(line) else {
-                continue;
-            };
-            if !container.state.eq_ignore_ascii_case("running") {
-                return Ok(AppStatus::Failed(AppStatusMessage::new(format!(
-                    "container {} is {}",
-                    container.name.as_deref().unwrap_or("unknown"),
-                    container.state
-                ))));
-            }
-            if let Some(health) = &container.health
-                && health.eq_ignore_ascii_case("unhealthy")
-            {
-                return Ok(AppStatus::Unhealthy(AppStatusMessage::new(format!(
-                    "container {} is unhealthy",
-                    container.name.as_deref().unwrap_or("unknown"),
-                ))));
-            }
-        }
-        Ok(AppStatus::Running)
+        Ok(parse_status(&String::from_utf8_lossy(&output.stdout)))
     }
 
     fn deactivate(&self, ctx: &AppContext) -> AppsResult<()> {
         info!(app = ctx.app_name, "stopping docker compose");
-        match Self::compose_cmd(ctx)?.arg("down").status() {
-            Ok(status) if !status.success() => {
-                warn!(
-                    app = ctx.app_name,
-                    "docker compose down failed (best-effort)"
-                );
-            }
-            Err(err) => {
-                warn!(
-                    app = ctx.app_name,
-                    "unable to run docker compose down: {err} (best-effort)"
-                );
-            }
-            _ => {}
+        // The containers may still run if this fails, so the app must keep the files
+        // that manage them. `down` succeeds if there are no containers.
+        let status = Self::compose_cmd(ctx)?
+            .arg("down")
+            .stdout(io::stderr())
+            .status()
+            .whatever("unable to run docker compose down")?;
+        if !status.success() {
+            reportify::bail!("docker compose down failed ({status})");
         }
         Self::remove_bundled_images(ctx);
         Ok(())
@@ -477,7 +456,10 @@ impl Orchestrator for DockerCompose {
                 .arg(timeout.to_string());
         }
 
-        let status = cmd.status().whatever("unable to run docker compose up")?;
+        let status = cmd
+            .stdout(io::stderr())
+            .status()
+            .whatever("unable to run docker compose up")?;
         if !status.success() {
             let diagnostics = Self::activation_diagnostics(ctx);
             if let Some(path) = Self::write_activation_diagnostics(ctx, &diagnostics) {
@@ -495,6 +477,7 @@ impl Orchestrator for DockerCompose {
         info!(app = ctx.app_name, "stopping docker compose containers");
         let status = Self::compose_cmd(ctx)?
             .arg("stop")
+            .stdout(io::stderr())
             .status()
             .whatever("unable to run docker compose stop")?;
         if !status.success() {
@@ -629,6 +612,8 @@ fn load_image(mut image: impl Read, name: &str) -> AppsResult<()> {
         .arg("image")
         .arg("load")
         .stdin(Stdio::piped())
+        // Standard output carries Rugix Ctrl's own output, such as JSON events.
+        .stdout(io::stderr())
         .spawn()
         .whatever("unable to run docker image load")?;
     let mut stdin = child.stdin.take().expect("stdin of the child is piped");
@@ -666,6 +651,101 @@ struct ContainerStatus {
     name: Option<String>,
     state: String,
     health: Option<String>,
+    exit_code: Option<i64>,
+}
+
+/// Interpret the output of `docker compose ps --all --format json`.
+///
+/// Compose 2.21 and later print one JSON object per line, earlier versions one JSON
+/// array. Without running containers, the workload is stopped, whether by `stop` or
+/// because all containers exited. Otherwise, a container that is neither running nor
+/// completed successfully, such as a one-shot service, means that the workload failed.
+fn parse_status(output: &str) -> AppStatus {
+    let output = output.trim();
+    let containers = if output.starts_with('[') {
+        serde_json::from_str::<Vec<ContainerStatus>>(output).ok()
+    } else {
+        output
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| serde_json::from_str::<ContainerStatus>(line.trim()))
+            .collect::<Result<Vec<_>, _>>()
+            .ok()
+    };
+    let Some(containers) = containers else {
+        return AppStatus::Unknown;
+    };
+    let is_running = |container: &ContainerStatus| container.state.eq_ignore_ascii_case("running");
+    if !containers.iter().any(is_running) {
+        return AppStatus::Stopped;
+    }
+    let name = |container: &ContainerStatus| {
+        container
+            .name
+            .clone()
+            .unwrap_or_else(|| "unknown".to_owned())
+    };
+    for container in &containers {
+        let completed =
+            container.state.eq_ignore_ascii_case("exited") && container.exit_code == Some(0);
+        if !is_running(container) && !completed {
+            let exit_code = container
+                .exit_code
+                .filter(|_| container.state.eq_ignore_ascii_case("exited"))
+                .map(|code| format!(" with code {code}"))
+                .unwrap_or_default();
+            return AppStatus::Failed(AppStatusMessage::new(format!(
+                "container {} is {}{exit_code}",
+                name(container),
+                container.state
+            )));
+        }
+    }
+    for container in &containers {
+        if container
+            .health
+            .as_deref()
+            .is_some_and(|health| health.eq_ignore_ascii_case("unhealthy"))
+        {
+            return AppStatus::Unhealthy(AppStatusMessage::new(format!(
+                "container {} is unhealthy",
+                name(container)
+            )));
+        }
+    }
+    AppStatus::Running
+}
+
+/// Run a command and keep at most `limit` bytes of each of its output streams.
+///
+/// The rest is read and dropped, so that a command with a lot of output can finish.
+fn output_bounded(command: &mut Command, limit: usize) -> io::Result<std::process::Output> {
+    fn read_bounded(mut stream: impl Read, limit: usize) -> io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        (&mut stream).take(limit as u64).read_to_end(&mut bytes)?;
+        io::copy(&mut stream, &mut io::sink())?;
+        Ok(bytes)
+    }
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let stdout = child.stdout.take().expect("stdout is piped");
+    let stderr = child.stderr.take().expect("stderr is piped");
+    let (stdout, stderr) = std::thread::scope(|scope| {
+        let stderr = scope.spawn(|| read_bounded(stderr, limit));
+        let stdout = read_bounded(stdout, limit);
+        (
+            stdout,
+            stderr.join().expect("reading stderr does not panic"),
+        )
+    });
+    Ok(std::process::Output {
+        status: child.wait()?,
+        stdout: stdout?,
+        stderr: stderr?,
+    })
 }
 
 fn append_command_output(output: &mut String, stdout: &[u8], stderr: &[u8]) {
@@ -710,8 +790,54 @@ mod tests {
     use rugix_store::Store;
 
     use super::AppContext;
+    use super::AppStatus;
     use super::DockerCompose;
+    use super::parse_status;
     use crate::apps::files::GenerationFiles;
+
+    /// Verifies that exited containers count as failed unless they completed or all
+    /// containers stopped, and that output that cannot be read is unknown.
+    #[test]
+    fn compose_status_reports_exited_and_unreadable_containers() {
+        let container = |name: &str, state: &str, exit_code: i64, health: &str| {
+            format!(
+                r#"{{"Name":"{name}","State":"{state}","ExitCode":{exit_code},"Health":"{health}"}}"#
+            )
+        };
+        let web = container("web", "running", 0, "");
+        let status = |lines: &[String]| parse_status(&lines.join("\n"));
+
+        assert!(matches!(status(&[]), AppStatus::Stopped));
+        assert!(matches!(
+            status(std::slice::from_ref(&web)),
+            AppStatus::Running
+        ));
+        assert!(matches!(
+            status(&[web.clone(), container("init", "exited", 0, "")]),
+            AppStatus::Running
+        ));
+        assert!(matches!(
+            status(&[web.clone(), container("db", "exited", 1, "")]),
+            AppStatus::Failed(_)
+        ));
+        assert!(matches!(
+            status(&[web.clone(), container("db", "running", 0, "unhealthy")]),
+            AppStatus::Unhealthy(_)
+        ));
+        assert!(matches!(
+            status(&[container("web", "exited", 137, "")]),
+            AppStatus::Stopped
+        ));
+        // Compose before 2.21 prints an array.
+        assert!(matches!(
+            parse_status(&format!("[{web}]")),
+            AppStatus::Running
+        ));
+        assert!(matches!(
+            status(&["unexpected".to_owned()]),
+            AppStatus::Unknown
+        ));
+    }
 
     /// Verifies Compose receives only explicitly mapped scalar configuration values.
     #[test]

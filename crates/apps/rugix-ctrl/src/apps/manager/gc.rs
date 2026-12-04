@@ -32,6 +32,8 @@ impl AppManager {
 
     /// Whether a ref may still be in use, which a ref of Rugix Apps is while its
     /// generation directory exists.
+    ///
+    /// A ref whose generation directory cannot be checked is kept.
     fn is_live_ref(&self, name: &str) -> bool {
         let mut components = name.split('/');
         let (Some("apps"), Some(app_name), Some(generation)) =
@@ -40,7 +42,9 @@ impl AppManager {
             return true;
         };
         generation.parse::<u64>().map_or(true, |generation| {
-            self.generation_dir_unchecked(app_name, generation).exists()
+            self.generation_dir_unchecked(app_name, generation)
+                .try_exists()
+                .unwrap_or(true)
         })
     }
 
@@ -77,14 +81,29 @@ impl AppManager {
                 && newest_activated.is_none_or(|newest| generation.meta.number > newest)
         };
 
-        // Remove all never-activated generations that do not wait for activation.
+        // Generations whose state cannot be read may be rollback targets or staged.
+        generations.retain(|generation| {
+            if !generation.known {
+                warn!(
+                    app = app_name,
+                    generation = generation.meta.number,
+                    "keeping generation whose state cannot be read"
+                );
+            }
+            generation.known
+        });
+
+        // Remove all incomplete generations and never-activated ones that do not wait for
+        // activation. An interrupted removal leaves an incomplete generation, which is no
+        // rollback target, even if it was activated before.
         for generation in &generations {
-            if generation.meta.last_activated.is_none()
+            if (generation.meta.last_activated.is_none() || !generation.complete)
                 && !is_staged(generation)
                 && !protected_generations.contains(&generation.meta.number)
             {
                 if let Err(e) = self.remove_generation(app_name, generation.meta.number) {
-                    info!(
+                    warn!(
+                        app = app_name,
                         generation = generation.meta.number,
                         "failed to remove generation: {e}"
                     );
@@ -94,19 +113,23 @@ impl AppManager {
             }
         }
 
-        // Among previously-activated generations, keep the most recent `keep`.
-        let activated: Vec<_> = generations
+        // Among previously-activated generations, keep the `keep` most recently activated
+        // ones, which rollback selects from.
+        let mut activated: Vec<_> = generations
             .iter()
             .filter(|generation| {
                 generation.meta.last_activated.is_some()
+                    && generation.complete
                     && !protected_generations.contains(&generation.meta.number)
             })
             .collect();
+        activated.sort_by_key(|generation| generation.activation_order);
         if activated.len() > keep {
             let to_remove = activated.len() - keep;
             for generation in activated.iter().take(to_remove) {
                 if let Err(e) = self.remove_generation(app_name, generation.meta.number) {
-                    info!(
+                    warn!(
+                        app = app_name,
                         generation = generation.meta.number,
                         "failed to remove generation: {e}"
                     );
@@ -131,6 +154,15 @@ impl AppManager {
         let mut retained = HashSet::new();
         retained.extend(self.read_configuration_revision(app_name)?);
         for generation in self.list_generations(app_name)? {
+            // The revision of a generation whose metadata cannot be read is unknown.
+            if !generation.known {
+                warn!(
+                    app = app_name,
+                    generation = generation.meta.number,
+                    "keeping configuration revisions, a generation has unreadable metadata"
+                );
+                return Ok(());
+            }
             retained.extend(generation.meta.configuration_revision);
         }
         for deployment in state_deployments(&self.read_state(app_name)?) {
@@ -174,25 +206,9 @@ impl AppManager {
             AppState::Active(_) | AppState::Starting(_) | AppState::Stopping(_) => {
                 self.deactivate(lock)?;
             }
+            // If a deactivation fails, the files stay so that removal can be retried.
             state @ (AppState::Switching(_) | AppState::Error(_)) => {
-                // An interrupted or failed transition may have left the workload of either
-                // deployment running, so both are deactivated even if one fails. If any fails,
-                // the files stay so that removal can be retried.
-                let mut failure = None;
-                for deployment in state_deployments(&state) {
-                    if let Err(error) = self.run_deactivate(app_name, deployment, true) {
-                        warn!(
-                            app = app_name,
-                            generation = deployment.generation,
-                            "unable to deactivate generation for removal: {error:?}"
-                        );
-                        failure.get_or_insert(error);
-                    }
-                }
-                if let Some(error) = failure {
-                    return Err(error);
-                }
-                self.write_state(app_name, &AppState::Inactive)?;
+                self.deactivate_recorded(app_name, &state)?;
             }
         }
         let app_dir = self.app_dir(app_name);

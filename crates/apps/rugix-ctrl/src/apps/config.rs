@@ -17,11 +17,13 @@ const APPS_CONFIG_PATH: &str = "/etc/rugix/apps.toml";
 ///
 /// Returns default values if the file does not exist.
 pub fn load_apps_config() -> AppsResult<AppsConfig> {
-    let path = Path::new(APPS_CONFIG_PATH);
-    if !path.exists() {
-        return Ok(AppsConfig::default());
-    }
-    let content = fs::read_to_string(path).whatever("unable to read apps config")?;
+    let content = match fs::read_to_string(APPS_CONFIG_PATH) {
+        Ok(content) => content,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(AppsConfig::default());
+        }
+        Err(error) => return Err(error).whatever("unable to read apps config"),
+    };
     toml::from_str(&content).whatever("unable to parse apps config")
 }
 

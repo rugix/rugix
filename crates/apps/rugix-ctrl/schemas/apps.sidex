@@ -116,6 +116,12 @@ record AppGeneration {
     created_at: string,
     /// Timestamp of the last successful activation (RFC 3339), if any.
     last_activated?: string,
+    /// Position of the last successful activation among the activations of the app's
+    /// generations, if any.
+    ///
+    /// Orders activations even if the clock jumps. Generations activated by Rugix Ctrl
+    /// 1.5 and earlier have none.
+    activation_sequence?: u64,
     /// Configuration revision used for the last successful activation, if any.
     configuration_revision?: u64,
     /// Origin of the generation, as supplied with `apps install --origin`.

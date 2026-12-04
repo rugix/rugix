@@ -77,16 +77,21 @@ impl Binary {
 }
 
 impl Orchestrator for Binary {
+    fn validate(&self, generation_dir: &Path) -> AppsResult<()> {
+        super::require_file(generation_dir, UNIT_TEMPLATE, false)
+    }
+
     fn activate(&self, ctx: &AppContext) -> AppsResult<()> {
         Self::require_systemd(ctx)?;
 
         let unit_content = Self::render_unit(ctx)?;
         let service_name = Self::service_name(ctx.app_name);
 
-        let units_dir = Self::app_units_dir(ctx);
-        fs::create_dir_all(&units_dir).whatever("unable to create units directory")?;
-        let unit_path = units_dir.join(&service_name);
-        fs::write(&unit_path, &unit_content).whatever("unable to write persistent unit file")?;
+        // Restoring the unit at boot relies on the persisted copy, which must therefore be
+        // complete once the activation is.
+        let unit_path = Self::app_units_dir(ctx).join(&service_name);
+        rugix_fs::durable::atomic_write(&unit_path, unit_content.as_bytes())
+            .whatever("unable to write persistent unit file")?;
         info!(app = ctx.app_name, unit = ?unit_path, "persisted unit");
 
         let runtime_path = Self::runtime_unit_path(ctx.app_name);
@@ -95,7 +100,9 @@ impl Orchestrator for Binary {
 
         systemd::daemon_reload()?;
         systemd::enable_runtime(&service_name)?;
-        systemd::start(&service_name)?;
+        // A process of a generation whose deactivation failed may still run under the
+        // app's unit. Restarting replaces it with the activated generation.
+        systemd::restart(&service_name)?;
         info!(app = ctx.app_name, service = %service_name, "enabled and started");
 
         Ok(())

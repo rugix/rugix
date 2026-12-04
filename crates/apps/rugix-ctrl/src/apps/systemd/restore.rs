@@ -12,45 +12,35 @@ use tracing::warn;
 use crate::apps::AppsResult;
 use crate::apps::manager::AppManager;
 
-/// Restore all persisted app units into the systemd runtime directory.
+/// Restore all persisted app units into the systemd runtime directory and start them.
+///
+/// All units are restored before any is started, so that units can depend on units of
+/// other apps.
 pub fn restore_units(manager: &AppManager) -> AppsResult<()> {
     let apps = manager.list_apps()?;
     if apps.is_empty() {
         info!("no apps, nothing to restore");
         return Ok(());
     }
-    let mut restored_units = Vec::new();
     let mut failures = Vec::new();
+    let mut restored = Vec::new();
     for app_name in &apps {
-        if let Err(err) = restore_app_units(manager, app_name, &mut restored_units) {
-            error!(app = app_name, error = ?err, "failed to restore units");
-            failures.push(format!("app {app_name:?}: {err:?}"));
+        match restore_app_units(manager, app_name) {
+            Ok(Some(units)) => restored.push((app_name, units)),
+            Ok(None) => {}
+            Err(err) => {
+                error!(app = app_name, error = ?err, "failed to restore units");
+                failures.push(format!("app {app_name:?}: {err:?}"));
+            }
         }
     }
-    if !restored_units.is_empty() {
+    if !restored.is_empty() {
         super::daemon_reload()?;
-        info!(
-            count = restored_units.len(),
-            "daemon-reload after restoring app units"
-        );
-        // For each restored unit:
-        //
-        // 1. `enable --runtime` to track `is-enabled` state.
-        // 2. `start --no-block` queues a start job and returns immediately.
-        //
-        // Note that `enable` alone doesn't actually queue and start the unit.
-        for unit in &restored_units {
-            if let Err(err) = super::enable_runtime(unit) {
-                error!(unit, error = ?err, "failed to enable restored app unit");
-                failures.push(format!("unit {unit:?} enable: {err:?}"));
-                continue;
-            }
-            if let Err(err) = super::start_no_block(unit) {
-                error!(unit, error = ?err, "failed to queue start for restored app unit");
-                failures.push(format!("unit {unit:?} start: {err:?}"));
-            } else {
-                info!(unit, "queued start for restored app unit");
-            }
+    }
+    for (app_name, units) in restored {
+        if let Err(err) = start_app_units(manager, app_name, &units, &mut failures) {
+            error!(app = app_name, error = ?err, "failed to start restored units");
+            failures.push(format!("app {app_name:?}: {err:?}"));
         }
     }
     if !failures.is_empty() {
@@ -62,16 +52,19 @@ pub fn restore_units(manager: &AppManager) -> AppsResult<()> {
     Ok(())
 }
 
-/// Restore persisted units of the given app.
-fn restore_app_units(
-    manager: &AppManager,
-    app_name: &str,
-    restored_units: &mut Vec<String>,
-) -> AppsResult<()> {
+/// Units restored for the active generation of an app.
+struct RestoredUnits {
+    generation: u64,
+    names: Vec<String>,
+}
+
+/// Copy the persisted units of the active generation of an app to the runtime directory.
+fn restore_app_units(manager: &AppManager, app_name: &str) -> AppsResult<Option<RestoredUnits>> {
+    let _lock = manager.lock_app(app_name)?;
     // We only restore units of apps who have a current active generation.
     let Some(generation) = manager.current_generation(app_name)? else {
         debug!(app = app_name, "app has no active generation");
-        return Ok(());
+        return Ok(None);
     };
     let units_dir = manager
         .generation_dir(app_name, generation)
@@ -79,24 +72,54 @@ fn restore_app_units(
         .join(".rugix/systemd/units");
     if !units_dir.is_dir() {
         debug!(app = app_name, "app has no persisted systemd units");
-        return Ok(());
+        return Ok(None);
     }
     let runtime_dir = Path::new(super::RUNTIME_UNITS_DIR);
-    let entries = fs::read_dir(units_dir).whatever("unable to read units directory")?;
-    for entry in entries {
+    let mut names = Vec::new();
+    for entry in fs::read_dir(units_dir).whatever("unable to read units directory")? {
         let entry = entry.whatever("unable to read unit entry")?;
-        let unit_path = entry.path();
-        let Some(file_name) = unit_path.file_name() else {
+        let file_name = entry.file_name();
+        // Names starting with a dot are temporary files of an interrupted write.
+        let Some(name) = file_name.to_str().filter(|name| !name.starts_with('.')) else {
+            warn!(app = app_name, unit = ?file_name, "skipping file among persisted units");
             continue;
         };
-        let dest = runtime_dir.join(file_name);
-        fs::copy(&unit_path, &dest).whatever("unable to copy unit file")?;
-        if let Some(name) = file_name.to_str() {
-            restored_units.push(name.to_owned());
-        } else {
-            warn!(app = app_name, unit = ?file_name, "invalid characters in unit name");
+        fs::copy(entry.path(), runtime_dir.join(name)).whatever("unable to copy unit file")?;
+        names.push(name.to_owned());
+        info!(app = app_name, unit = name, "restored app unit");
+    }
+    Ok((!names.is_empty()).then_some(RestoredUnits { generation, names }))
+}
+
+/// Enable and queue the start of restored units, unless the app changed since.
+///
+/// Holding the app's lock while checking its active generation and queuing the units
+/// keeps a concurrent deactivation from retiring the units in between.
+fn start_app_units(
+    manager: &AppManager,
+    app_name: &str,
+    units: &RestoredUnits,
+    failures: &mut Vec<String>,
+) -> AppsResult<()> {
+    let _lock = manager.lock_app(app_name)?;
+    if manager.current_generation(app_name)? != Some(units.generation) {
+        info!(app = app_name, "app changed since its units were restored");
+        return Ok(());
+    }
+    // `enable --runtime` tracks the `is-enabled` state, but does not start the unit.
+    // `start --no-block` queues a start job and returns immediately.
+    for unit in &units.names {
+        if let Err(err) = super::enable_runtime(unit) {
+            error!(unit, error = ?err, "failed to enable restored app unit");
+            failures.push(format!("unit {unit:?} enable: {err:?}"));
+            continue;
         }
-        info!(app = app_name, unit = ?file_name, "restored app unit");
+        if let Err(err) = super::start_no_block(unit) {
+            error!(unit, error = ?err, "failed to queue start for restored app unit");
+            failures.push(format!("unit {unit:?} start: {err:?}"));
+        } else {
+            info!(unit, "queued start for restored app unit");
+        }
     }
     Ok(())
 }
