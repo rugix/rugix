@@ -10,7 +10,22 @@
   algorithm restrictions that devices enforce, so it could accept bundles that a
   device configured with `signatures.algorithms` rejects.
 
+### Logging
+
+- Rugix Ctrl and Rugix Bundler set up logging the same way. Both read
+  `RUGIX_LOG`, and `RUGIX_LOG_FORMAT=full` adds timestamps and span fields.
+  Colors follow the `NO_COLOR` and `CLICOLOR` conventions.
+
+- `rugix-bundler --log-level` takes precedence over `RUGIX_LOG`. Previously, it
+  only applied while `RUGIX_LOG` was unset.
+
 ### Fixes
+
+- Sizes in configuration files parse exactly. Previously, `1.05MiB` was read as
+  1.5 MiB, and `0` and sizes below one unit, such as `0.5MiB`, were rejected.
+
+- Rugix shows sizes in the largest unit that represents them exactly, such as
+  `1.5GB` instead of `1.3969838619GiB`.
 
 - The Rugix Ctrl daemon handles at most 16 connections at once and expects each
   client to send its complete request within 30 seconds. It closes connections

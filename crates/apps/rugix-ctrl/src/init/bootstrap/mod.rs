@@ -161,7 +161,7 @@ pub fn run_bootstrap(
             device
                 .size()
                 .whatever("unable to read bootstrap partition size")?
-                == target.blocks_to_bytes(expected.size).raw,
+                == target.blocks_to_bytes(expected.size).get(),
             "kernel geometry for bootstrap partition {number} does not match the plan"
         );
         format_partition(device.path(), number, &layout, &data_config, data_number)
@@ -313,8 +313,8 @@ fn read_optional(path: &Path) -> SystemResult<Option<Vec<u8>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use byte_calc::NumBlocks;
     use rugix_disk::DiskId;
-    use rugix_disk::NumBlocks;
 
     const CUSTOM_LAYOUT: &str = r#"
 [layout]
@@ -343,7 +343,7 @@ filesystem = { type = "ext4", label = "data" }
             .unwrap()
             .layout
             .unwrap();
-        let disk = PartitionTable::new(DiskId::random_gpt(), NumBlocks::from_raw(262_144));
+        let disk = PartitionTable::new(DiskId::random_gpt(), NumBlocks::new(262_144));
         let target = repart(&disk, &partition_schema(&layout, disk.ty()).unwrap())
             .unwrap()
             .unwrap();
@@ -449,10 +449,10 @@ filesystem = { type = "ext4", label = "data" }
             );
         }
         let mut moved = target.clone();
-        moved.partitions[4].start += NumBlocks::ONE;
+        moved.partitions[4].start += NumBlocks::new(1);
         assert!(journal.validate_plan(&moved).is_err());
         let mut resized = target.clone();
-        resized.partitions[4].size = resized.partitions[4].size - NumBlocks::ONE;
+        resized.partitions[4].size -= NumBlocks::new(1);
         assert!(journal.validate_plan(&resized).is_err());
         let mut sector_size = target.clone();
         sector_size.block_size = byte_calc::NumBytes::new(4096);
@@ -470,7 +470,7 @@ filesystem = { type = "ext4", label = "data" }
         let layout =
             SystemLayoutConfig::Default(DefaultLayoutConfig::new(NumBytes::mebibytes(64).into()));
         for (id, data_number) in [(DiskId::random_gpt(), 6), (DiskId::random_mbr(), 7)] {
-            let disk = PartitionTable::new(id, NumBlocks::from_raw(4_194_304));
+            let disk = PartitionTable::new(id, NumBlocks::new(4_194_304));
             let target = repart(&disk, &partition_schema(&layout, disk.ty()).unwrap())
                 .unwrap()
                 .unwrap();

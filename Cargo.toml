@@ -64,7 +64,6 @@ tempfile = "3.20.0"
 thiserror = "2.0.11"
 toml = "1.0"
 tracing = "0.1"
-tracing-subscriber = { version = "0.3.19", features = ["env-filter"] }
 ureq = { version = "3.0.3", default-features = false, features = [
     "rustls-no-provider",
     "platform-verifier",
@@ -76,10 +75,11 @@ zeroize = { version = "1", features = ["alloc"] }
 
 # In-house crates.
 anyver = "0.3.0"
-byte-calc = { version = "0.2.0", features = ["serde", "bytes"] }
-reportify = "0.2.2"
-si-crypto-hashes = { version = "0.1.2", features = ["serde", "legacy"] }
-si-observability = { version = "0.1.4", features = ["clap4"] }
+byte-calc = { version = "0.4.0", features = ["serde"] }
+reportify = "0.4.0"
+si-crypto-hashes = { version = "0.2.0", features = ["serde", "legacy"] }
+si-fs = "0.2.0"
+si-observability = { version = "0.2.0", features = ["clap4"] }
 sidex = { version = "0.6.2", features = ["serde-1"] }
 sidex-build-rs = "0.6.2"
 xscript = "0.4.0"

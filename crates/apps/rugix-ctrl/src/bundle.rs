@@ -45,18 +45,11 @@ pub(crate) fn inspect(
 
 /// Describe declared payloads using only the bundle header and signatures.
 fn inspect_reader(reader: &BundleReader) -> SystemResult<BundleInspectOutput> {
-    let manifest =
-        reader
-            .header()
-            .manifest
-            .as_deref()
-            .and_then(|manifest| match manifest_output(manifest) {
-                Ok(manifest) => Some(manifest),
-                Err(error) => {
-                    warn!(%error, "unable to inspect embedded bundle manifest");
-                    None
-                }
-            });
+    let manifest = reader.header().manifest.as_deref().and_then(|manifest| {
+        manifest_output(manifest)
+            .message("unable to inspect embedded bundle manifest")
+            .log_warning()
+    });
     let algorithm = reader.header().hash_algorithm;
     let header_hash = reader.header_hash(algorithm);
     let update_type = if reader.header().is_incremental {
@@ -105,7 +98,7 @@ fn inspect_reader(reader: &BundleReader) -> SystemResult<BundleInspectOutput> {
                             )
                         })
                         .collect(),
-                    delta.original_hash.clone().into(),
+                    delta.original_hash.into(),
                 )
             });
             Ok(BundlePayloadOutput::new(
@@ -134,7 +127,7 @@ fn manifest_output(manifest: &str) -> SystemResult<BundleManifestOutput> {
 
 /// Attach the bundle's hash algorithm to a declared payload digest.
 fn payload_digest(algorithm: HashAlgorithm, bytes: &[u8]) -> SystemResult<HashDigest> {
-    HashDigest::new(algorithm, bytes.into()).whatever("invalid payload digest")
+    HashDigest::new(algorithm, bytes).whatever("invalid payload digest")
 }
 
 /// Require one delivery mechanism and convert it to the public inspection format.

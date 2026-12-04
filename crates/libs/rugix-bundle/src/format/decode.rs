@@ -98,7 +98,7 @@ impl<S: StlvRead> Decoder<S> {
         self.check_and_subtract_size(length)?;
         let mut buffer = vec![
             0;
-            usize::try_from(length.raw).map_err(|_| reportify::whatever!(
+            usize::try_from(length.get()).map_err(|_| reportify::whatever!(
                 "value length does not fit into memory"
             ))?
         ];
@@ -113,7 +113,7 @@ impl<S: StlvRead> Decoder<S> {
             .take()
             .ok_or_else(|| reportify::whatever!("no current value to read"))?;
         self.check_and_subtract_size(length)?;
-        if N as u64 != length.raw {
+        if N as u64 != length.get() {
             bail!("invalid value length, expected {N}");
         }
         let mut buffer = [0; N];

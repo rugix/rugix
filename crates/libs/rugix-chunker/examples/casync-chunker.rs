@@ -1,7 +1,6 @@
 use std::io::BufRead;
 use std::io::BufReader;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use clap::Parser;
 
@@ -39,8 +38,8 @@ pub fn main() {
                 offset,
                 "offset into an in-memory buffer always fits into u64",
             );
-            let chunk_digest = std::mem::replace(&mut chunk_hasher, args.algorithm.hasher())
-                .finalize::<Arc<[u8]>>();
+            let chunk_digest =
+                std::mem::replace(&mut chunk_hasher, args.algorithm.hasher()).finalize();
             println!("Offset: {chunk_offset:#}, Size: {chunk_size:#}, Hash: {chunk_digest}");
             chunk_offset += chunk_size;
             chunk_size = NumBytes::ZERO;

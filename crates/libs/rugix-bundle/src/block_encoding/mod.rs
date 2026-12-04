@@ -80,12 +80,12 @@ fn encode_payload_file_with(
                             )));
                         }
                         payload_file
-                            .seek(std::io::SeekFrom::Start(entry.offset.raw))
+                            .seek(std::io::SeekFrom::Start(entry.offset.get()))
                             .whatever("unable to seek in payload file")?;
 
                         let mut block_data = vec![
                             0u8;
-                            usize::try_from(entry.size.raw).whatever(
+                            usize::try_from(entry.size.get()).whatever(
                                 "payload block size does not fit into memory"
                             )?
                         ];
@@ -193,7 +193,7 @@ fn encode_payload_file_with(
             let mut encoded_sizes = Vec::new();
             for size in block_sizes {
                 encoded_sizes.extend_from_slice(
-                    &u32::try_from(size.raw)
+                    &u32::try_from(size.get())
                         .whatever("encoded block is larger than 4 GiB")?
                         .to_be_bytes(),
                 );

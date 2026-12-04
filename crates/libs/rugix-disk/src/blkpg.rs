@@ -19,7 +19,7 @@ use reportify::Report;
 use reportify::ResultExt;
 
 use super::PartitionTable;
-use crate::NumBlocks;
+use byte_calc::NumBlocks;
 use byte_calc::NumBytes;
 
 reportify::new_whatever_type! {
@@ -54,7 +54,7 @@ pub fn update_kernel_partitions(
             }
         } else {
             if partition.ty.is_extended() {
-                size = new_table.blocks_to_bytes(NumBlocks::from_raw(1));
+                size = new_table.blocks_to_bytes(NumBlocks::new(1));
             }
             debug!(partition = partition.number, %start, %size, "adding partition");
             if let Err(error) = blkpg_command(
@@ -112,8 +112,8 @@ struct BlkpgPartition {
 impl BlkpgPartition {
     pub fn new(start: NumBytes, size: NumBytes, number: u8) -> Self {
         Self {
-            start: start.raw as c_longlong,
-            length: size.raw as c_longlong,
+            start: start.get() as c_longlong,
+            length: size.get() as c_longlong,
             pno: number as c_int,
             devname: [0; BLKPG_DEVNAMELTH],
             volname: [0; BLKPG_VOLNAMELTH],

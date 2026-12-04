@@ -130,8 +130,8 @@ impl Fixture {
             "id = 'versions'\nprovides = [{ id = 'app', version = '4.1.7' }]\n",
         )
         .unwrap();
-        let base_hash = HashAlgorithm::Sha256.hash::<Vec<u8>>(b"base").to_string();
-        let output_hash = HashAlgorithm::Sha256.hash::<Vec<u8>>(b"result").to_string();
+        let base_hash = HashAlgorithm::Sha256.hash(b"base").to_string();
+        let output_hash = HashAlgorithm::Sha256.hash(b"result").to_string();
         fs::write(root.join("rugix-bundle.toml"), format!(r#"
 update-type = "incremental"
 hash-algorithm = "sha512-256"
@@ -176,7 +176,7 @@ fn metadata_prefix(path: &Path) -> Vec<u8> {
         rugix_bundle::reader::BundleSource::from_seekable(std::io::Cursor::new(bytes.clone()))
             .unwrap();
     let reader = rugix_bundle::reader::BundleReader::start(source, None).unwrap();
-    bytes.truncate(reader.progress().bytes_read.raw as usize);
+    bytes.truncate(reader.progress().bytes_read.get() as usize);
     bytes
 }
 

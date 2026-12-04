@@ -312,13 +312,7 @@ impl BundleReader {
             header_atom,
             PAYLOAD_HEADER_SIZE_LIMIT,
         )?;
-        if self
-            .header
-            .hash_algorithm
-            .hash::<Box<[u8]>>(&header_bytes)
-            .raw()
-            != entry.header_hash.raw
-        {
+        if self.header.hash_algorithm.hash(&header_bytes).as_bytes() != entry.header_hash.raw {
             return Err(BundleError::Integrity.report("invalid payload header hash"));
         }
         let remaining_data = skip_until_value(&mut self.cursor, tags::PAYLOAD_DATA)?;
@@ -504,11 +498,11 @@ impl PayloadReader<'_> {
         if self.remaining_data != NumBytes::ZERO {
             bail!(
                 "payload contains {} trailing encoded bytes",
-                self.remaining_data.raw
+                self.remaining_data.get()
             );
         }
         let payload_hash = payload_hasher.finalize();
-        if payload_hash.raw() != self.reader.header.payload_index[self.idx].file_hash.raw {
+        if payload_hash.as_bytes() != self.reader.header.payload_index[self.idx].file_hash.raw {
             return Err(BundleError::Integrity.report("payload hash mismatch"));
         }
         target.finalize()?;
@@ -607,7 +601,7 @@ impl PayloadTarget for File {
         let current_position = self
             .stream_position()
             .whatever("unable to get writing position")?;
-        self.seek(std::io::SeekFrom::Start(offset.raw))
+        self.seek(std::io::SeekFrom::Start(offset.get()))
             .whatever("unable to seek")?;
         buffer.resize(
             usize::try_from(size).whatever("block size does not fit into usize")?,
@@ -654,7 +648,7 @@ fn read_into_vec_at_depth(
         AtomHead::Value { length, .. } => {
             if output.byte_len() + length < limit {
                 let offset = output.len();
-                let length = usize::try_from(length.raw)
+                let length = usize::try_from(length.get())
                     .whatever("STLV value length does not fit into memory")?;
                 let end = offset
                     .checked_add(length)
@@ -767,14 +761,14 @@ fn validate_block_metadata_lengths(
 }
 
 fn uncompress_bytes(format: CompressionFormat, bytes: &[u8]) -> BundleResult<Vec<u8>> {
-    uncompress_bytes_with_limit(format, bytes, PAYLOAD_HEADER_SIZE_LIMIT.raw as usize)
+    uncompress_bytes_with_limit(format, bytes, PAYLOAD_HEADER_SIZE_LIMIT.get() as usize)
 }
 
 /// Size of an encoded block, checked against the payload's block size `limit` before
 /// allocation.
 fn encoded_block_size(range: &std::ops::Range<u64>, limit: NumBytes) -> BundleResult<usize> {
     let size = range.end - range.start;
-    if size > limit.raw {
+    if size > limit.get() {
         return Err(BundleError::Limit.report(format!(
             "encoded block of {size} bytes exceeds the {limit} limit"
         )));
@@ -788,7 +782,7 @@ fn uncompress_block(
     bytes: &[u8],
     limit: NumBytes,
 ) -> BundleResult<Vec<u8>> {
-    uncompress_bytes_with_limit(format, bytes, limit.raw as usize)
+    uncompress_bytes_with_limit(format, bytes, limit.get() as usize)
 }
 
 fn uncompress_bytes_with_limit(
@@ -880,7 +874,7 @@ mod tests {
         let header_hash = crate::builder::pack(&bundle_dir, &bundle).unwrap();
         let mut bytes = std::fs::read(&bundle).unwrap();
 
-        let wrong_hash = HashAlgorithm::Sha256.hash::<std::sync::Arc<[u8]>>(b"other");
+        let wrong_hash = HashAlgorithm::Sha256.hash(b"other");
         let Err(error) = BundleReader::start(stream(&bytes), Some(wrong_hash)) else {
             panic!("a wrong header hash must be rejected");
         };
@@ -891,7 +885,7 @@ mod tests {
             .position(|window| window == [0x5a; 4096])
             .unwrap();
         bytes[payload + 100] ^= 0xff;
-        let mut reader = BundleReader::start(stream(&bytes), Some(header_hash.clone())).unwrap();
+        let mut reader = BundleReader::start(stream(&bytes), Some(header_hash)).unwrap();
         let payload = reader.next_payload().unwrap().unwrap();
         let output = tempfile::tempfile().unwrap();
         let Err(error) = payload.decode_into(output, None, &mut |_| {}) else {
@@ -934,13 +928,10 @@ mod tests {
             type_app_file: None,
             type_app_archive: None,
             header_hash: format::Bytes {
-                raw: hash_algorithm
-                    .hash::<Box<[u8]>>(&header_bytes)
-                    .raw()
-                    .to_vec(),
+                raw: hash_algorithm.hash(&header_bytes).as_bytes().to_vec(),
             },
             file_hash: format::Bytes {
-                raw: hash_algorithm.hash::<Box<[u8]>>(&[]).raw().to_vec(),
+                raw: hash_algorithm.hash(&[]).as_bytes().to_vec(),
             },
             delta_encoding: None,
         };

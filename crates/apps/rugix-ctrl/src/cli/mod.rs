@@ -55,6 +55,9 @@ mod update;
 pub(crate) use args::*;
 
 pub fn main() -> SystemResult<()> {
+    let _logging = si_observability::Initializer::new("RUGIX")
+        .stderr_writer(rugix_cli::StderrWriter::new)
+        .init();
     rugix_cli::CliBuilder::new().init();
 
     let args = Args::parse();

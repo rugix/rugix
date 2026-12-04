@@ -53,7 +53,7 @@ pub(super) fn run(cmd: &AppsCommand) -> SystemResult<()> {
                 source,
                 target: InstallTarget::Apps,
                 options: BundleInstallOptions {
-                    bundle_hash: bundle_hash.clone(),
+                    bundle_hash: *bundle_hash,
                     root_cert: read_explicit_root_certificate(root_cert.as_deref())?,
                     insecure_skip_bundle_verification: *insecure_skip_bundle_verification,
                     insecure_allow_missing_block_index: *insecure_allow_missing_block_index,
@@ -224,7 +224,7 @@ pub(super) fn run(cmd: &AppsCommand) -> SystemResult<()> {
                             .collect::<Vec<_>>()
                             .into(),
                     )
-                    .with_size(file.state.size.map(|size| size.raw))
+                    .with_size(file.state.size.map(|size| size.get()))
                     .with_object(file.object.map(|object| object.to_string().into()))
                 })
                 .collect::<Vec<_>>();

@@ -69,8 +69,8 @@ pub fn extract_partition(
     block_size: NumBytes,
     dst_path: &Path,
 ) -> Result<(), Report<DiskError>> {
-    let start_bytes = partition.start.into_raw() * block_size.raw;
-    let size_bytes = partition.size.into_raw() * block_size.raw;
+    let start_bytes = partition.start.get() * block_size.get();
+    let size_bytes = partition.size.get() * block_size.get();
 
     let mut src = File::open(image_path).whatever("unable to open disk image")?;
     let mut dst = File::create(dst_path).whatever("unable to create partition file")?;

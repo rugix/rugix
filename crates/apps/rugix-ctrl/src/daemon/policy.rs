@@ -149,7 +149,6 @@ impl AdmissionPolicy {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
-    use std::sync::Arc;
 
     use si_crypto_hashes::HashAlgorithm;
     use si_crypto_hashes::HashDigest;
@@ -326,8 +325,7 @@ mod tests {
         let mut overrides = Vec::new();
 
         let mut options = secure_options();
-        options.bundle_hash =
-            Some(HashDigest::new(HashAlgorithm::Sha256, Arc::<[u8]>::from([0; 32])).unwrap());
+        options.bundle_hash = Some(HashDigest::new(HashAlgorithm::Sha256, &[0; 32]).unwrap());
         overrides.push(options);
 
         let mut options = secure_options();

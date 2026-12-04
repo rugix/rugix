@@ -32,7 +32,7 @@ use reader::expect_start;
 use reader::read_into_vec;
 use reportify::Report;
 use reportify::ResultExt;
-use rugix_fs::fsutils::AtomicFile;
+use rugix_fs::fsutils::atomic_file;
 use si_crypto_hashes::HashDigest;
 
 use crate::format::Bytes;
@@ -90,7 +90,7 @@ impl BundleError {
     }
 
     /// Create a report of this kind with the given message.
-    pub(crate) fn report(self, message: impl reportify::IntoMessage) -> Report<BundleError> {
+    pub(crate) fn report(self, message: impl reportify::IntoText) -> Report<BundleError> {
         Report::new(self).message(message)
     }
 }
@@ -192,7 +192,7 @@ pub fn add_bundle_signature(bundle: &Path, signature: Vec<u8>, out: &Path) -> Bu
     signatures.cms_signatures.push(Bytes { raw: signature });
     validate_signatures(&signatures)?;
     let signature_bytes = format::encode::to_vec(&signatures, format::tags::SIGNATURES);
-    if signature_bytes.len() as u64 > SIGNATURES_SIZE_LIMIT.raw {
+    if signature_bytes.len() as u64 > SIGNATURES_SIZE_LIMIT.get() {
         return Err(BundleError::Limit.report("signature section exceeds the 256 KiB size limit"));
     }
     atomic_output(out, |bundle_file| {
@@ -221,7 +221,7 @@ pub(crate) fn atomic_output<T>(
     dst: &Path,
     write: impl FnOnce(&mut dyn Write) -> BundleResult<T>,
 ) -> BundleResult<T> {
-    let mut file = AtomicFile::create(dst).whatever("unable to create temporary bundle file")?;
+    let mut file = atomic_file(dst).whatever("unable to create temporary bundle file")?;
     let result = {
         let mut writer = BufWriter::new(&mut file);
         let result = write(&mut writer)?;

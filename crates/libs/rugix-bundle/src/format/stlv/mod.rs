@@ -98,7 +98,7 @@
 //! else {
 //!     panic!("segment should contain a value");
 //! };
-//! let mut value_buffer = vec![0; length.raw as usize];
+//! let mut value_buffer = vec![0; length.get() as usize];
 //! source.read_exact(&mut value_buffer);
 //! assert_eq!(value_buffer, value.as_bytes());
 //! assert_eq!(
@@ -284,8 +284,8 @@ impl AtomHead {
         let mut size = TAG_SIZE as u64;
         size += 1;
         match self {
-            AtomHead::Value { length, .. } if length.raw >= 127 => {
-                size += compute_varint_size(length.raw - 127) as u64;
+            AtomHead::Value { length, .. } if length.get() >= 127 => {
+                size += compute_varint_size(length.get() - 127) as u64;
             }
             _ => { /* nothing to do */ }
         }
@@ -294,10 +294,10 @@ impl AtomHead {
 
     /// Compute the size of the entire atom in bytes.
     pub const fn atom_size(self) -> NumBytes {
-        let mut size = self.head_size().raw;
+        let mut size = self.head_size().get();
         match self {
             AtomHead::Value { length, .. } => {
-                size += length.raw;
+                size += length.get();
             }
             _ => { /* nothing to do */ }
         }
@@ -312,9 +312,9 @@ pub fn write_atom_head(writer: &mut dyn Write, head: AtomHead) -> io::Result<()>
     match head {
         AtomHead::Value { tag, length } => {
             write_tag(writer, tag)?;
-            write_byte(writer, IS_VALUE_MASK | (length.raw.min(127) as u8))?;
-            if length >= 127 {
-                write_varint(writer, length.raw - 127)?;
+            write_byte(writer, IS_VALUE_MASK | (length.get().min(127) as u8))?;
+            if length >= NumBytes::new(127) {
+                write_varint(writer, length.get() - 127)?;
             }
         }
         AtomHead::Start { tag } => {
@@ -433,7 +433,7 @@ pub fn pretty_print(
             AtomHead::Value { tag, length } => {
                 const MAX_LENGTH: NumBytes = NumBytes::new(64);
                 // Size is at most 64 and should fit into usize.
-                let buffer = &mut [0; 64][..length.min(MAX_LENGTH).raw as usize];
+                let buffer = &mut [0; 64][..length.min(MAX_LENGTH).get() as usize];
                 source.read_exact(buffer)?;
                 if length > MAX_LENGTH {
                     source.skip(length - MAX_LENGTH)?;
@@ -449,7 +449,7 @@ pub fn pretty_print(
                     style(DisplayBytes {
                         bytes: buffer,
                         limit: 64,
-                        truncated: length > 64,
+                        truncated: length > NumBytes::new(64),
                     })
                     .force_styling(colors)
                     .black()

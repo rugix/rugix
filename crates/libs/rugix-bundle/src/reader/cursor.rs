@@ -34,7 +34,9 @@ impl Cursor {
             BundleSource::StreamSource(reader) => (None, Some(BufReader::new(reader))),
             BundleSource::RangeSource(source) => (Some(source), None),
         };
-        let total_bytes = range_source.as_ref().map(|source| source.size().into());
+        let total_bytes = range_source
+            .as_ref()
+            .map(|source| NumBytes::new(source.size()));
         Self {
             range_source,
             reader,
@@ -52,7 +54,7 @@ impl Cursor {
 
     pub(crate) fn progress(&self) -> BundleProgress {
         BundleProgress {
-            bytes_read: self.position.into(),
+            bytes_read: NumBytes::new(self.position),
             bytes_total: self.total_bytes,
         }
     }
@@ -66,12 +68,12 @@ impl Cursor {
         let remaining = position
             .checked_sub(self.position)
             .ok_or_else(|| reportify::whatever!("bundle parser cannot move backwards"))?;
-        self.skip(remaining.into())
+        self.skip(NumBytes::new(remaining))
     }
 
     /// Keep prefetching sequential payload data across bounded ranges.
     pub(crate) fn hint_sequential_bytes(&mut self, length: NumBytes) {
-        self.sequential_bytes = length.raw;
+        self.sequential_bytes = length.get();
     }
 }
 
@@ -109,7 +111,7 @@ impl StlvRead for Cursor {
         if let Some(source) = &self.range_source {
             let position = self
                 .position
-                .checked_add(length.raw)
+                .checked_add(length.get())
                 .ok_or_else(|| reportify::whatever!("bundle cursor position overflow"))?;
             if position > source.size() {
                 bail!("skip exceeds bundle size");
@@ -119,7 +121,7 @@ impl StlvRead for Cursor {
             self.sequential_bytes = 0;
             return Ok(());
         }
-        let mut remaining = length.raw;
+        let mut remaining = length.get();
         let mut buffer = [0; 8192];
         while remaining > 0 {
             let chunk = remaining.min(buffer.len() as u64) as usize;

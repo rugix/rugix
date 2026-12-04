@@ -21,10 +21,10 @@ impl DownloadStats {
     }
 
     pub fn download_ratio(&self) -> f64 {
-        if self.total_bytes.raw == 0 {
+        if self.total_bytes.is_zero() {
             return 0.0;
         }
-        self.bytes_read.raw as f64 / self.total_bytes.raw as f64
+        self.bytes_read.get() as f64 / self.total_bytes.get() as f64
     }
 }
 
@@ -71,8 +71,8 @@ impl Counters {
         let total =
             total.unwrap_or_else(|| coverage.last_key_value().map(|(_, end)| *end).unwrap_or(0));
         DownloadStats {
-            bytes_read: self.bytes_read.load(Ordering::Relaxed).into(),
-            total_bytes: total.into(),
+            bytes_read: NumBytes::new(self.bytes_read.load(Ordering::Relaxed)),
+            total_bytes: NumBytes::new(total),
         }
     }
 }

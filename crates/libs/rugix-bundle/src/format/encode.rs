@@ -47,7 +47,7 @@ impl Encode for bool {
 
 impl Encode for NumBytes {
     fn encode(&self, writer: &mut dyn Write, tag: Tag) -> io::Result<()> {
-        self.raw.encode(writer, tag)
+        self.get().encode(writer, tag)
     }
 }
 

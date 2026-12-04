@@ -17,9 +17,6 @@ use std::time::Instant;
 use console::Term;
 use style::Style;
 use style::Styled;
-use tracing::level_filters::LevelFilter;
-use tracing_subscriber::EnvFilter;
-use tracing_subscriber::fmt::MakeWriter;
 
 use crate::rate_limiter::RateLimiter;
 
@@ -31,12 +28,11 @@ pub mod widgets;
 mod rate_limiter;
 
 /// Helper for initializing the CLI.
+///
+/// Logging is set up separately with `si-observability`, writing through
+/// [`StderrWriter`] so that log lines do not garble the status area.
 #[derive(Debug)]
 pub struct CliBuilder {
-    /// Init [`tracing`] by registering a subscriber.
-    init_tracing: bool,
-    /// Maximum verbosity accepted by the tracing subscriber.
-    max_log_level: Option<LevelFilter>,
     /// Start a background thread redrawing the status area periodically.
     start_drawing_thread: bool,
     /// Period for redrawing the status area.
@@ -47,42 +43,13 @@ impl CliBuilder {
     /// Create a new [`Initializer`] with default settings.
     pub fn new() -> Self {
         Self {
-            init_tracing: true,
-            max_log_level: None,
             start_drawing_thread: true,
             drawing_period: Duration::from_millis(100),
         }
     }
 
-    /// Limit the maximum verbosity accepted by the tracing subscriber.
-    pub fn with_max_log_level(&mut self, level: LevelFilter) -> &mut Self {
-        self.max_log_level = Some(level);
-        self
-    }
-
     /// Initialize the CLI.
     pub fn init(self) {
-        if self.init_tracing {
-            let format = tracing_subscriber::fmt::format()
-                .without_time()
-                .with_target(false)
-                .compact();
-            let subscriber = tracing_subscriber::fmt()
-                .with_writer(StderrWriter::new())
-                .with_ansi(Term::stderr().is_term())
-                .event_format(format)
-                .with_env_filter(
-                    EnvFilter::builder()
-                        .with_default_directive(LevelFilter::INFO.into())
-                        .with_env_var("RUGIX_LOG")
-                        .from_env_lossy(),
-                );
-            if let Some(level) = self.max_log_level {
-                subscriber.with_max_level(level).init();
-            } else {
-                subscriber.init();
-            }
-        }
         // Without a terminal, the status area is never drawn, so there is nothing to redraw.
         if self.start_drawing_thread && TERMINAL.is_attended() {
             std::thread::spawn(move || {
@@ -680,7 +647,11 @@ impl VisualWidth {
 
 impl_dimension_traits!(VisualWidth);
 
-/// Writer for writing to the standard error output.
+/// Writer for writing to the standard error output, which hides the status area while
+/// writing.
+///
+/// Pass `StderrWriter::new` to `si_observability::Initializer::stderr_writer`, so that
+/// log lines do not garble the status area.
 pub struct StderrWriter(());
 
 impl StderrWriter {
@@ -697,14 +668,6 @@ impl io::Write for StderrWriter {
 
     fn flush(&mut self) -> io::Result<()> {
         io::stderr().flush()
-    }
-}
-
-impl<'writer> MakeWriter<'writer> for StderrWriter {
-    type Writer = Self;
-
-    fn make_writer(&'writer self) -> Self::Writer {
-        StderrWriter::new()
     }
 }
 

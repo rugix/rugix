@@ -46,7 +46,7 @@ pub(crate) fn parse_max_range_size(value: &str) -> Result<NonZeroUsize, String> 
     let bytes = value
         .parse::<NumBytes>()
         .map_err(|error| error.to_string())?;
-    let size = usize::try_from(bytes.raw)
+    let size = usize::try_from(bytes.get())
         .ok()
         .and_then(NonZeroUsize::new)
         .filter(|size| size.get() <= isize::MAX as usize)

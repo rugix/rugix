@@ -12,10 +12,13 @@ publish = false
 [dependencies]
 nix.workspace = true
 reportify.workspace = true
-tempfile.workspace = true
+si-fs.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 xscript.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

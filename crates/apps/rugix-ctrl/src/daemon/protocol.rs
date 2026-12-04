@@ -50,6 +50,10 @@ pub(crate) trait DaemonOperation: Operation {
 /// Operations understood by this daemon protocol version.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "operation", content = "parameters", rename_all = "kebab-case")]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a connection carries a single request, so its size does not matter"
+)]
 pub(crate) enum Request {
     QueryInfo,
     InstallBundle(InstallBundle),

@@ -154,8 +154,8 @@ impl ObjectWriter {
     /// Record the pending bytes of the stream as a chunk.
     fn add_pending_chunk(&mut self) -> StoreResult<()> {
         let data = std::mem::take(&mut self.pending);
-        let hash = self.algorithm.hash::<Box<[u8]>>(&data);
-        self.add_chunk(hash.raw(), &data, None)
+        let hash = self.algorithm.hash(&data);
+        self.add_chunk(hash.as_bytes(), &data, None)
     }
 
     /// Record a chunk of the content and stage it unless the store has it already.
@@ -165,7 +165,7 @@ impl ObjectWriter {
         data: &[u8],
         compressed: Option<(CompressionFormat, &[u8])>,
     ) -> StoreResult<()> {
-        if data.len() as u64 > self.chunk_size_limit.raw {
+        if data.len() as u64 > self.chunk_size_limit.get() {
             bail!(
                 "chunk of {} bytes exceeds the {} limit",
                 data.len(),
@@ -285,9 +285,9 @@ impl PayloadTarget for &mut ObjectWriter {
         buffer: &mut Vec<u8>,
     ) -> BundleResult<()> {
         *buffer = self
-            .read_chunk_at(offset.raw)
+            .read_chunk_at(offset.get())
             .whatever("unable to read block from store")?;
-        if buffer.len() as u64 != size.raw {
+        if buffer.len() as u64 != size.get() {
             bail!("stored block at offset {offset} has an unexpected size");
         }
         Ok(())

@@ -89,11 +89,13 @@ fn init() -> SystemResult<()> {
     unsafe { std::env::set_var("PATH", &path) };
     let quiet_result = kernel_cmdline::init_quiet();
     let quiet_enabled = quiet_result.as_ref().copied().unwrap_or(false);
-    let mut cli = rugix_cli::CliBuilder::new();
+    let mut logging =
+        si_observability::Initializer::new("RUGIX").stderr_writer(rugix_cli::StderrWriter::new);
     if quiet_enabled {
-        cli.with_max_log_level(tracing::level_filters::LevelFilter::ERROR);
+        logging = logging.stderr_level(tracing::level_filters::LevelFilter::ERROR);
     }
-    cli.init();
+    let _logging = logging.init();
+    rugix_cli::CliBuilder::new().init();
     if let Err(error) = quiet_result {
         warn!(error = ?error, "failed to read Rugix init options from kernel cmdline");
     }
