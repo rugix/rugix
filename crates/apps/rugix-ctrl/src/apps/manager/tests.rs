@@ -1,7 +1,5 @@
-//! Tests of the app manager.
-//!
-//! They exercise the manager across its topic modules, so they live in their own module
-//! instead of at the end of one of them.
+// Tests of the app manager. They exercise the manager across its topic modules, so they
+// live in their own module instead of at the end of one of them.
 
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;

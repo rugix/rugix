@@ -883,27 +883,6 @@ fn select_deferred_target<'a>(
     legacy_spare.ok_or_else(|| reportify::whatever!("unable to determine legacy spare target"))
 }
 
-#[cfg(test)]
-mod deferred_reboot_tests {
-    use super::select_deferred_target;
-
-    #[test]
-    fn recorded_and_legacy_deferred_targets_are_resolved_safely() {
-        let groups = ["a", "b"];
-        assert_eq!(
-            select_deferred_target(Some("b"), &groups, None).unwrap(),
-            "b"
-        );
-        assert_eq!(
-            select_deferred_target(None, &groups, Some("b")).unwrap(),
-            "b"
-        );
-        assert!(select_deferred_target(Some("missing"), &groups, None).is_err());
-        assert!(select_deferred_target(None, &["a", "b", "c"], Some("b")).is_err());
-        assert!(select_deferred_target(None, &["a"], None).is_err());
-    }
-}
-
 fn log_ignored_error<T, E>(result: Result<T, E>, context: &'static str) -> Option<T>
 where
     E: std::fmt::Debug,
@@ -935,6 +914,7 @@ fn default_search_path(path: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::data_mount_error_policy;
+    use super::select_deferred_target;
     use super::validated_profile_name;
     use super::validated_state_path;
 
@@ -970,5 +950,21 @@ mod tests {
             data_mount_error_policy(Err("mount failed"), true),
             Err("mount failed")
         );
+    }
+
+    #[test]
+    fn recorded_and_legacy_deferred_targets_are_resolved_safely() {
+        let groups = ["a", "b"];
+        assert_eq!(
+            select_deferred_target(Some("b"), &groups, None).unwrap(),
+            "b"
+        );
+        assert_eq!(
+            select_deferred_target(None, &groups, Some("b")).unwrap(),
+            "b"
+        );
+        assert!(select_deferred_target(Some("missing"), &groups, None).is_err());
+        assert!(select_deferred_target(None, &["a", "b", "c"], Some("b")).is_err());
+        assert!(select_deferred_target(None, &["a"], None).is_err());
     }
 }

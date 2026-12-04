@@ -1,4 +1,9 @@
-//! Definition of the command line interface (CLI).
+//! Command line interface of Rugix Ctrl.
+//!
+//! Commands that the daemon serves run as [operations](crate::operations), locally when
+//! privileged and otherwise through the daemon. Commands that only root may run and
+//! that the daemon does not serve, such as managing slots, the boot flow, the state
+//! overlay, and wiping the data partition, call the system directly.
 
 use clap::Parser;
 use reportify::ResultExt;

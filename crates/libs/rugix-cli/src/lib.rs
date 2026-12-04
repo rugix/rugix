@@ -1,7 +1,12 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
-//! Common functionality for Rugix's various CLIs.
+//! Terminal output of Rugix's command line tools.
+//!
+//! A status area at the bottom of the terminal shows progress, such as
+//! [`widgets::ProgressBar`], while log lines written through [`StderrWriter`] scroll
+//! above it. [`json`] prints machine-readable output, and [`style`] styles text for the
+//! terminal.
 
 use std::fmt;
 use std::fmt::Write as _;
