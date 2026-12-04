@@ -1,6 +1,7 @@
 //! Boot flows for atomic system updates.
 
 use std::fmt::Debug;
+use std::sync::Arc;
 
 use custom::CustomBootFlow;
 use reportify::Report;
@@ -8,12 +9,11 @@ use reportify::ResultExt;
 use reportify::bail;
 
 use super::ConfigPartition;
-use super::System;
-use super::boot_groups::BootGroupIdx;
-use super::boot_groups::BootGroups;
+use super::boot_groups::BootGroup;
+use super::root::SystemRoot;
 
 use self::grub_efi::GrubEfi;
-use self::rugix::rugix_boot_flow;
+use self::rugix::RugixBootFlow;
 use self::tryboot::RpiTryboot;
 use self::uboot::RpiUboot;
 use self::uboot::Uboot;
@@ -41,7 +41,10 @@ reportify::new_whatever_type! {
 pub type BootFlowResult<T> = Result<T, Report<BootFlowError>>;
 
 /// Implementation of a boot flow.
-pub trait BootFlow: Debug {
+///
+/// A boot flow receives everything it needs from the system when it is created, see
+/// [`BootFlowContext`].
+pub trait BootFlow: Debug + Send + Sync {
     /// Whether a boot flow is configured for the system.
     fn is_configured(&self) -> bool {
         true
@@ -55,12 +58,24 @@ pub trait BootFlow: Debug {
         BootFlowCapabilities::default()
     }
 
+    /// Boot group that the running system booted from, if the boot flow knows it.
+    ///
+    /// Unlike [`default_boot_group`](Self::default_boot_group), which reflects what
+    /// boots *next time* and can change at runtime, this reflects what booted *this
+    /// time*. Returns `None` to fall back to matching block devices.
+    fn active_boot_group(&self) -> BootFlowResult<Option<BootGroup>> {
+        Ok(None)
+    }
+
+    /// Boot group that boots next unless a trial is scheduled.
+    fn default_boot_group(&self) -> BootFlowResult<BootGroup>;
+
     /// Set the boot group to try on the next boot.
     ///
-    /// If booting fails, the bootloader should fallback to the previous default.
+    /// If booting fails, the bootloader should fall back to the previous default.
     ///
     /// Note that this function may change the default boot group.
-    fn set_try_next(&self, system: &System, group: BootGroupIdx) -> BootFlowResult<()>;
+    fn set_try_next(&self, group: &BootGroup) -> BootFlowResult<()>;
 
     /// Cancel a trial that [`set_try_next`](Self::set_try_next) scheduled, so that the
     /// next boot uses the default boot group again.
@@ -70,59 +85,53 @@ pub trait BootFlow: Debug {
     /// does nothing. That suffices for boot flows whose trial makes the tried group the
     /// default, as with RAUC, because Rugix Ctrl refuses to install an update until
     /// the running group is the default again.
-    #[allow(unused_variables)]
-    fn cancel_try_next(&self, system: &System) -> BootFlowResult<()> {
+    fn cancel_try_next(&self) -> BootFlowResult<()> {
         Ok(())
     }
 
-    /// Get the default boot group.
-    fn get_default(&self, system: &System) -> BootFlowResult<BootGroupIdx>;
-
     /// Make the active boot group the default.
-    fn commit(&self, system: &System) -> BootFlowResult<()>;
+    fn commit(&self, active: &BootGroup) -> BootFlowResult<()>;
 
     /// Called prior to installing an update to the given boot group.
     #[allow(unused_variables)]
-    fn pre_install(&self, system: &System, group: BootGroupIdx) -> BootFlowResult<()> {
+    fn pre_install(&self, group: &BootGroup) -> BootFlowResult<()> {
         Ok(())
     }
 
     /// Called after installing an update to the given boot group.
     #[allow(unused_variables)]
-    fn post_install(&self, system: &System, group: BootGroupIdx) -> BootFlowResult<()> {
+    fn post_install(&self, group: &BootGroup) -> BootFlowResult<()> {
         Ok(())
     }
 
     /// Called to mark the given boot group as *good*.
     #[allow(unused_variables)]
-    fn mark_good(&self, system: &System, group: BootGroupIdx) -> BootFlowResult<()> {
+    fn mark_good(&self, group: &BootGroup) -> BootFlowResult<()> {
         Ok(())
     }
 
-    /// Called to mark the given boot group as *bad*.
+    /// Called to mark the given boot group as *bad*, given the active boot group.
     #[allow(unused_variables)]
-    fn mark_bad(&self, system: &System, group: BootGroupIdx) -> BootFlowResult<()> {
+    fn mark_bad(&self, group: &BootGroup, active: Option<&BootGroup>) -> BootFlowResult<()> {
         Ok(())
-    }
-
-    /// Determine which boot group is currently running.
-    ///
-    /// Unlike [`get_default`](Self::get_default) (which reflects what will boot *next
-    /// time* and can change at runtime), this reflects what actually booted *this time*.
-    ///
-    /// Returns `None` to fall back to block device matching.
-    #[allow(unused_variables)]
-    fn get_active(&self, boot_entries: &BootGroups) -> BootFlowResult<Option<BootGroupIdx>> {
-        Ok(None)
     }
 
     /// Reboot the system.
     ///
     /// The default implementation performs a software-level Linux reboot.
-    #[allow(unused_variables)]
-    fn reboot(&self, system: &System) -> BootFlowResult<()> {
+    fn reboot(&self) -> BootFlowResult<()> {
         crate::system::process::reboot().whatever("unable to reboot system")
     }
+}
+
+/// What boot flows may use of the system, given to them when they are created.
+pub struct BootFlowContext<'s> {
+    /// Boot groups of the system, with their slots.
+    pub boot_groups: &'s [BootGroup],
+    /// Config partition, shared with the system, so that both count its writers.
+    pub config_partition: Option<Arc<ConfigPartition>>,
+    /// Disk of the running system, which boot flows use to name its partitions.
+    pub root: Option<Arc<SystemRoot>>,
 }
 
 /// Placeholder used on systems without atomic system updates.
@@ -138,81 +147,75 @@ impl BootFlow for NoBootFlow {
         "none"
     }
 
-    fn set_try_next(&self, _system: &System, _group: BootGroupIdx) -> BootFlowResult<()> {
+    fn default_boot_group(&self) -> BootFlowResult<BootGroup> {
         bail!("no boot flow is configured")
     }
 
-    fn get_default(&self, _system: &System) -> BootFlowResult<BootGroupIdx> {
+    fn set_try_next(&self, _group: &BootGroup) -> BootFlowResult<()> {
         bail!("no boot flow is configured")
     }
 
-    fn commit(&self, _system: &System) -> BootFlowResult<()> {
+    fn commit(&self, _active: &BootGroup) -> BootFlowResult<()> {
         bail!("no boot flow is configured")
     }
 }
 
 pub fn from_config(
     config: Option<&BootFlowConfig>,
-    config_partition: Option<&ConfigPartition>,
-    boot_entries: &BootGroups,
+    context: BootFlowContext<'_>,
 ) -> BootFlowResult<Box<dyn BootFlow>> {
     if let Some(config) = config {
         return Ok(match config {
             BootFlowConfig::RpiTryboot(config) => Box::new(RpiTryboot {
-                inner: rugix_boot_flow(boot_entries)?,
+                inner: RugixBootFlow::new(&context)?,
                 overwrite_init: config.overwrite_init.unwrap_or(true),
             }),
             BootFlowConfig::RpiUboot(config) => Box::new(RpiUboot {
-                inner: rugix_boot_flow(boot_entries)?,
+                inner: RugixBootFlow::new(&context)?,
                 overwrite_init: config.overwrite_init.unwrap_or(true),
             }),
             BootFlowConfig::Uboot => Box::new(Uboot {
-                inner: rugix_boot_flow(boot_entries)?,
+                inner: RugixBootFlow::new(&context)?,
             }),
             BootFlowConfig::Grub(config) => Box::new(GrubEfi {
-                inner: rugix_boot_flow(boot_entries)?,
+                inner: RugixBootFlow::new(&context)?,
                 overwrite_init: config.overwrite_init.unwrap_or(true),
             }),
             BootFlowConfig::SystemdBoot(config) => Box::new(systemd_boot::SystemdBootFlow::new(
-                boot_entries,
+                context.boot_groups,
                 &config.entries,
             )?),
             BootFlowConfig::Custom(custom_boot_flow_config) => Box::new(CustomBootFlow {
                 controller: custom_boot_flow_config.controller.clone().into(),
+                boot_groups: context.boot_groups.to_vec(),
             }),
-            BootFlowConfig::MenderGrub(config) => Box::new(MenderGrub::new(boot_entries, config)?),
-            BootFlowConfig::MenderUboot(config) => {
-                Box::new(MenderUboot::new(boot_entries, config)?)
+            BootFlowConfig::MenderGrub(config) => Box::new(MenderGrub::new(&context, config)?),
+            BootFlowConfig::MenderUboot(config) => Box::new(MenderUboot::new(&context, config)?),
+            BootFlowConfig::RaucUboot(config) => {
+                Box::new(RaucUboot::new(context.boot_groups, config)?)
             }
-            BootFlowConfig::RaucUboot(config) => Box::new(RaucUboot::new(boot_entries, config)?),
-            BootFlowConfig::RaucGrub(config) => Box::new(RaucGrub::new(boot_entries, config)?),
+            BootFlowConfig::RaucGrub(config) => {
+                Box::new(RaucGrub::new(context.boot_groups, config)?)
+            }
         });
     }
-    let Some(config_partition) = config_partition else {
+    let Some(config_partition) = &context.config_partition else {
         return Ok(Box::new(NoBootFlow));
     };
-    if config_partition.path().join("autoboot.txt").exists() {
+    let path = config_partition.path();
+    if path.join("autoboot.txt").exists() {
         Ok(Box::new(RpiTryboot {
-            inner: rugix_boot_flow(boot_entries)?,
+            inner: RugixBootFlow::new(&context)?,
             overwrite_init: true,
         }))
-    } else if config_partition
-        .path()
-        .join("bootpart.default.env")
-        .exists()
-    {
+    } else if path.join("bootpart.default.env").exists() {
         Ok(Box::new(RpiUboot {
-            inner: rugix_boot_flow(boot_entries)?,
+            inner: RugixBootFlow::new(&context)?,
             overwrite_init: true,
         }))
-    } else if config_partition
-        .path()
-        .join("rugpi/primary.grubenv")
-        .exists()
-        && config_partition.path().join("EFI").is_dir()
-    {
+    } else if path.join("rugpi/primary.grubenv").exists() && path.join("EFI").is_dir() {
         Ok(Box::new(GrubEfi {
-            inner: rugix_boot_flow(boot_entries)?,
+            inner: RugixBootFlow::new(&context)?,
             overwrite_init: true,
         }))
     } else {
@@ -229,87 +232,76 @@ mod tests {
     use rugix_disk::PartitionType;
     use rugix_disk::gpt::Guid;
 
+    use std::sync::Arc;
+
+    use super::BootFlowContext;
     use super::from_config;
+    use super::rugix::RugixBootFlow;
+    use super::rugix::Side;
     use super::rugix::partition_root;
-    use super::rugix::rugix_boot_flow;
-    use super::rugix::rugix_boot_partition;
-    use super::rugix::rugix_group_from_boot_partition;
-    use super::rugix::rugix_should_set_spare;
     use crate::schema::system::BootFlowConfig;
-    use crate::schema::system::BootGroupConfig;
-    use crate::schema::system::FileSlotConfig;
     use crate::schema::system::PartitionConfig;
     use crate::schema::system::RpiBootFlowConfig;
-    use crate::schema::system::SlotConfig;
     use crate::system::ConfigPartition;
-    use crate::system::boot_groups::BootGroups;
-    use crate::system::slots::SystemSlots;
+    use crate::system::System;
+    use crate::system::test_system;
 
-    fn test_groups(count: usize) -> (SystemSlots, BootGroups) {
-        let slot_config = (0..count)
-            .map(|index| {
-                (
-                    format!("system-{index}"),
-                    SlotConfig::File(FileSlotConfig {
-                        path: format!("/tmp/system-{index}").into(),
-                        immutable: Some(true),
-                    }),
-                )
-            })
-            .map(|(key, value)| (sidex::types::Str::from(key), value))
-            .collect::<sidex::types::Map<_, _>>();
-        let slots = SystemSlots::from_config(None, Some(&slot_config)).unwrap();
-        let group_config = (0..count)
-            .map(|index| {
-                (
-                    format!("group-{index}"),
-                    BootGroupConfig {
-                        slots: [("system".to_owned(), format!("system-{index}"))]
-                            .into_iter()
-                            .map(|(key, value)| (key.into(), value.into()))
-                            .collect(),
-                    },
-                )
-            })
-            .map(|(key, value)| (sidex::types::Str::from(key), value))
-            .collect::<sidex::types::Map<_, _>>();
-        let groups = BootGroups::from_config(&slots, Some(&group_config)).unwrap();
-        (slots, groups)
+    /// System with the given number of boot groups, each with a system slot.
+    fn test_groups(count: usize) -> System {
+        let mut config = String::new();
+        for index in 0..count {
+            config.push_str(&format!(
+                "[slots.system-{index}]\ntype = \"file\"\npath = \"/tmp/system-{index}\"\n\
+                 [boot-groups.group-{index}]\nslots = {{ system = \"system-{index}\" }}\n"
+            ));
+        }
+        test_system(&config, None)
+    }
+
+    fn context(system: &System) -> BootFlowContext<'_> {
+        BootFlowContext {
+            boot_groups: system.boot_groups(),
+            config_partition: None,
+            root: None,
+        }
     }
 
     #[test]
     fn rugix_flows_require_exactly_two_groups() {
-        let (_, one) = test_groups(1);
-        let (_, two) = test_groups(2);
-        let (_, three) = test_groups(3);
-        assert!(rugix_boot_flow(&one).is_err());
-        assert!(rugix_boot_flow(&two).is_ok());
-        assert!(rugix_boot_flow(&three).is_err());
+        for (count, valid) in [(1, false), (2, true), (3, false)] {
+            let system = test_groups(count);
+            assert_eq!(RugixBootFlow::new(&context(&system)).is_ok(), valid);
+        }
     }
 
     #[test]
     fn absent_boot_flow_is_not_an_error() {
-        let (_, groups) = test_groups(1);
-        let flow = from_config(None, None, &groups).unwrap();
-        assert!(!flow.is_configured());
+        let system = test_groups(1);
+        assert!(!from_config(None, context(&system)).unwrap().is_configured());
 
         let directory = tempfile::tempdir().unwrap();
         let partition = ConfigPartition::from_config(
             &PartitionConfig::new().with_path(Some(directory.path().display().to_string().into())),
         )
         .unwrap();
-        let flow = from_config(None, Some(&partition), &groups).unwrap();
+        let flow = from_config(
+            None,
+            BootFlowContext {
+                config_partition: Some(Arc::new(partition)),
+                ..context(&system)
+            },
+        )
+        .unwrap();
         assert!(!flow.is_configured());
     }
 
     #[test]
     fn invalid_explicit_boot_flow_is_still_an_error() {
-        let (_, groups) = test_groups(1);
+        let system = test_groups(1);
         assert!(
             from_config(
                 Some(&BootFlowConfig::RpiTryboot(RpiBootFlowConfig::new())),
-                None,
-                &groups
+                context(&system),
             )
             .is_err()
         );
@@ -317,26 +309,28 @@ mod tests {
 
     #[test]
     fn rugix_state_mapping_covers_stable_trial_commit_rollback_and_invalid_states() {
-        let (_, groups) = test_groups(2);
-        let inner = rugix_boot_flow(&groups).unwrap();
-        let mut entries = groups.iter();
-        let a = entries.next().unwrap().0;
-        let b = entries.next().unwrap().0;
+        let system = test_groups(2);
+        let flow = RugixBootFlow::new(&context(&system)).unwrap();
+        let [a, b] = system.boot_groups() else {
+            unreachable!()
+        };
 
-        assert!(!rugix_should_set_spare(&inner, a, a).unwrap());
-        assert!(rugix_should_set_spare(&inner, a, b).unwrap());
-        assert!(!rugix_should_set_spare(&inner, b, b).unwrap());
-        assert!(rugix_should_set_spare(&inner, b, a).unwrap());
-        assert_eq!(rugix_group_from_boot_partition(&inner, "2").unwrap(), a);
-        assert_eq!(rugix_group_from_boot_partition(&inner, "3").unwrap(), b);
-        assert_eq!(rugix_boot_partition(&inner, a).unwrap(), "2");
-        assert_eq!(rugix_boot_partition(&inner, b).unwrap(), "3");
-        assert!(rugix_group_from_boot_partition(&inner, "4").is_err());
+        assert!(!flow.should_set_spare(a, a).unwrap());
+        assert!(flow.should_set_spare(a, b).unwrap());
+        assert!(!flow.should_set_spare(b, b).unwrap());
+        assert!(flow.should_set_spare(b, a).unwrap());
+        assert_eq!(flow.side(a).unwrap(), Side::A);
+        assert_eq!(flow.side(b).unwrap(), Side::B);
+        assert_eq!(flow.group_from_boot_partition("2").unwrap(), *a);
+        assert_eq!(flow.group_from_boot_partition("3").unwrap(), *b);
+        assert_eq!(flow.boot_partition(a).unwrap(), "2");
+        assert_eq!(flow.boot_partition(b).unwrap(), "3");
+        assert!(flow.group_from_boot_partition("4").is_err());
 
-        let (_, three_groups) = test_groups(3);
-        let invalid = three_groups.iter().nth(2).unwrap().0;
-        assert!(rugix_should_set_spare(&inner, a, invalid).is_err());
-        assert!(rugix_boot_partition(&inner, invalid).is_err());
+        let three = test_groups(3);
+        let invalid = &three.boot_groups()[2];
+        assert!(flow.should_set_spare(a, invalid).is_err());
+        assert!(flow.boot_partition(invalid).is_err());
     }
 
     #[test]

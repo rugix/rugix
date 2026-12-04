@@ -32,7 +32,7 @@ use crate::paths::DEFERRED_SPARE_REBOOT_FLAG;
 use crate::payload_db::{self};
 use crate::schema::output::BlockDeviceInfo;
 use crate::system::System;
-use crate::system::boot_groups::BootGroupIdx;
+use crate::system::boot_groups::BootGroup;
 use crate::system::slots::SlotKind;
 
 /// Run a `system` subcommand.
@@ -104,11 +104,11 @@ pub(crate) fn run_unstable(command: &UnstableCommand) -> CtrlResult<()> {
             eprintln!("Root:");
             eprintln!("{:#?}", system.root());
             eprintln!("Slots:");
-            for (_, slot) in system.slots().iter() {
+            for slot in system.slots() {
                 eprintln!("{:#?}", slot)
             }
-            eprintln!("Boot Entries");
-            eprintln!("{:#?}", system.boot_entries());
+            eprintln!("Boot Groups");
+            eprintln!("{:#?}", system.boot_groups());
         }
     };
     Ok(())
@@ -119,7 +119,7 @@ pub(crate) fn run_slots(slots_command: &SlotsCommand) -> CtrlResult<()> {
     match slots_command {
         SlotsCommand::Inspect { slot } => {
             let system = System::initialize()?;
-            let Some((_, slot)) = system.slots().find_by_name(slot) else {
+            let Some(slot) = system.slot(slot) else {
                 bail!("slot {slot} not found")
             };
             let indices = payload_db::get_stored_indices(slot.name())?;
@@ -136,7 +136,7 @@ pub(crate) fn run_slots(slots_command: &SlotsCommand) -> CtrlResult<()> {
             hash_algorithm,
         } => {
             let system = System::initialize()?;
-            let Some((_, slot)) = system.slots().find_by_name(slot) else {
+            let Some(slot) = system.slot(slot) else {
                 bail!("slot {slot} not found")
             };
             match slot.kind() {
@@ -159,7 +159,7 @@ pub(crate) fn run_slots(slots_command: &SlotsCommand) -> CtrlResult<()> {
         }
         SlotsCommand::Verify { slot } => {
             let system = System::initialize()?;
-            let Some((_, slot)) = system.slots().find_by_name(slot) else {
+            let Some(slot) = system.slot(slot) else {
                 bail!("slot {slot} not found")
             };
             let Some(slot_state) = payload_db::get_stored_state(slot.name())? else {
@@ -217,32 +217,22 @@ pub(crate) fn run_boot(cmd: &BootCommand) -> CtrlResult<()> {
     match cmd {
         BootCommand::MarkGood { group } => {
             let system = System::initialize()?;
-            let boot_group = resolve_mark_good_group(
-                system.boot_entries(),
-                system.active_boot_entry(),
-                group.as_deref(),
-            )?;
-            info!(
-                "marking boot group {} as good",
-                system.boot_entries()[boot_group].name()
-            );
+            let boot_group = resolve_mark_good_group(&system, group.as_deref())?;
+            info!("marking boot group {} as good", boot_group.name());
             system
                 .boot_flow()
-                .mark_good(&system, boot_group)
+                .mark_good(boot_group)
                 .whatever("unable to mark boot group as good")?;
         }
         BootCommand::MarkBad { group } => {
             let system = System::initialize()?;
-            let Some((group, _)) = system.boot_entries().find_by_name(group) else {
+            let Some(group) = system.boot_group(group) else {
                 bail!("unable to find boot group {group}")
             };
-            info!(
-                "marking boot group {} as bad",
-                system.boot_entries()[group].name()
-            );
+            info!("marking boot group {} as bad", group.name());
             system
                 .boot_flow()
-                .mark_bad(&system, group)
+                .mark_bad(group, system.active_boot_group())
                 .whatever("unable to mark boot group as bad")?;
         }
     };
@@ -283,7 +273,6 @@ pub(crate) fn run_utils(cmd: &UtilsCommand) -> CtrlResult<()> {
             } else {
                 system
                     .root()
-                    .as_ref()
                     .ok_or_else(|| whatever!("unable to determine the system root device"))?
                     .device
                     .clone()
@@ -313,63 +302,42 @@ pub(crate) fn run_utils(cmd: &UtilsCommand) -> CtrlResult<()> {
     Ok(())
 }
 
-fn resolve_mark_good_group(
-    groups: &crate::system::boot_groups::BootGroups,
-    active: Option<BootGroupIdx>,
+/// Boot group to mark as good: the requested one or, by default, the active one.
+fn resolve_mark_good_group<'s>(
+    system: &'s System,
     requested: Option<&str>,
-) -> CtrlResult<BootGroupIdx> {
-    if let Some(requested) = requested {
-        return groups
-            .find_by_name(requested)
-            .map(|(index, _)| index)
-            .ok_or_else(|| whatever!("unable to find boot group {requested}"));
+) -> CtrlResult<&'s BootGroup> {
+    match requested {
+        Some(requested) => system
+            .boot_group(requested)
+            .ok_or_else(|| whatever!("unable to find boot group {requested}")),
+        None => system.require_active_boot_group(),
     }
-    active.ok_or_else(|| whatever!("unable to determine the active boot group"))
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::schema::system::BootGroupConfig;
-    use crate::schema::system::FileSlotConfig;
-    use crate::schema::system::SlotConfig;
-    use crate::system::boot_groups::BootGroups;
-    use crate::system::slots::SystemSlots;
-
     use super::resolve_mark_good_group;
+    use crate::system::test_system;
 
-    fn file_slots(names: &[&str]) -> SystemSlots {
-        let config = names
-            .iter()
-            .map(|name| {
-                (
-                    (*name).to_owned(),
-                    SlotConfig::File(FileSlotConfig {
-                        path: format!("/tmp/{name}").into(),
-                        immutable: Some(true),
-                    }),
-                )
-            })
-            .map(|(key, value)| (sidex::types::Str::from(key), value))
-            .collect::<sidex::types::Map<_, _>>();
-        SystemSlots::from_config(None, Some(&config)).unwrap()
-    }
+    const CONFIG: &str = r#"
+        [slots.system]
+        type = "file"
+        path = "/tmp/system"
+
+        [boot-groups.a]
+        slots = { system = "system" }
+    "#;
 
     #[test]
     fn mark_good_without_a_known_active_group_returns_a_command_error() {
-        let slots = file_slots(&["system"]);
-        let groups_config = [(
-            "a".to_owned(),
-            BootGroupConfig {
-                slots: sidex::types::Map::new(),
-            },
-        )]
-        .into_iter()
-        .map(|(key, value)| (sidex::types::Str::from(key), value))
-        .collect::<sidex::types::Map<_, _>>();
-        let groups = BootGroups::from_config(&slots, Some(&groups_config)).unwrap();
-
-        let error = resolve_mark_good_group(&groups, None, None).unwrap_err();
+        let system = test_system(CONFIG, None);
+        let error = resolve_mark_good_group(&system, None).unwrap_err();
         assert!(format!("{error:?}").contains("unable to determine the active boot group"));
-        assert!(resolve_mark_good_group(&groups, None, Some("missing")).is_err());
+        assert!(resolve_mark_good_group(&system, Some("missing")).is_err());
+        assert_eq!(
+            resolve_mark_good_group(&system, Some("a")).unwrap().name(),
+            "a"
+        );
     }
 }

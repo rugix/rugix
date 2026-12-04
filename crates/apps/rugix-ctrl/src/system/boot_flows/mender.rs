@@ -27,6 +27,7 @@ Within the environment files, there are three variables:
 
 use std::path::Path;
 use std::str::FromStr;
+use std::sync::Arc;
 
 use hashbrown::HashMap;
 use reportify::ResultExt;
@@ -40,17 +41,19 @@ use tracing::warn;
 use super::fwenv::load_vars;
 use super::fwenv::set_vars;
 use crate::schema::system::MenderBootFlowConfig;
-use crate::system::System;
+use crate::system::ConfigPartition;
 use crate::system::boot_flows::BootFlow;
+use crate::system::boot_flows::BootFlowContext;
 use crate::system::boot_flows::BootFlowResult;
-use crate::system::boot_groups::BootGroupIdx;
-use crate::system::boot_groups::BootGroups;
+use crate::system::boot_groups::BootGroup;
 
 #[derive(Debug)]
 struct MenderBootFlow {
     config: MenderBootFlowConfig,
-    entry_a: BootGroupIdx,
-    entry_b: BootGroupIdx,
+    a: BootGroup,
+    b: BootGroup,
+    /// Config partition, which may hold the GRUB environment.
+    config_partition: Option<Arc<ConfigPartition>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,19 +81,12 @@ impl MenderBootFlow {
 }
 
 fn mender_boot_flow(
-    boot_entries: &BootGroups,
+    context: &BootFlowContext<'_>,
     config: &MenderBootFlowConfig,
 ) -> BootFlowResult<MenderBootFlow> {
-    let mut entries = boot_entries.iter();
-    let Some((entry_a_idx, _)) = entries.next() else {
-        bail!("invalid number of entries");
-    };
-    let Some((entry_b_idx, _)) = entries.next() else {
-        bail!("invalid number of entries");
-    };
-    if entries.next().is_some() {
+    let [a, b] = context.boot_groups else {
         bail!("Mender boot flows require exactly two boot groups");
-    }
+    };
     validate_mender_layout(
         2,
         config.boot_part_a.unwrap_or(2),
@@ -98,8 +94,9 @@ fn mender_boot_flow(
     )?;
     Ok(MenderBootFlow {
         config: config.clone(),
-        entry_a: entry_a_idx,
-        entry_b: entry_b_idx,
+        a: a.clone(),
+        b: b.clone(),
+        config_partition: context.config_partition.clone(),
     })
 }
 
@@ -141,20 +138,115 @@ fn mender_default_group(
     }
 }
 
-fn mender_group_idx(inner: &MenderBootFlow, group: MenderGroup) -> BootGroupIdx {
-    match group {
-        MenderGroup::A => inner.entry_a,
-        MenderGroup::B => inner.entry_b,
+impl MenderBootFlow {
+    fn boot_group(&self, group: MenderGroup) -> BootGroup {
+        match group {
+            MenderGroup::A => self.a.clone(),
+            MenderGroup::B => self.b.clone(),
+        }
     }
-}
 
-fn mender_group(inner: &MenderBootFlow, group: BootGroupIdx) -> BootFlowResult<MenderGroup> {
-    if group == inner.entry_a {
-        Ok(MenderGroup::A)
-    } else if group == inner.entry_b {
-        Ok(MenderGroup::B)
-    } else {
-        bail!("boot group does not belong to the Mender boot flow")
+    fn mender_group(&self, group: &BootGroup) -> BootFlowResult<MenderGroup> {
+        if *group == self.a {
+            Ok(MenderGroup::A)
+        } else if *group == self.b {
+            Ok(MenderGroup::B)
+        } else {
+            bail!("boot group does not belong to the Mender boot flow")
+        }
+    }
+
+    /// Make the config partition writable while the GRUB environment on it is written.
+    fn grub_env_write_guard(
+        &self,
+    ) -> BootFlowResult<Option<crate::system::partitions::ConfigPartitionWriteGuard<'_>>> {
+        self.config_partition
+            .as_deref()
+            .filter(|config| self.boot_root().starts_with(config.path()))
+            .map(|config| config.acquire_write_guard())
+            .transpose()
+            .whatever("unable to make Mender GRUB environment writable")
+    }
+
+    /// Load the Mender GRUB environment from the first usable copy, repairing the other.
+    ///
+    /// A copy is usable if its lock is released and its environment decodes. Callers
+    /// base changes on the returned environment, never on a copy read directly.
+    fn load_grub_env(&self) -> BootFlowResult<GrubEnv> {
+        let boot_root = self.boot_root();
+        let (primary, secondary) = usable_mender_grub_envs(boot_root);
+        let primary_ok = primary.is_some();
+        let secondary_ok = secondary.is_some();
+        let boot_env = match primary.or(secondary) {
+            Some(boot_env) => boot_env,
+            None => {
+                error!("both primary and secondary environment files are corrupted");
+                // Try to load the primary environment anyway.
+                load_env(boot_root.join(MENDER_GRUB_ENV1))
+                    .whatever("unable to load Grub environment")?
+            }
+        };
+        if !primary_ok || !secondary_ok {
+            let _write_guard = self.grub_env_write_guard()?;
+            if !primary_ok
+                && let Err(error) = repair_mender_grub_env(
+                    boot_root,
+                    &boot_env,
+                    MENDER_GRUB_LOCK1,
+                    MENDER_GRUB_LOCK1_SHA256,
+                    MENDER_GRUB_ENV1,
+                )
+            {
+                warn!(?error, "unable to repair primary Mender GRUB environment");
+            }
+            if !secondary_ok
+                && let Err(error) = repair_mender_grub_env(
+                    boot_root,
+                    &boot_env,
+                    MENDER_GRUB_LOCK2,
+                    MENDER_GRUB_LOCK2_SHA256,
+                    MENDER_GRUB_ENV2,
+                )
+            {
+                warn!(?error, "unable to repair secondary Mender GRUB environment");
+            }
+        }
+        Ok(boot_env)
+    }
+
+    /// Default boot group according to the given Mender environment.
+    fn default_boot_group(&self, boot_env: &HashMap<String, String>) -> BootFlowResult<BootGroup> {
+        let Some(mender_boot_part) = boot_env
+            .get("mender_boot_part")
+            .map(|v| v.trim())
+            .and_then(|v| u32::from_str(v).ok())
+        else {
+            bail!("Mender boot partition is not set");
+        };
+        let Some(upgrade_available) = boot_env.get("upgrade_available").map(|v| v.trim()) else {
+            bail!("Update available flag is not set");
+        };
+        let group = mender_default_group(
+            mender_boot_part,
+            upgrade_available == "1",
+            self.boot_part_a(),
+            self.boot_part_b(),
+        )?;
+        Ok(self.boot_group(group))
+    }
+
+    /// Mender environment that boots `group`, as a trial or as the default.
+    fn state_values(
+        &self,
+        group: &BootGroup,
+        trial: bool,
+    ) -> BootFlowResult<Vec<(String, String)>> {
+        Ok(mender_state_values(
+            self.mender_group(group)?,
+            trial,
+            self.boot_part_a(),
+            self.boot_part_b(),
+        ))
     }
 }
 
@@ -250,162 +342,52 @@ fn usable_mender_grub_envs(boot_root: &Path) -> (Option<GrubEnv>, Option<GrubEnv
     )
 }
 
-/// Load the Mender GRUB environment from the first usable copy, repairing the other.
-///
-/// A copy is usable if its lock is released and its environment decodes. Callers base
-/// changes on the returned environment, never on a copy read directly.
-fn mender_load_grub_env(system: &System, boot_root: &Path) -> BootFlowResult<GrubEnv> {
-    let (primary, secondary) = usable_mender_grub_envs(boot_root);
-    let primary_ok = primary.is_some();
-    let secondary_ok = secondary.is_some();
-    let boot_env = match primary.or(secondary) {
-        Some(boot_env) => boot_env,
-        None => {
-            error!("both primary and secondary environment files are corrupted");
-            // Try to load the primary environment anyway.
-            load_env(boot_root.join(MENDER_GRUB_ENV1))
-                .whatever("unable to load Grub environment")?
-        }
-    };
-
-    if !primary_ok || !secondary_ok {
-        let _write_guard = if let Some(config) = system
-            .config_partition()
-            .filter(|config| boot_root.starts_with(config.path()))
-        {
-            Some(
-                config
-                    .acquire_write_guard()
-                    .whatever("unable to make Mender GRUB environment writable")?,
-            )
-        } else {
-            None
-        };
-        if !primary_ok
-            && let Err(error) = repair_mender_grub_env(
-                boot_root,
-                &boot_env,
-                MENDER_GRUB_LOCK1,
-                MENDER_GRUB_LOCK1_SHA256,
-                MENDER_GRUB_ENV1,
-            )
-        {
-            warn!(?error, "unable to repair primary Mender GRUB environment");
-        }
-        if !secondary_ok
-            && let Err(error) = repair_mender_grub_env(
-                boot_root,
-                &boot_env,
-                MENDER_GRUB_LOCK2,
-                MENDER_GRUB_LOCK2_SHA256,
-                MENDER_GRUB_ENV2,
-            )
-        {
-            warn!(?error, "unable to repair secondary Mender GRUB environment");
-        }
-    }
-    Ok(boot_env)
-}
-
 #[derive(Debug)]
 pub struct MenderGrub {
     inner: MenderBootFlow,
 }
 
 impl MenderGrub {
-    pub fn new(boot_entries: &BootGroups, config: &MenderBootFlowConfig) -> BootFlowResult<Self> {
-        let inner = mender_boot_flow(boot_entries, config)?;
+    pub fn new(
+        context: &BootFlowContext<'_>,
+        config: &MenderBootFlowConfig,
+    ) -> BootFlowResult<Self> {
+        let inner = mender_boot_flow(context, config)?;
         Ok(Self { inner })
+    }
+
+    /// Write the Mender environment that boots `group`, as a trial or as the default.
+    fn save(&self, group: &BootGroup, trial: bool) -> BootFlowResult<()> {
+        // Base the change on a usable copy, repairing the other if necessary.
+        let mut boot_env = self.inner.load_grub_env()?;
+        boot_env.extend(self.inner.state_values(group, trial)?);
+        let _write_guard = self.inner.grub_env_write_guard()?;
+        mender_save_grub_env(self.inner.boot_root(), &boot_env)
     }
 }
 
 impl BootFlow for MenderGrub {
-    fn cancel_try_next(&self, system: &crate::system::System) -> super::BootFlowResult<()> {
-        let default = self.get_default(system)?;
-        self.set_try_next(system, default)
-    }
-
     fn name(&self) -> &str {
         "mender-grub"
     }
 
-    fn set_try_next(
-        &self,
-        system: &crate::system::System,
-        group: BootGroupIdx,
-    ) -> super::BootFlowResult<()> {
-        let trial = group != self.get_default(system)?;
-        // Load the boot environment from a usable copy and repair the other if necessary.
-        let mut boot_env = mender_load_grub_env(system, self.inner.boot_root())?;
-        let group = mender_group(&self.inner, group)?;
-        boot_env.extend(mender_state_values(
-            group,
-            trial,
-            self.inner.boot_part_a(),
-            self.inner.boot_part_b(),
-        ));
-        let _write_guard = if let Some(config) = system
-            .config_partition()
-            .filter(|config| self.inner.boot_root().starts_with(config.path()))
-        {
-            Some(
-                config
-                    .acquire_write_guard()
-                    .whatever("unable to make Mender GRUB environment writable")?,
-            )
-        } else {
-            None
-        };
-        mender_save_grub_env(self.inner.boot_root(), &boot_env)?;
-        Ok(())
+    fn default_boot_group(&self) -> BootFlowResult<BootGroup> {
+        let boot_env = self.inner.load_grub_env()?;
+        self.inner
+            .default_boot_group(&boot_env.into_iter().collect())
     }
 
-    fn get_default(&self, system: &crate::system::System) -> super::BootFlowResult<BootGroupIdx> {
-        let boot_env = mender_load_grub_env(system, self.inner.boot_root())?;
-        let Some(mender_boot_part) = boot_env
-            .get("mender_boot_part")
-            .map(|v| v.trim())
-            .and_then(|v| u32::from_str(v).ok())
-        else {
-            bail!("Mender boot partition is not set");
-        };
-        let Some(upgrade_available) = boot_env.get("upgrade_available").map(|v| v.trim()) else {
-            bail!("Update available flag is not set");
-        };
-        let group = mender_default_group(
-            mender_boot_part,
-            upgrade_available == "1",
-            self.inner.boot_part_a(),
-            self.inner.boot_part_b(),
-        )?;
-        Ok(mender_group_idx(&self.inner, group))
+    fn set_try_next(&self, group: &BootGroup) -> BootFlowResult<()> {
+        let trial = *group != self.default_boot_group()?;
+        self.save(group, trial)
     }
 
-    fn commit(&self, system: &crate::system::System) -> super::BootFlowResult<()> {
-        let mut boot_env = mender_load_grub_env(system, self.inner.boot_root())?;
-        let active = system
-            .require_active_boot_entry()
-            .whatever("unable to commit Mender GRUB boot flow")?;
-        boot_env.extend(mender_state_values(
-            mender_group(&self.inner, active)?,
-            false,
-            self.inner.boot_part_a(),
-            self.inner.boot_part_b(),
-        ));
-        let _write_guard = if let Some(config) = system
-            .config_partition()
-            .filter(|config| self.inner.boot_root().starts_with(config.path()))
-        {
-            Some(
-                config
-                    .acquire_write_guard()
-                    .whatever("unable to make Mender GRUB environment writable")?,
-            )
-        } else {
-            None
-        };
-        mender_save_grub_env(self.inner.boot_root(), &boot_env)?;
-        Ok(())
+    fn cancel_try_next(&self) -> BootFlowResult<()> {
+        self.set_try_next(&self.default_boot_group()?)
+    }
+
+    fn commit(&self, active: &BootGroup) -> BootFlowResult<()> {
+        self.save(active, false)
     }
 }
 
@@ -415,75 +397,41 @@ pub struct MenderUboot {
 }
 
 impl MenderUboot {
-    pub fn new(boot_entries: &BootGroups, config: &MenderBootFlowConfig) -> BootFlowResult<Self> {
-        let inner = mender_boot_flow(boot_entries, config)?;
+    pub fn new(
+        context: &BootFlowContext<'_>,
+        config: &MenderBootFlowConfig,
+    ) -> BootFlowResult<Self> {
+        let inner = mender_boot_flow(context, config)?;
         Ok(Self { inner })
     }
 }
 
 impl BootFlow for MenderUboot {
-    fn cancel_try_next(&self, system: &crate::system::System) -> super::BootFlowResult<()> {
-        let default = self.get_default(system)?;
-        self.set_try_next(system, default)
-    }
-
     fn name(&self) -> &str {
         "mender-uboot"
     }
 
-    fn set_try_next(
-        &self,
-        system: &crate::system::System,
-        group: BootGroupIdx,
-    ) -> super::BootFlowResult<()> {
-        let trial = group != self.get_default(system)?;
-        let boot_env = mender_state_values(
-            mender_group(&self.inner, group)?,
-            trial,
-            self.inner.boot_part_a(),
-            self.inner.boot_part_b(),
-        )
-        .into_iter()
-        .collect::<HashMap<_, _>>();
-        set_vars(&boot_env)?;
-        Ok(())
+    fn default_boot_group(&self) -> BootFlowResult<BootGroup> {
+        self.inner.default_boot_group(&load_vars()?)
     }
 
-    fn get_default(&self, _: &crate::system::System) -> super::BootFlowResult<BootGroupIdx> {
-        let boot_env = load_vars()?;
-        let Some(mender_boot_part) = boot_env
-            .get("mender_boot_part")
-            .map(|v| v.trim())
-            .and_then(|v| u32::from_str(v).ok())
-        else {
-            bail!("Mender boot partition is not set");
-        };
-        let Some(upgrade_available) = boot_env.get("upgrade_available").map(|v| v.trim()) else {
-            bail!("Update available flag is not set");
-        };
-        let group = mender_default_group(
-            mender_boot_part,
-            upgrade_available == "1",
-            self.inner.boot_part_a(),
-            self.inner.boot_part_b(),
-        )?;
-        Ok(mender_group_idx(&self.inner, group))
+    fn set_try_next(&self, group: &BootGroup) -> BootFlowResult<()> {
+        let trial = *group != self.default_boot_group()?;
+        set_vars(&self.inner.state_values(group, trial)?.into_iter().collect())
     }
 
-    fn commit(&self, system: &crate::system::System) -> super::BootFlowResult<()> {
-        let active = system
-            .require_active_boot_entry()
-            .whatever("unable to commit Mender U-Boot flow")?;
-        let boot_env = mender_state_values(
-            mender_group(&self.inner, active)?,
-            false,
-            self.inner.boot_part_a(),
-            self.inner.boot_part_b(),
+    fn cancel_try_next(&self) -> BootFlowResult<()> {
+        self.set_try_next(&self.default_boot_group()?)
+    }
+
+    fn commit(&self, active: &BootGroup) -> BootFlowResult<()> {
+        set_vars(
+            &self
+                .inner
+                .state_values(active, false)?
+                .into_iter()
+                .collect(),
         )
-        .into_iter()
-        .collect::<HashMap<_, _>>();
-        set_vars(&boot_env)?;
-        Ok(())
     }
 }
 

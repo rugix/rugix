@@ -129,10 +129,10 @@ fn reboot_system(spare: bool) -> CtrlResult<()> {
     // An install must not change the boot selection or rewrite the spare meanwhile.
     let _update_lock = if spare { Some(lock_update()?) } else { None };
     let system = System::initialize()?;
-    if spare && let Some((spare, _)) = system.spare_entry()? {
+    if spare && let Some(spare) = system.spare_boot_group()? {
         system
             .boot_flow()
-            .set_try_next(&system, spare)
+            .set_try_next(spare)
             .whatever("unable to set next boot group")?;
     }
     system.reboot()

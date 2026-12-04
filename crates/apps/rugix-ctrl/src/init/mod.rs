@@ -228,13 +228,13 @@ fn init(committed: &mut bool) -> CtrlResult<()> {
 
     let system = System::initialize()?;
 
-    let default_boot_entry = log_ignored_error(
-        system.boot_flow().get_default(&system),
-        "unable to determine default boot entry",
+    let default_boot_group = log_ignored_error(
+        system.default_boot_group(),
+        "unable to determine default boot group",
     );
-    let requires_commit = default_boot_entry != system.active_boot_entry();
+    let requires_commit = default_boot_group.as_ref() != system.active_boot_group();
     let current_system_is_committed =
-        default_boot_entry.is_some() && default_boot_entry == system.active_boot_entry();
+        default_boot_group.is_some() && default_boot_group.as_ref() == system.active_boot_group();
     *committed = current_system_is_committed;
 
     let mut required_mount_failed = false;
@@ -593,8 +593,8 @@ fn setup_root_overlay_once(
 
     let (overlay_dir, overlay_root_dir, overlay_work_dir, upper) = match overlay_config {
         OverlayConfig::Persist | OverlayConfig::Discard => {
-            let hot_overlay_state = match system.active_boot_entry() {
-                Some(idx) => overlay_state.join(system.boot_entries()[idx].name()),
+            let hot_overlay_state = match system.active_boot_group() {
+                Some(group) => overlay_state.join(group.name()),
                 None => {
                     warn!("active boot group unknown; using shared overlay state under '_unknown'");
                     overlay_state.join("_unknown")
@@ -926,25 +926,23 @@ fn check_deferred_spare_reboot(system: &System) -> CtrlResult<()> {
         info!("Executing deferred reboot to spare partitions.");
         let recorded_target = read_deferred_reboot_target()?;
         let group_names = system
-            .boot_entries()
+            .boot_groups()
             .iter()
-            .map(|(_, entry)| entry.name())
+            .map(|group| group.name())
             .collect::<Vec<_>>();
         let legacy_spare = if recorded_target.is_none() {
-            system.spare_entry()?.map(|(_, entry)| entry.name())
+            system.spare_boot_group()?.map(|group| group.name())
         } else {
             None
         };
         let target_name =
             select_deferred_target(recorded_target.as_deref(), &group_names, legacy_spare)?;
         let target = system
-            .boot_entries()
-            .find_by_name(target_name)
-            .map(|(idx, _)| idx)
+            .boot_group(target_name)
             .ok_or_else(|| reportify::whatever!("deferred reboot target disappeared"))?;
         system
             .boot_flow()
-            .set_try_next(system, target)
+            .set_try_next(target)
             .whatever("unable to set deferred reboot target")?;
         clear_flag(DEFERRED_SPARE_REBOOT_FLAG)?;
         system.reboot()?;

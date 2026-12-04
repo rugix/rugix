@@ -48,17 +48,14 @@ use crate::payload_db::PayloadState;
 use crate::state::overlay_dir;
 use crate::system::System;
 use crate::system::boot_groups::BootGroup;
-use crate::system::boot_groups::BootGroupIdx;
 use crate::system::slots::Slot;
-use crate::system::slots::SlotIdx;
 use crate::system::slots::SlotKind;
-use crate::system::slots::SystemSlots;
 
 pub(crate) fn install_payloads(
     system: &System,
     config: &crate::schema::config::Config,
     mut bundle_reader: BundleReader,
-    boot_group: Option<&(BootGroupIdx, &BootGroup)>,
+    boot_group: Option<&BootGroup>,
     options: &BundleInstallOptions,
     keep_overlay: bool,
     events: &mut dyn EventSink<BundleInstallEvent>,
@@ -73,24 +70,18 @@ pub(crate) fn install_payloads(
         .load_hooks("update-install")
         .whatever("unable to load `update-install` hooks")?;
     let hook_vars = vars! {
-        RUGIX_BOOT_GROUP = boot_group.map(|group| group.1.name()).unwrap_or(""),
+        RUGIX_BOOT_GROUP = boot_group.map(|group| group.name()).unwrap_or(""),
     };
     let payload_destinations = prepare_system_update(
-        || {
-            preflight_system_payloads(
-                bundle_reader.header(),
-                system.slots(),
-                boot_group.map(|(_, group)| *group),
-            )
-        },
+        || preflight_system_payloads(bundle_reader.header(), system, boot_group),
         || {
             update_hooks
                 .run_hooks("pre-update", hook_vars.clone(), &Default::default())
                 .whatever("error running `pre-update` hooks")
         },
         || {
-            if !keep_overlay && let Some(boot_group) = &boot_group {
-                clear_target_overlay(&overlay_dir(boot_group.1.name()))?;
+            if !keep_overlay && let Some(boot_group) = boot_group {
+                clear_target_overlay(&overlay_dir(boot_group.name()))?;
             }
             Ok(())
         },
@@ -102,18 +93,18 @@ pub(crate) fn install_payloads(
             if writes_slots {
                 system
                     .boot_flow()
-                    .cancel_try_next(system)
+                    .cancel_try_next()
                     .whatever("unable to cancel the scheduled trial boot")?;
                 // A deferred reboot would schedule the trial again at the next boot.
                 clear_flag(DEFERRED_SPARE_REBOOT_FLAG)
                     .whatever("unable to cancel the deferred reboot")?;
             }
             if !bundle_reader.header().is_incremental {
-                let (entry_idx, _) = boot_group
+                let boot_group = boot_group
                     .ok_or_else(|| whatever!("full update requires a target boot group"))?;
                 system
                     .boot_flow()
-                    .pre_install(system, *entry_idx)
+                    .pre_install(boot_group)
                     .whatever("error executing pre-install step")?;
             }
             Ok(())
@@ -173,17 +164,14 @@ pub(crate) fn install_payloads(
             );
         }
         let payload_entry = payload.entry();
-        let destination = payload_destinations
-            .get(payload.idx())
-            .copied()
-            .ok_or_else(|| {
-                whatever!("payload {} is missing from the bundle index", payload.idx())
-            })?;
+        let destination = payload_destinations.get(payload.idx()).ok_or_else(|| {
+            whatever!("payload {} is missing from the bundle index", payload.idx())
+        })?;
         match destination {
-            SystemPayloadDestination::Slot(slot_idx) => {
+            SystemPayloadDestination::Slot(slot) => {
                 install_slot_payload(
                     system,
-                    slot_idx,
+                    slot,
                     payload,
                     compute_missing_block_indices,
                     &mut progress,
@@ -228,16 +216,15 @@ pub(crate) fn install_payloads(
 fn prepare_boot(
     system: &System,
     is_incremental: bool,
-    boot_group: Option<&(BootGroupIdx, &BootGroup)>,
+    boot_group: Option<&BootGroup>,
 ) -> CtrlResult<SystemRebootMode> {
     if is_incremental {
         return Ok(SystemRebootMode::No);
     }
-    let (target, _) =
-        boot_group.ok_or_else(|| whatever!("full update requires a target boot group"))?;
+    let target = boot_group.ok_or_else(|| whatever!("full update requires a target boot group"))?;
     system
         .boot_flow()
-        .post_install(system, *target)
+        .post_install(target)
         .whatever("error executing post-install step")?;
     Ok(SystemRebootMode::Yes)
 }
@@ -245,12 +232,11 @@ fn prepare_boot(
 /// Write a payload to a slot and record the slot's new state.
 fn install_slot_payload<F: FnMut(&BundleProgress)>(
     system: &System,
-    slot_idx: SlotIdx,
+    slot: &Slot,
     payload: PayloadReader<'_>,
     compute_missing_block_indices: bool,
     progress: &mut F,
 ) -> CtrlResult<()> {
-    let slot = &system.slots()[slot_idx];
     info!(
         "installing bundle payload {} to slot {}",
         payload.idx(),
@@ -261,12 +247,7 @@ fn install_slot_payload<F: FnMut(&BundleProgress)>(
         .block_encoding
         .as_ref()
         .map(|block_encoding| {
-            prepare_block_provider(
-                system,
-                slot_idx,
-                block_encoding,
-                compute_missing_block_indices,
-            )
+            prepare_block_provider(system, slot, block_encoding, compute_missing_block_indices)
         })
         .transpose()?;
     let provider = block_provider
@@ -381,7 +362,7 @@ fn find_delta_source<'system>(
     system: &'system System,
     input: &format::DeltaEncodingInput,
 ) -> CtrlResult<&'system Slot> {
-    for (_, slot) in system.slots().iter() {
+    for slot in system.slots() {
         let slot_state = match payload_db::get_stored_state(slot.name()) {
             Ok(Some(slot_state)) => slot_state,
             Ok(None) => continue,
@@ -464,7 +445,7 @@ fn record_slot_state(slot: &Slot, decoded_payload_info: &DecodedPayloadInfo) -> 
 /// Prepare locally indexed and stored blocks for decoding a payload.
 fn prepare_block_provider(
     system: &System,
-    target_slot_idx: SlotIdx,
+    target_slot: &Slot,
     block_encoding: &format::BlockEncoding,
     compute_missing_block_indices: bool,
 ) -> CtrlResult<BlockProvider> {
@@ -472,8 +453,8 @@ fn prepare_block_provider(
         block_encoding.chunker.clone(),
         block_encoding.hash_algorithm,
     );
-    for (source_idx, source_slot) in system.slots().iter() {
-        if source_idx == target_slot_idx {
+    for source_slot in system.slots() {
+        if source_slot == target_slot {
             continue;
         }
         let source_path = match source_slot.kind() {
@@ -552,9 +533,9 @@ fn check_system_update_compatibility(
     require_compatible_components(output, events)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum SystemPayloadDestination {
-    Slot(SlotIdx),
+    Slot(Slot),
     Execute,
 }
 
@@ -568,7 +549,7 @@ enum SystemDelivery<'a> {
 
 fn preflight_system_payloads(
     header: &format::BundleHeader,
-    slots: &SystemSlots,
+    system: &System,
     boot_group: Option<&BootGroup>,
 ) -> CtrlResult<Vec<SystemPayloadDestination>> {
     let deliveries = header
@@ -584,13 +565,13 @@ fn preflight_system_payloads(
             })
         })
         .collect::<Vec<_>>();
-    preflight_system_deliveries(header.is_incremental, &deliveries, slots, boot_group)
+    preflight_system_deliveries(header.is_incremental, &deliveries, system, boot_group)
 }
 
 fn preflight_system_deliveries(
     is_incremental: bool,
     deliveries: &[Option<SystemDelivery<'_>>],
-    slots: &SystemSlots,
+    system: &System,
     boot_group: Option<&BootGroup>,
 ) -> CtrlResult<Vec<SystemPayloadDestination>> {
     if !is_incremental && boot_group.is_none() {
@@ -600,10 +581,11 @@ fn preflight_system_deliveries(
     let mut destinations = Vec::with_capacity(deliveries.len());
     let mut targeted_slots = HashSet::new();
     // Slots with other names can share the storage of an active or targeted slot.
-    let active_storage = slots
+    let active_storage = system
+        .slots()
         .iter()
-        .filter(|(_, slot)| slot.active())
-        .filter_map(|(_, slot)| slot.storage())
+        .filter(|slot| system.is_active(slot))
+        .filter_map(|slot| slot.storage())
         .collect::<Vec<_>>();
     let mut targeted_storage = Vec::new();
     let mut system_payloads = 0usize;
@@ -620,16 +602,15 @@ fn preflight_system_deliveries(
             }
             Some(SystemDelivery::Slot(slot_name)) => *slot_name,
         };
-        let slot_idx = boot_group
-            .and_then(|group| group.get_slot(slot_name))
-            .or_else(|| slots.find_by_name(slot_name).map(|(idx, _)| idx))
+        let slot = boot_group
+            .and_then(|group| group.slot(slot_name))
+            .or_else(|| system.slot(slot_name))
             .ok_or_else(|| {
                 whatever!(
                     "unknown destination slot {:?} for bundle payload {payload_idx}",
                     slot_name
                 )
             })?;
-        let slot = &slots[slot_idx];
         if !slot.is_available() {
             bail!(
                 "destination slot {:?} for bundle payload {payload_idx} is unavailable",
@@ -637,7 +618,7 @@ fn preflight_system_deliveries(
             );
         }
         let storage = slot.storage();
-        if slot.active()
+        if system.is_active(slot)
             || storage
                 .as_ref()
                 .is_some_and(|storage| active_storage.contains(storage))
@@ -647,7 +628,7 @@ fn preflight_system_deliveries(
                 slot.name()
             );
         }
-        if !targeted_slots.insert(slot_idx)
+        if !targeted_slots.insert(slot.clone())
             || storage
                 .as_ref()
                 .is_some_and(|storage| targeted_storage.contains(storage))
@@ -659,7 +640,7 @@ fn preflight_system_deliveries(
         }
         targeted_storage.extend(storage);
         system_payloads += 1;
-        destinations.push(SystemPayloadDestination::Slot(slot_idx));
+        destinations.push(SystemPayloadDestination::Slot(slot.clone()));
     }
 
     if destinations.is_empty() {
@@ -815,7 +796,6 @@ mod tests {
     use std::io;
     use std::path::Path;
 
-    use indexmap::IndexMap;
     use rugix_bundle::reader::BundleReader;
     use rugix_bundle::reader::BundleSource;
     use si_crypto_hashes::HashDigest;
@@ -835,14 +815,7 @@ mod tests {
     use crate::operations::install::BundleInstallOptions;
     use crate::operations::install::SystemRebootMode;
     use crate::schema::config::Config;
-    use crate::schema::system::BlockSlotConfig;
-    use crate::schema::system::BootGroupConfig;
-    use crate::schema::system::FileSlotConfig;
-    use crate::schema::system::SlotConfig;
-    use crate::system::System;
-    use crate::system::boot_flows;
-    use crate::system::boot_groups::BootGroups;
-    use crate::system::slots::SystemSlots;
+    use crate::system::test_system;
 
     struct IgnoreEvents;
 
@@ -894,10 +867,7 @@ mod tests {
         hash: HashDigest,
         allow_missing_index: bool,
     ) -> CtrlResult<SystemRebootMode> {
-        let slots = file_slots(&[]);
-        let groups = BootGroups::from_config(&slots, Some(&sidex::types::Map::new())).unwrap();
-        let boot_flow = boot_flows::from_config(None, None, &groups).unwrap();
-        let system = System::for_boot_flow_test(slots, groups, None, boot_flow);
+        let system = test_system("slots = {}\nboot-groups = {}", None);
         let options = BundleInstallOptions {
             bundle_hash: Some(hash),
             insecure_allow_missing_block_index: allow_missing_index,
@@ -955,21 +925,28 @@ mod tests {
         Some(SystemDelivery::Execute)
     }
 
-    fn file_slots(names: &[&str]) -> SystemSlots {
-        let config = names
-            .iter()
-            .map(|name| {
-                (
-                    (*name).to_owned(),
-                    SlotConfig::File(FileSlotConfig {
-                        path: format!("/tmp/{name}").into(),
-                        immutable: Some(true),
-                    }),
-                )
-            })
-            .map(|(key, value)| (sidex::types::Str::from(key), value))
-            .collect::<sidex::types::Map<_, _>>();
-        SystemSlots::from_config(None, Some(&config)).unwrap()
+    /// Configuration of file slots with the given names and paths, relative to the
+    /// working directory, and of the given boot groups.
+    fn config(slots: &[(&str, &str)], groups: &[(&str, &[(&str, &str)])]) -> String {
+        let mut config = String::new();
+        if slots.is_empty() {
+            config.push_str("slots = {}\n");
+        }
+        if groups.is_empty() {
+            config.push_str("boot-groups = {}\n");
+        }
+        for (name, path) in slots {
+            config.push_str(&format!(
+                "[slots.{name:?}]\ntype = \"file\"\npath = {path:?}\nimmutable = true\n"
+            ));
+        }
+        for (name, aliases) in groups {
+            config.push_str(&format!("[boot-groups.{name:?}.slots]\n"));
+            for (alias, slot) in *aliases {
+                config.push_str(&format!("{alias:?} = {slot:?}\n"));
+            }
+        }
+        config
     }
 
     /// Verifies that computing missing indices is opt-in and limited to full updates.
@@ -985,139 +962,115 @@ mod tests {
 
     #[test]
     fn preflight_resolves_group_aliases_before_installation() {
-        let slots = file_slots(&["system-a", "system-b"]);
-        let mut aliases = IndexMap::new();
-        aliases.insert("system".to_owned(), "system-b".to_owned());
-        let groups_config = [(
-            "b".to_owned(),
-            BootGroupConfig {
-                slots: aliases
-                    .into_iter()
-                    .map(|(key, value)| (key.into(), value.into()))
-                    .collect::<::sidex::types::Map<_, _>>(),
-            },
-        )]
-        .into_iter()
-        .map(|(key, value)| (sidex::types::Str::from(key), value))
-        .collect::<sidex::types::Map<_, _>>();
-        let groups = BootGroups::from_config(&slots, Some(&groups_config)).unwrap();
-        let (_, group) = groups.iter().next().unwrap();
-        let target_idx = slots.find_by_name("system-b").unwrap().0;
-
+        let system = test_system(
+            &config(
+                &[("system-a", "/tmp/system-a"), ("system-b", "/tmp/system-b")],
+                &[("b", &[("system", "system-b")])],
+            ),
+            None,
+        );
+        let group = system.boot_group("b").unwrap();
         assert_eq!(
-            preflight_system_deliveries(false, &[slot_delivery("system")], &slots, Some(group))
+            preflight_system_deliveries(false, &[slot_delivery("system")], &system, Some(group))
                 .unwrap(),
-            vec![SystemPayloadDestination::Slot(target_idx)]
+            vec![SystemPayloadDestination::Slot(
+                system.slot("system-b").unwrap().clone()
+            )]
         );
     }
 
     #[test]
     fn preflight_rejects_unknown_active_and_duplicate_destinations() {
-        let slots = file_slots(&["target"]);
+        let system = test_system(&config(&[("target", "/tmp/target")], &[]), None);
         assert!(
-            preflight_system_deliveries(true, &[slot_delivery("missing")], &slots, None).is_err()
+            preflight_system_deliveries(true, &[slot_delivery("missing")], &system, None).is_err()
         );
-
-        let (_, active) = slots.find_by_name("target").unwrap();
-        active.mark_active();
-        assert!(
-            preflight_system_deliveries(true, &[slot_delivery("target")], &slots, None).is_err()
-        );
-
-        let slots = file_slots(&["target"]);
         assert!(
             preflight_system_deliveries(
                 true,
                 &[slot_delivery("target"), slot_delivery("target")],
-                &slots,
+                &system,
                 None
             )
             .is_err()
         );
 
-        // Slots with other names for the same file count as the same slot.
-        let slots = slots_with_paths(&[("active", "shared"), ("alias", "shared")]);
-        slots.find_by_name("active").unwrap().1.mark_active();
-        assert!(
-            preflight_system_deliveries(true, &[slot_delivery("alias")], &slots, None).is_err()
+        let active = test_system(
+            &config(
+                &[("target", "/tmp/target")],
+                &[("a", &[("system", "target")])],
+            ),
+            Some("a"),
         );
-        let slots = slots_with_paths(&[("first", "shared"), ("second", "./shared")]);
+        assert!(
+            preflight_system_deliveries(true, &[slot_delivery("target")], &active, None).is_err()
+        );
+
+        // Slots with other names for the same file count as the same slot.
+        let system = test_system(
+            &config(
+                &[("active", "shared"), ("alias", "shared")],
+                &[("a", &[("system", "active")])],
+            ),
+            Some("a"),
+        );
+        assert!(
+            preflight_system_deliveries(true, &[slot_delivery("alias")], &system, None).is_err()
+        );
+        let system = test_system(
+            &config(&[("first", "shared"), ("second", "./shared")], &[]),
+            None,
+        );
         assert!(
             preflight_system_deliveries(
                 true,
                 &[slot_delivery("first"), slot_delivery("second")],
-                &slots,
+                &system,
                 None
             )
             .is_err()
         );
     }
 
-    /// File slots with the given names and paths, relative to the working directory.
-    fn slots_with_paths(slots: &[(&str, &str)]) -> SystemSlots {
-        let config = slots
-            .iter()
-            .map(|(name, path)| {
-                (
-                    sidex::types::Str::from((*name).to_owned()),
-                    SlotConfig::File(FileSlotConfig {
-                        path: (*path).into(),
-                        immutable: Some(true),
-                    }),
-                )
-            })
-            .collect::<sidex::types::Map<_, _>>();
-        SystemSlots::from_config(None, Some(&config)).unwrap()
-    }
-
     #[test]
     fn preflight_requires_one_supported_delivery_type() {
-        let slots = file_slots(&["target"]);
-        assert!(preflight_system_deliveries(true, &[None], &slots, None).is_err());
+        let system = test_system(&config(&[("target", "/tmp/target")], &[]), None);
+        assert!(preflight_system_deliveries(true, &[None], &system, None).is_err());
     }
 
     #[test]
     fn preflight_rejects_unavailable_optional_block_slots() {
-        let config = [(
-            "optional".to_owned(),
-            SlotConfig::Block(BlockSlotConfig {
-                device: Some("/dev/rugix-test-device-does-not-exist".to_owned().into()),
-                partition: None,
-                immutable: Some(true),
-                optional: Some(true),
-            }),
-        )]
-        .into_iter()
-        .map(|(key, value)| (sidex::types::Str::from(key), value))
-        .collect::<sidex::types::Map<_, _>>();
-        let slots = SystemSlots::from_config(None, Some(&config)).unwrap();
+        let system = test_system(
+            r#"
+                boot-groups = {}
 
+                [slots.optional]
+                type = "block"
+                device = "/dev/rugix-test-device-does-not-exist"
+                immutable = true
+                optional = true
+            "#,
+            None,
+        );
         assert!(
-            preflight_system_deliveries(true, &[slot_delivery("optional")], &slots, None).is_err()
+            preflight_system_deliveries(true, &[slot_delivery("optional")], &system, None).is_err()
         );
     }
 
     #[test]
     fn preflight_rejects_app_only_empty_and_inapplicable_full_bundles() {
-        let slots = file_slots(&["target"]);
-        assert!(
-            preflight_system_deliveries(true, &[Some(SystemDelivery::App)], &slots, None).is_err()
+        let system = test_system(
+            &config(&[("target", "/tmp/target")], &[("target", &[])]),
+            None,
         );
-        assert!(preflight_system_deliveries(true, &[], &slots, None).is_err());
-
-        let groups_config = [(
-            "target".to_owned(),
-            BootGroupConfig {
-                slots: sidex::types::Map::new(),
-            },
-        )]
-        .into_iter()
-        .map(|(key, value)| (sidex::types::Str::from(key), value))
-        .collect::<sidex::types::Map<_, _>>();
-        let groups = BootGroups::from_config(&slots, Some(&groups_config)).unwrap();
-        let (_, group) = groups.iter().next().unwrap();
         assert!(
-            preflight_system_deliveries(false, &[execute_delivery()], &slots, Some(group)).is_err()
+            preflight_system_deliveries(true, &[Some(SystemDelivery::App)], &system, None).is_err()
+        );
+        assert!(preflight_system_deliveries(true, &[], &system, None).is_err());
+        let group = system.boot_group("target").unwrap();
+        assert!(
+            preflight_system_deliveries(false, &[execute_delivery()], &system, Some(group))
+                .is_err()
         );
     }
 
