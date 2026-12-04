@@ -7,9 +7,6 @@ use std::io::Write;
 use reportify::ResultExt;
 use reportify::bail;
 use rugix_boot::rpi;
-use rugix_boot::rpi::AUTOBOOT_A;
-use rugix_boot::rpi::AUTOBOOT_B;
-use rugix_boot::rpi::AutobootSection;
 
 use super::BootFlow;
 use super::BootFlowResult;
@@ -21,6 +18,31 @@ use super::rugix::rugix_should_set_spare;
 use super::rugix::tryboot_uboot_post_install;
 use crate::system::System;
 use crate::system::boot_groups::BootGroupIdx;
+
+/// The autoboot configuration for system `A`.
+const AUTOBOOT_A: &str = "[all]
+tryboot_a_b=1
+boot_partition=2
+[tryboot]
+boot_partition=3";
+
+/// The autoboot configuration for system `B`.
+const AUTOBOOT_B: &str = "[all]
+tryboot_a_b=1
+boot_partition=3
+[tryboot]
+boot_partition=2";
+
+/// Section of an `autoboot.txt` file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum AutobootSection {
+    /// A section other than `[all]` and `[tryboot]`.
+    Unknown,
+    /// The `[all]` section, which applies to every boot.
+    All,
+    /// The `[tryboot]` section, which applies to one-time boots.
+    Tryboot,
+}
 
 #[derive(Debug)]
 pub(crate) struct RpiTryboot {

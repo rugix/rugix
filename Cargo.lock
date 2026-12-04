@@ -1574,7 +1574,6 @@ dependencies = [
  "nix",
  "reportify",
  "rugix-fs",
- "serde",
  "sha1",
  "tempfile",
  "thiserror 2.0.18",

@@ -938,7 +938,6 @@ dependencies = [
  "nix",
  "reportify",
  "rugix-fs",
- "serde",
  "sha1",
  "thiserror 2.0.21",
  "tracing",

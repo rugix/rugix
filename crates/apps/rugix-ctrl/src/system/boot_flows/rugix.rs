@@ -109,7 +109,8 @@ pub(crate) fn rugix_should_set_spare(
     Ok(requested != default)
 }
 
-pub(crate) fn require_gpt_partition_uuid(
+/// Root device of a GPT partition for the kernel command line, `PARTUUID=<uuid>`.
+pub(crate) fn gpt_partition_root(
     table: &PartitionTable,
     partition_index: usize,
 ) -> BootFlowResult<String> {
@@ -124,9 +125,10 @@ pub(crate) fn require_gpt_partition_uuid(
             partition.number
         ))
     })?;
-    Ok(partition_id
-        .to_hex_str(rugix_disk::gpt::Case::Lower)
-        .to_string())
+    Ok(format!(
+        "PARTUUID={}",
+        partition_id.to_hex_str(rugix_disk::gpt::Case::Lower)
+    ))
 }
 
 pub(crate) fn tryboot_uboot_post_install(
@@ -178,8 +180,7 @@ pub(crate) fn tryboot_uboot_post_install(
             RugixGroup::A => 3,
             RugixGroup::B => 4,
         };
-        let part_uuid = require_gpt_partition_uuid(&table, partition_index)?;
-        format!("PARTUUID={}", part_uuid)
+        gpt_partition_root(&table, partition_index)?
     };
     xscript::run!(["mount", "-o", "remount,rw", temp_dir_spare])
         .whatever("unable to make boot partition writable")?;
