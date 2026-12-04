@@ -28,7 +28,7 @@ use nix::sys::termios::tcsetattr;
 use reportify::ResultExt;
 use tracing::warn;
 
-use crate::system::SystemResult;
+use crate::error::SystemResult;
 
 const SHELL_ON_ERROR_PARAM: &str = "rugix.init.shell_on_error";
 const SHELL_ON_ERROR_PREFIX: &str = "rugix.init.shell_on_error=";

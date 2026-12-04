@@ -2,13 +2,13 @@
 
 use reportify::ResultExt;
 
-use super::EventSink;
-use super::Executor;
-use super::Operation;
 use crate::apps::config::load_apps_config;
 use crate::apps::manager::AppManager;
 use crate::config::config::Config;
-use crate::system::SystemResult;
+use crate::error::SystemResult;
+
+use super::EventSink;
+use super::Operation;
 
 /// Dependencies available to host-side operation implementations.
 pub struct ExecutionContext<'a> {
@@ -58,15 +58,8 @@ impl<'a> LocalExecutor<'a> {
         }
     }
 
-    /// Reuse an application manager whose lifecycle is scoped by the caller.
-    pub fn with_app_manager(mut self, app_manager: &'a AppManager) -> Self {
-        self.context.app_manager = Some(app_manager);
-        self
-    }
-}
-
-impl Executor for LocalExecutor<'_> {
-    fn execute<O: Operation>(
+    /// Execute an operation on this host.
+    pub fn execute<O: Operation>(
         &self,
         operation: O,
         input: O::Input,

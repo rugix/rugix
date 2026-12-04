@@ -35,6 +35,7 @@ nix = { version = "0.29", features = [
     "poll",
     "process",
     "term",
+    "user",
     "zerocopy",
 ] }
 pem-rfc7468 = { version = "0.7", features = ["std", "alloc"] }
@@ -95,7 +96,11 @@ rugix-store = { path = "crates/libs/rugix-store" }
 rugix-version = { path = "crates/libs/rugix-version" }
 rugix-pki = { path = "crates/libs/rugix-pki" }
 
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
 [workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
 needless_borrows_for_generic_args = "allow"
 new_without_default = "allow"
 

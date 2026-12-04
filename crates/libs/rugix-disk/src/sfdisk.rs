@@ -1,3 +1,5 @@
+//! Reading and writing partition tables with `sfdisk`.
+
 use std::fmt::Write;
 use std::os::unix::fs::FileTypeExt;
 use std::os::unix::fs::MetadataExt;

@@ -1,17 +1,19 @@
+//! Update slots and the devices or files that back them.
+
 use std::ops::Index;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
 use reportify::bail;
 use reportify::whatever;
+use rugix_disk::blkdev::BlockDevice;
 use tracing::warn;
 
 use crate::config::system::BlockSlotConfig;
 use crate::config::system::SlotConfig;
+use crate::error::SystemResult;
 
-use super::SystemResult;
 use super::root::SystemRoot;
-use rugix_disk::blkdev::BlockDevice;
 
 /// Unique index of a slot of a system.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -161,19 +163,9 @@ impl Slot {
         &self.kind
     }
 
-    /// Slot configuration.
-    pub fn config(&self) -> &SlotConfig {
-        &self.config
-    }
-
     /// Indicates whether the slot is active.
     pub fn active(&self) -> bool {
         *self.active.lock().unwrap()
-    }
-
-    /// Indicates whether the slot is of type `block`.
-    pub fn is_block(&self) -> bool {
-        matches!(self.kind, SlotKind::Block(_))
     }
 
     /// Indicates whether the slot is immutable.
@@ -182,14 +174,6 @@ impl Slot {
             SlotConfig::Block(config) => config.immutable.unwrap_or(false),
             SlotConfig::File(config) => config.immutable.unwrap_or(false),
             SlotConfig::Custom(_) => false,
-        }
-    }
-
-    /// Indicates whether the slot is marked optional in the configuration.
-    pub fn is_optional(&self) -> bool {
-        match &self.config {
-            SlotConfig::Block(config) => config.optional.unwrap_or(false),
-            _ => false,
         }
     }
 
@@ -203,15 +187,6 @@ impl Slot {
         match &self.kind {
             SlotKind::Block(block) => block.device.is_some(),
             SlotKind::File { .. } | SlotKind::Custom { .. } => true,
-        }
-    }
-
-    /// Returns the resolved block device if the slot is an available
-    /// block slot; returns `None` for absent or non-block slots.
-    pub fn block_device(&self) -> Option<&BlockDevice> {
-        match &self.kind {
-            SlotKind::Block(block) => block.device.as_ref(),
-            _ => None,
         }
     }
 
@@ -270,13 +245,6 @@ impl BlockSlot {
     /// currently absent.
     pub fn device(&self) -> Option<&BlockDevice> {
         self.device.as_ref()
-    }
-
-    /// The device path or partition descriptor declared in the
-    /// configuration. Useful for diagnostics even when the slot is
-    /// absent.
-    pub fn intended_path(&self) -> &str {
-        &self.intended_path
     }
 }
 

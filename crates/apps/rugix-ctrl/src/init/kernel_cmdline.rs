@@ -4,10 +4,9 @@ use std::fs;
 
 use nix::mount::MsFlags;
 use reportify::ResultExt;
-
 use rugix_fs::mount::is_mount_point;
 
-use crate::system::SystemResult;
+use crate::error::SystemResult;
 
 /// Return whether quiet initialization is requested on the kernel command line.
 pub(crate) fn init_quiet() -> SystemResult<bool> {

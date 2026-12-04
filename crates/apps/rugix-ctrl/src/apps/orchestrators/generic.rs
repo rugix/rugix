@@ -68,10 +68,6 @@ impl Generic {
 }
 
 impl Orchestrator for Generic {
-    fn name(&self) -> &str {
-        "generic"
-    }
-
     fn activate(&self, ctx: &AppContext) -> AppsResult<()> {
         info!(app = ctx.app_name, "running generic orchestrator: activate");
         Self::run_orchestrator_checked(ctx, "activate")

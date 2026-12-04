@@ -8,8 +8,7 @@ use reportify::bail;
 
 use crate::config::system::PartitionConfig;
 use crate::config::system::SystemConfig;
-
-use super::SystemResult;
+use crate::error::SystemResult;
 
 /// Path of the system configuration file.
 pub const SYSTEM_CONFIG_PATH: &str = "/etc/rugix/system.toml";

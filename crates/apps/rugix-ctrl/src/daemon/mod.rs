@@ -2,7 +2,7 @@
 
 use reportify::bail;
 
-use crate::system::SystemResult;
+use crate::error::SystemResult;
 
 pub(crate) mod client;
 mod config;
@@ -23,6 +23,5 @@ pub(crate) fn run() -> SystemResult<()> {
 
 /// Determine whether Rugix Ctrl can execute privileged operations locally.
 pub(crate) fn is_privileged() -> bool {
-    // SAFETY: `geteuid` has no preconditions and cannot fail.
-    unsafe { libc::geteuid() == 0 }
+    nix::unistd::geteuid().is_root()
 }

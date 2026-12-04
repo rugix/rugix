@@ -15,6 +15,7 @@ pub struct ProgressBarSegment {
 }
 
 impl ProgressBarSegment {
+    /// Add a progress bar with the given number of steps to the status area.
     pub fn new(total_steps: u64) -> StatusSegmentRef<Self> {
         crate::add_status(Self {
             state: Mutex::new(ProgressBarState {
@@ -24,6 +25,7 @@ impl ProgressBarSegment {
         })
     }
 
+    /// Set the number of completed steps.
     pub fn set_step(&self, step: u64) {
         self.state.lock().unwrap().current_step = step;
     }

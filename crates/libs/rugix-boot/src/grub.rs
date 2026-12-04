@@ -5,9 +5,12 @@
 //! The configuration partition holds two copies of the environment that selects the
 //! default boot group, `primary.grubenv` and `secondary.grubenv`, each with a SHA-1
 //! digest file. GRUB loads every copy whose digest matches, the secondary first, so the
-//! primary wins when both are valid. Rugix Ctrl updates the secondary copy before the
-//! primary one, so a crash leaves at least one valid copy with either the old or the new
-//! boot group. [`write_with_hash`] replaces each file atomically and durably.
+//! primary wins when both are valid. [`load_redundant_env`] reads the copies by the same
+//! rules. [`save_redundant_env`] replaces an invalid copy first, so that the last valid
+//! copy survives until its replacement is durable. If at least one copy is valid before
+//! saving, a crash at any point leaves at least one valid copy with either the old or
+//! the new values. [`write_with_hash`]
+//! replaces each file atomically and durably.
 //!
 //! The spare flag in `boot_spare.grubenv` has no digest. If it is damaged, GRUB boots
 //! the default boot group, which is always safe.
@@ -82,7 +85,9 @@ pub enum InvalidEnvblk {
     InvalidEscaped,
 }
 
+/// Variable of the redundant environment selecting the default boot partition.
 pub const RUGIX_BOOTPART: &str = "rugpi_bootpart";
+/// Variable of the spare environment requesting a one-time boot of the spare group.
 pub const RUGIX_BOOT_SPARE: &str = "rugpi_boot_spare";
 
 /// Encode a Grub environment block.
@@ -113,6 +118,7 @@ pub fn grub_envblk_encode(values: &HashMap<String, String>) -> Result<String, In
 }
 
 reportify::new_whatever_type! {
+    /// Error reading or writing a GRUB environment.
     pub GrubEnvError
 }
 
@@ -146,21 +152,107 @@ pub fn write_with_hash(
         .whatever("unable to replace Grub environment")
 }
 
+/// Boot partition GRUB boots when no copy of the redundant environment is valid.
+pub const DEFAULT_BOOTPART: &str = "2";
+
+/// Copy of the redundant boot environment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EnvCopy {
+    Primary,
+    Secondary,
+}
+
+impl EnvCopy {
+    /// Path of the copy relative to the root of the configuration partition.
+    fn relative_path(self) -> &'static str {
+        // We still need to use `rugpi` here to not break existing systems.
+        match self {
+            EnvCopy::Primary => "rugpi/primary.grubenv",
+            EnvCopy::Secondary => "rugpi/secondary.grubenv",
+        }
+    }
+
+    /// Write the copy with its digest file.
+    fn save(self, config_path: &Path, values: &GrubEnv) -> Result<(), Report<GrubEnvError>> {
+        let path = self.relative_path();
+        write_with_hash(values, &config_path.join(path), &format!("/{path}"))
+    }
+
+    /// Load the copy if its digest matches.
+    fn load(self, config_path: &Path) -> Result<Option<GrubEnv>, Report<GrubEnvError>> {
+        load_verified_grub_env(&config_path.join(self.relative_path()))
+    }
+}
+
+/// Load a GRUB environment written by [`write_with_hash`] if its digest file matches it.
+///
+/// Returns `None` if the environment or its digest file is missing or they do not
+/// match, which is when GRUB ignores the environment.
+pub fn load_verified_grub_env(path: &Path) -> Result<Option<GrubEnv>, Report<GrubEnvError>> {
+    let read = |path: &Path| match fs::read(path) {
+        Ok(content) => Ok(Some(content)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).whatever("unable to read Grub environment"),
+    };
+    let mut path_sha1 = path.to_path_buf().into_os_string();
+    path_sha1.push(".sha1");
+    let (Some(environment), Some(digest_file)) = (read(path)?, read(Path::new(&path_sha1))?) else {
+        return Ok(None);
+    };
+    let digest = hex::encode(Sha1::digest(&environment));
+    if digest_file.get(..digest.len()) != Some(digest.as_bytes()) {
+        return Ok(None);
+    }
+    // GRUB would still load a copy that matches its digest but does not decode. Treating
+    // it as invalid is the conservative choice, as Rugix Ctrl never writes such a copy.
+    let Ok(environment) = String::from_utf8(environment) else {
+        return Ok(None);
+    };
+    Ok(grub_envblk_decode(&environment).ok())
+}
+
+/// Load the redundant boot environment of a configuration partition like GRUB does.
+///
+/// GRUB loads the secondary and then the primary copy, each if its digest matches, so
+/// values of the primary copy win.
+pub fn load_redundant_env(config_path: &Path) -> Result<GrubEnv, Report<GrubEnvError>> {
+    let mut env = GrubEnv::new();
+    for copy in [EnvCopy::Secondary, EnvCopy::Primary] {
+        if let Some(values) = copy.load(config_path)? {
+            env.extend(values);
+        }
+    }
+    Ok(env)
+}
+
+/// Replace both copies of the redundant boot environment of a configuration partition.
+///
+/// Replaces an invalid copy first, so that a crash at any point leaves at least one
+/// valid copy if one was valid before.
+pub fn save_redundant_env(
+    config_path: &Path,
+    values: &GrubEnv,
+) -> Result<(), Report<GrubEnvError>> {
+    for copy in replacement_order(config_path)? {
+        copy.save(config_path, values)?;
+    }
+    Ok(())
+}
+
+/// Order in which to replace the copies of the redundant boot environment.
+fn replacement_order(config_path: &Path) -> Result<[EnvCopy; 2], Report<GrubEnvError>> {
+    if EnvCopy::Primary.load(config_path)?.is_some() {
+        Ok([EnvCopy::Secondary, EnvCopy::Primary])
+    } else {
+        Ok([EnvCopy::Primary, EnvCopy::Secondary])
+    }
+}
+
 /// Write the default GRUB environments of the configuration partition.
 pub fn grub_write_defaults(config_path: &Path) -> Result<(), Report<GrubEnvError>> {
     let mut bootpart = HashMap::new();
-    bootpart.insert(RUGIX_BOOTPART.to_owned(), "2".to_owned());
-    // We still need to use `rugpi` here to not break existing systems.
-    write_with_hash(
-        &bootpart,
-        &config_path.join("rugpi/primary.grubenv"),
-        "/rugpi/primary.grubenv",
-    )?;
-    write_with_hash(
-        &bootpart,
-        &config_path.join("rugpi/secondary.grubenv"),
-        "/rugpi/secondary.grubenv",
-    )?;
+    bootpart.insert(RUGIX_BOOTPART.to_owned(), DEFAULT_BOOTPART.to_owned());
+    save_redundant_env(config_path, &bootpart)?;
     let mut boot_spare = HashMap::new();
     boot_spare.insert(RUGIX_BOOT_SPARE.to_owned(), "false".to_owned());
     atomic_write(
@@ -172,8 +264,10 @@ pub fn grub_write_defaults(config_path: &Path) -> Result<(), Report<GrubEnvError
     .whatever("unable to write Grub environment")
 }
 
+/// Variables of a GRUB environment block.
 pub type GrubEnv = HashMap<String, String>;
 
+/// Load a GRUB environment block without checking any digest.
 pub fn load_grub_env<P: AsRef<Path>>(path: P) -> Result<GrubEnv, Report<GrubEnvError>> {
     fn inner(path: &Path) -> Result<GrubEnv, Report<GrubEnvError>> {
         grub_envblk_decode(&fs::read_to_string(path).whatever("unable to read Grub environment")?)
@@ -241,5 +335,43 @@ mod tests {
             std::fs::read_dir(dir.path().join("rugpi")).unwrap().count(),
             5
         );
+    }
+
+    #[test]
+    fn redundant_environments_are_read_and_replaced_like_grub_reads_them() {
+        use super::EnvCopy;
+        use super::RUGIX_BOOTPART;
+        use super::load_redundant_env;
+        use super::replacement_order;
+
+        let dir = tempfile::tempdir().unwrap();
+        super::grub_write_defaults(dir.path()).unwrap();
+        let bootpart = |values: &str| {
+            let mut env = HashMap::new();
+            env.insert(RUGIX_BOOTPART.to_owned(), values.to_owned());
+            env
+        };
+        assert_eq!(load_redundant_env(dir.path()).unwrap(), bootpart("2"));
+        assert_eq!(
+            replacement_order(dir.path()).unwrap(),
+            [EnvCopy::Secondary, EnvCopy::Primary]
+        );
+
+        // An interrupted replacement of the primary copy leaves a stale digest.
+        super::write_with_hash(
+            &bootpart("3"),
+            &dir.path().join("rugpi/secondary.grubenv"),
+            "/rugpi/secondary.grubenv",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("rugpi/primary.grubenv.sha1"), "stale").unwrap();
+        assert_eq!(load_redundant_env(dir.path()).unwrap(), bootpart("3"));
+        assert_eq!(
+            replacement_order(dir.path()).unwrap(),
+            [EnvCopy::Primary, EnvCopy::Secondary]
+        );
+
+        super::save_redundant_env(dir.path(), &bootpart("2")).unwrap();
+        assert_eq!(load_redundant_env(dir.path()).unwrap(), bootpart("2"));
     }
 }

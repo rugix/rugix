@@ -1,0 +1,23 @@
+[
+  "Started",
+  {
+    "UpdateProgress": {
+      "bytes_read": 512,
+      "bytes_total": 1024,
+      "progress": 0.5
+    }
+  },
+  {
+    "CompatibilityCheckSkipped": {
+      "reason": "no components",
+      "scope": "system"
+    }
+  },
+  {
+    "ActivationCompleted": {
+      "app": "example",
+      "generation": 3,
+      "outcome": "succeeded"
+    }
+  }
+]

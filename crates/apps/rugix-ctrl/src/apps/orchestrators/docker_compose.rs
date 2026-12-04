@@ -374,10 +374,6 @@ impl DockerCompose {
 }
 
 impl Orchestrator for DockerCompose {
-    fn name(&self) -> &str {
-        "docker-compose"
-    }
-
     fn activate(&self, ctx: &AppContext) -> AppsResult<()> {
         Self::write_env_file(ctx)?;
         Self::load_images(ctx)?;

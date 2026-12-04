@@ -58,8 +58,8 @@ const BUFFER_REBOOT_FLAGS_OFFSET: usize = 5;
 /// Retrieve the current reboot flags from Raspberry Pi's firmware.
 fn get_reboot_flags(vcio: &Vcio) -> io::Result<u32> {
     let mut buffer = encode_reboot_flags_request(RPI_FIRMWARE_GET_REBOOT_FLAGS, 0);
+    // SAFETY: The buffer is a valid request of the property interface.
     unsafe {
-        // SAFETY: Buffer is valid as required by the property interface.
         vcio.ioctl_property(&mut buffer)?;
     }
     if buffer[BUFFER_STATUS_OFFSET] != RPI_FIRMWARE_STATUS_SUCCESS {
@@ -74,8 +74,8 @@ fn get_reboot_flags(vcio: &Vcio) -> io::Result<u32> {
 /// Set the current reboot flags via Raspberry Pi's firmware.
 fn set_reboot_flags(vcio: &Vcio, flags: u32) -> io::Result<u32> {
     let mut buffer = encode_reboot_flags_request(RPI_FIRMWARE_SET_REBOOT_FLAGS, flags);
+    // SAFETY: The buffer is a valid request of the property interface.
     unsafe {
-        // SAFETY: Buffer is valid as required by the property interface.
         vcio.ioctl_property(&mut buffer)?;
     }
     if buffer[BUFFER_STATUS_OFFSET] != RPI_FIRMWARE_STATUS_SUCCESS {
@@ -122,10 +122,8 @@ impl Vcio {
         let mode = stat::Mode::empty();
         let fd = fcntl::open(VCIO_PATH, flags, mode)?;
         Ok(Self {
-            fd: unsafe {
-                // SAFETY: We own the file descriptor.
-                OwnedFd::from_raw_fd(fd)
-            },
+            // SAFETY: `open` returned the descriptor, which nothing else owns.
+            fd: unsafe { OwnedFd::from_raw_fd(fd) },
         })
     }
 

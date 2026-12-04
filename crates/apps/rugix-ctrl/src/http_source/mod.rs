@@ -50,7 +50,7 @@ use ureq::Body;
 use ureq::http::Response;
 use ureq::unversioned::resolver::DefaultResolver;
 
-use crate::system::SystemResult;
+use crate::error::SystemResult;
 
 mod options;
 mod stats;
@@ -85,7 +85,6 @@ impl Default for RetryConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RangeQueryStrategy {
     Disabled,
-    Resume,
     Dynamic,
 }
 
@@ -822,7 +821,6 @@ mod tests {
         drop(left);
         assert_eq!(server.state.connections.load(Ordering::Relaxed), 2);
         assert_eq!(tracker.get_download_stats().bytes_read.raw, 13);
-        assert_eq!(tracker.get_download_stats().bytes_skipped.raw, 0);
         let requests = server.state.requests.lock().unwrap();
         assert!(requests.iter().skip(1).all(|request| {
             request

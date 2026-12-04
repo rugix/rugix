@@ -26,26 +26,27 @@ use si_crypto_hashes::Hasher;
 use tracing::info;
 use tracing::warn;
 
-use super::EventSink;
-use super::Operation;
-use super::local::ExecutionContext;
 use crate::apps::manager::AppManager;
 use crate::config::apps::AppConfiguration;
 use crate::config::apps::AppOrigin;
 use crate::config::config::Config;
 use crate::config::config::SignatureKeyAlgorithm;
 use crate::config::output::ComponentsCheckOutput;
+use crate::error::SystemResult;
 use crate::http_source::DownloadStats;
 use crate::http_source::HttpFetchConfig;
 use crate::http_source::HttpSource;
 use crate::http_source::RangeQueryStrategy;
 use crate::http_source::RetryConfig;
 use crate::system::System;
-use crate::system::SystemResult;
 use crate::system::boot_groups::BootGroup;
 use crate::system::boot_groups::BootGroupIdx;
-use crate::utils::lock_update;
-use crate::utils::set_deferred_reboot_target;
+use crate::system::flags::set_deferred_reboot_target;
+use crate::system::process::lock_update;
+
+use super::EventSink;
+use super::Operation;
+use super::local::ExecutionContext;
 
 /// Install a system or application bundle.
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,5 +1,7 @@
-use hashbrown::HashMap;
+//! Reading and writing U-Boot environment variables with `fw_printenv` and
+//! `fw_setenv`.
 
+use hashbrown::HashMap;
 use reportify::ResultExt;
 use xscript::Run;
 use xscript::read_str;

@@ -10,6 +10,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::str;
 
+use format::parse_component;
 use reportify::ErrorExt;
 use reportify::ResultExt;
 use reportify::bail;
@@ -24,7 +25,6 @@ use rugix_component_set::ComponentSet;
 use rugix_component_set::Problem;
 
 use crate::apps::manager::AppManager;
-use crate::component_format::parse_component;
 use crate::config::output::CapabilityOutput;
 use crate::config::output::CapabilitySelectorOutput;
 use crate::config::output::ClaimOutput;
@@ -41,7 +41,9 @@ use crate::config::output::DuplicateClaimProblemOutput;
 use crate::config::output::DuplicateComponentProblemOutput;
 use crate::config::output::LoadedComponentOutput;
 use crate::config::output::UnsatisfiedRequirementProblemOutput;
-use crate::system::SystemResult;
+use crate::error::SystemResult;
+
+mod format;
 
 const SYSTEM_COMPONENTS_DIR: &str = "/usr/lib/rugix/components";
 const LOCAL_COMPONENTS_DIR: &str = "/etc/rugix/components";

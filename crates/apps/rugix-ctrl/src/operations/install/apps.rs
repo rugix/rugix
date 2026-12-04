@@ -6,6 +6,7 @@ use std::fs;
 use std::fs::File;
 use std::io;
 use std::io::Write;
+
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -40,10 +41,10 @@ use super::run_compatibility_check;
 use crate::apps::files::GenerationFiles;
 use crate::apps::manager::AppManager;
 use crate::config::config::Config;
+use crate::error::SystemResult;
 use crate::operations::EventSink;
-use crate::payload_db;
-use crate::payload_db::BlockProvider;
-use crate::system::SystemResult;
+use crate::system::payload_db;
+use crate::system::payload_db::BlockProvider;
 
 pub(crate) fn install_payloads(
     config: &Config,
@@ -68,7 +69,7 @@ pub(crate) fn install_payloads(
     })?;
 
     let (generation, generation_dir) = app_manager
-        .create_generation(&lock, &app_name)
+        .create_generation(&lock)
         .whatever("unable to create app generation")?;
     let new_generation = NewGeneration {
         manager: app_manager,
@@ -182,15 +183,10 @@ pub(crate) fn install_payloads(
     // complete generation that `apps activate --config` can take over without
     // downloading the bundle again.
     let target = app_manager
-        .prepare_configuration(
-            &lock,
-            &app_name,
-            generation,
-            options.app_configuration.as_ref(),
-        )
+        .prepare_configuration(&lock, generation, options.app_configuration.as_ref())
         .whatever("unable to prepare app configuration")?;
     app_manager
-        .activate_deployment(&lock, &app_name, target)
+        .activate_deployment(&lock, target)
         .whatever("unable to activate app generation")?;
 
     Ok(())
@@ -655,7 +651,7 @@ mod tests {
     use crate::apps::files::GenerationFiles;
     use crate::apps::manager::AppManager;
     use crate::config::apps::AppsConfig;
-    use crate::payload_db::PayloadState;
+    use crate::system::payload_db::PayloadState;
 
     /// Verifies that a stored file of an earlier generation is copied out of the store
     /// as the seekable source of a delta payload.
@@ -666,7 +662,8 @@ mod tests {
             tempdir.path().join("apps"),
             Store::new(tempdir.path().join("store")),
             AppsConfig::new(),
-        );
+        )
+        .with_locks_dir(tempdir.path().join("app-locks"));
         let path = ValidatedRelativePath::new("images/app.tar").unwrap();
         let content = b"content of the old image";
         let hash: HashDigest = DEFAULT_HASH_ALGORITHM.hash(content);
@@ -736,7 +733,8 @@ mod tests {
             tempdir.path().join("apps"),
             Store::new(tempdir.path().join("store")),
             AppsConfig::new(),
-        );
+        )
+        .with_locks_dir(tempdir.path().join("app-locks"));
         let path = ValidatedRelativePath::new("images/image.tar").unwrap();
         let dir = manager.generation_dir("example", 1).unwrap();
         fs::create_dir_all(dir.join("images")).unwrap();

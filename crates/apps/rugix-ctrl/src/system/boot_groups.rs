@@ -1,3 +1,5 @@
+//! Boot groups, the sets of slots that boot together.
+
 use std::ops::Index;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{self};
@@ -6,8 +8,8 @@ use indexmap::IndexMap;
 use reportify::bail;
 
 use crate::config::system::BootGroupConfig;
+use crate::error::SystemResult;
 
-use super::SystemResult;
 use super::slots::SlotIdx;
 use super::slots::SystemSlots;
 

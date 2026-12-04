@@ -1,3 +1,5 @@
+//! Locations of the overlay directories of boot groups.
+
 use std::path::Path;
 use std::path::PathBuf;
 

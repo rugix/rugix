@@ -1,12 +1,13 @@
+//! Persistent flags, such as the deferred reboot into the spare boot group.
+
 use std::fs;
 use std::path::Path;
 
-use crate::system::SystemResult;
 use reportify::ResultExt;
 use serde::Deserialize;
 use serde::Serialize;
-use xscript::Run;
-use xscript::run;
+
+use crate::error::SystemResult;
 
 pub static DEFERRED_SPARE_REBOOT_FLAG: &str = "/run/rugix/mounts/data/.rugix/deferred-reboot-spare";
 
@@ -15,47 +16,6 @@ pub static DEFERRED_SPARE_REBOOT_FLAG: &str = "/run/rugix/mounts/data/.rugix/def
 struct DeferredRebootTarget {
     version: u32,
     boot_group: String,
-}
-
-/// Indicates whether the process is the init process.
-pub fn is_init_process() -> bool {
-    std::process::id() == 1
-}
-
-/// Reboot the system.
-pub fn reboot() -> SystemResult<()> {
-    if is_init_process() {
-        // Make sure that no data is lost.
-        nix::unistd::sync();
-        unsafe {
-            // SAFETY: The provided arguments are proper `\0`-terminated strings.
-            nix::libc::syscall(
-                nix::libc::SYS_reboot,
-                nix::libc::LINUX_REBOOT_MAGIC1,
-                nix::libc::LINUX_REBOOT_MAGIC2,
-                nix::libc::LINUX_REBOOT_CMD_RESTART2,
-                c"",
-            );
-        }
-    } else {
-        run!(["reboot"]).whatever("unable to run `reboot`")?;
-    };
-    Ok(())
-}
-
-/// Acquire the exclusive lock for operations that mutate system update state.
-pub(crate) fn lock_update() -> SystemResult<nix::fcntl::Flock<fs::File>> {
-    fs::create_dir_all("/run/rugix").whatever("unable to create `/run/rugix`")?;
-    let file = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open("/run/rugix/update-lock")
-        .whatever("unable to open update lock file")?;
-    nix::fcntl::Flock::lock(file, nix::fcntl::FlockArg::LockExclusiveNonblock)
-        .map_err(|(_file, errno)| errno)
-        .whatever("another update is already in progress")
 }
 
 pub fn set_flag(path: impl AsRef<Path>) -> SystemResult<()> {

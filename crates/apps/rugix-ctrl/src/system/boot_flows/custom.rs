@@ -1,18 +1,21 @@
+//! Boot flow delegating to a user-provided controller script, and the JSON output
+//! the script must produce.
+
 use std::path::PathBuf;
 
 use reportify::ResultExt;
 use reportify::bail;
 use serde::Deserialize;
 use serde::Serialize;
+use tracing::debug;
+use tracing::error;
 use xscript::Run;
 use xscript::read_str;
 
-use tracing::debug;
-use tracing::error;
+use crate::system::boot_groups::BootGroups;
 
 use super::BootFlow;
 use super::BootFlowCapabilities;
-use crate::system::boot_groups::BootGroups;
 
 /// Custom boot flow implementation.
 #[derive(Debug)]
@@ -165,7 +168,7 @@ impl BootFlow for CustomBootFlow {
             .whatever("error running `reboot` on custom boot flow")?;
         if output.trim().is_empty() {
             debug!("custom boot flow does not implement `reboot`; using default");
-            return crate::utils::reboot().whatever("unable to reboot system");
+            return crate::system::process::reboot().whatever("unable to reboot system");
         }
         serde_json::from_str::<OutputNone>(&output)
             .whatever("invalid output produced by custom boot flow")?;

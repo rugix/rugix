@@ -1,6 +1,5 @@
 //! Operations concerning persistent Rugix state.
 
-use crate::hooks::HooksLoader;
 use reportify::ResultExt;
 use reportify::bail;
 use rugix_fs::path::ValidatedRelativePath;
@@ -8,14 +7,16 @@ use serde::Deserialize;
 use serde::Serialize;
 use xscript::Vars;
 
+use crate::error::SystemResult;
+use crate::hooks::HooksLoader;
+use crate::state::create_state_runtime_directory;
+use crate::state::set_state_flag;
+use crate::system::process::reboot;
+
 use super::EventSink;
 use super::NoEvent;
 use super::Operation;
 use super::local::ExecutionContext;
-use crate::state::create_state_runtime_directory;
-use crate::state::set_state_flag;
-use crate::system::SystemResult;
-use crate::utils::reboot;
 
 /// Reset persistent system state and reboot.
 #[derive(Debug, Clone, Serialize, Deserialize)]

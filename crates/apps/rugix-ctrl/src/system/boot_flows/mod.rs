@@ -5,13 +5,13 @@ use std::fmt::Debug;
 use std::fs::File;
 use std::io::Write;
 
+use self::env::fwenv::load_vars;
+use self::env::fwenv::set_vars;
 use custom::CustomBootFlow;
 use reportify::Report;
 use reportify::ResultExt;
 use reportify::bail;
 use rugix_disk::PartitionTable;
-use serde::Deserialize;
-use serde::Serialize;
 use tempfile::tempdir;
 use xscript::Run;
 
@@ -20,8 +20,7 @@ use super::System;
 use super::boot_groups::BootGroupIdx;
 use super::boot_groups::BootGroups;
 use super::slots::SlotIdx;
-use crate::boot::fwenv::load_vars;
-use crate::boot::fwenv::set_vars;
+
 pub use crate::config::system::BootFlowCapabilities;
 use crate::config::system::BootFlowConfig;
 use crate::system::boot_flows::mender::MenderGrub;
@@ -29,9 +28,10 @@ use crate::system::boot_flows::mender::MenderUboot;
 use crate::system::boot_flows::rauc::RaucGrub;
 use crate::system::boot_flows::rauc::RaucUboot;
 use crate::system::slots::SlotKind;
+use rugix_boot::grub::DEFAULT_BOOTPART;
 use rugix_boot::grub::RUGIX_BOOTPART;
-use rugix_boot::grub::load_grub_env;
-use rugix_boot::grub::write_with_hash;
+use rugix_boot::grub::load_redundant_env;
+use rugix_boot::grub::save_redundant_env;
 use rugix_boot::grub_patch_env_with_init_overwrite;
 use rugix_boot::rpi_patch_boot_with_init_overwrite;
 use rugix_boot::tryboot::AUTOBOOT_A;
@@ -43,6 +43,7 @@ use rugix_disk::get_disk_id;
 use rugix_fs::mount::Mounted;
 
 pub mod custom;
+mod env;
 pub mod mender;
 pub mod rauc;
 pub mod systemd_boot;
@@ -121,7 +122,7 @@ pub trait BootFlow: Debug {
     /// The default implementation performs a software-level Linux reboot.
     #[allow(unused_variables)]
     fn reboot(&self, system: &System) -> BootFlowResult<()> {
-        crate::utils::reboot().whatever("unable to reboot system")
+        crate::system::process::reboot().whatever("unable to reboot system")
     }
 }
 
@@ -149,18 +150,6 @@ impl BootFlow for NoBootFlow {
     fn commit(&self, _system: &System) -> BootFlowResult<()> {
         bail!("no boot flow is configured")
     }
-}
-
-/// Boot group status.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-pub enum BootGroupStatus {
-    /// Status is unknown.
-    #[default]
-    Unknown,
-    /// Boot group is known to be good (bootable and working).
-    Good,
-    /// Boot group is known to be bad (should not be booted).
-    Bad,
 }
 
 pub fn from_config(
@@ -436,9 +425,9 @@ struct RpiUboot {
 impl BootFlow for RpiUboot {
     fn set_try_next(&self, system: &System, entry: BootGroupIdx) -> BootFlowResult<()> {
         if rugix_should_set_spare(&self.inner, self.get_default(system)?, entry)? {
-            crate::boot::uboot::set_spare_flag(system)?;
+            self::env::uboot::set_spare_flag(system)?;
         } else {
-            crate::boot::uboot::clear_spare_flag(system)?;
+            self::env::uboot::clear_spare_flag(system)?;
         }
         Ok(())
     }
@@ -618,9 +607,9 @@ struct GrubEfi {
 impl BootFlow for GrubEfi {
     fn set_try_next(&self, system: &System, entry: BootGroupIdx) -> BootFlowResult<()> {
         if rugix_should_set_spare(&self.inner, self.get_default(system)?, entry)? {
-            crate::boot::grub::set_spare_flag(system).whatever("unable to set spare flag")?;
+            self::env::grub::set_spare_flag(system).whatever("unable to set spare flag")?;
         } else {
-            crate::boot::grub::clear_spare_flag(system).whatever("unable to clear spare flag")?;
+            self::env::grub::clear_spare_flag(system).whatever("unable to clear spare flag")?;
         }
         Ok(())
     }
@@ -629,11 +618,11 @@ impl BootFlow for GrubEfi {
         let config_partition = system
             .require_config_partition()
             .whatever("unable to get config partition")?;
-        let bootpart_env = load_grub_env(config_partition.path().join("rugpi/primary.grubenv"))
+        let bootpart_env = load_redundant_env(config_partition.path())
             .whatever("unable to load Grub environment")?;
-        let Some(bootpart) = bootpart_env.get(RUGIX_BOOTPART) else {
-            bail!("Invalid bootpart environment.");
-        };
+        let bootpart = bootpart_env
+            .get(RUGIX_BOOTPART)
+            .map_or(DEFAULT_BOOTPART, String::as_str);
         rugix_group_from_boot_partition(&self.inner, bootpart)
     }
 
@@ -651,19 +640,8 @@ impl BootFlow for GrubEfi {
             .whatever("unable to get config partition")?;
         config_partition
             .ensure_writable(|| {
-                write_with_hash(
-                    &envblk,
-                    &config_partition.path().join("rugpi/secondary.grubenv"),
-                    "/rugpi/secondary.grubenv",
-                )
-                .whatever("unable to write secondary Grub environment")?;
-                write_with_hash(
-                    &envblk,
-                    &config_partition.path().join("rugpi/primary.grubenv"),
-                    "/rugpi/primary.grubenv",
-                )
-                .whatever("unable to write primary Grub environment")?;
-                Ok(())
+                save_redundant_env(config_partition.path(), &envblk)
+                    .whatever("unable to write Grub environment")
             })
             .whatever("unable to make config partition mountable")?
     }

@@ -3,30 +3,25 @@
 //! The binary runs early-boot initialization when invoked as the init process
 //! and otherwise dispatches the Rugix Ctrl command-line interface.
 
-pub mod apps;
-pub mod boot;
-pub mod bundle;
-pub mod cli;
-pub mod components;
-pub mod config;
-pub mod daemon;
-pub mod hooks;
-pub mod http;
-pub mod http_source;
-pub mod init;
-pub mod operations;
-pub mod overlay;
-pub mod payload_db;
-pub mod slot_state;
-pub mod state;
-pub mod store;
-pub mod system;
-pub mod system_state;
-pub mod utils;
+mod apps;
+mod bundle;
+mod cli;
+mod components;
+mod config;
+mod daemon;
+mod error;
+mod hooks;
+mod http;
+mod http_source;
+mod init;
+mod operations;
+mod state;
+mod store;
+mod system;
 
-pub fn main() {
+fn main() {
     http::setup();
-    let result = if utils::is_init_process() {
+    let result = if system::process::is_init_process() {
         init::main()
     } else {
         cli::main()
@@ -36,5 +31,3 @@ pub fn main() {
         std::process::exit(1);
     }
 }
-
-mod component_format;

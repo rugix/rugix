@@ -1,3 +1,6 @@
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
 //! Common functionality for Rugix's various CLIs.
 
 use std::fmt;

@@ -16,7 +16,7 @@ use rugix_component_set::Component;
 use crate::config::component::CapabilityDeclaration;
 use crate::config::component::CapabilitySelectorDeclaration;
 use crate::config::component::ComponentDeclaration;
-use crate::system::SystemResult;
+use crate::error::SystemResult;
 
 /// Parse and validate one TOML or JSON component declaration.
 #[tracing::instrument(level = "debug", skip(content))]

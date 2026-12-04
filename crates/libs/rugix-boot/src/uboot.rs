@@ -1,3 +1,5 @@
+//! Rugix's U-Boot environment files.
+
 use std::collections::HashMap;
 use std::io;
 use std::path::Path;
@@ -95,14 +97,25 @@ impl UBootEnv {
 /// Error loading an U-Boot environment.
 #[derive(Debug, Error)]
 pub enum UBootEnvLoadError {
+    /// The environment could not be read.
     #[error(transparent)]
     Io(#[from] io::Error),
+    /// The environment file has a size of the given number of bytes, too small for its
+    /// checksum.
     #[error("invalid size of environment file ({0} bytes)")]
     InvalidSize(usize),
+    /// The checksum of the environment does not match its content.
     #[error("invalid CRC32 checksum (found: {found:?}, expected: {expected:?}")]
-    InvalidChecksum { found: [u8; 4], expected: [u8; 4] },
+    InvalidChecksum {
+        /// Checksum stored in the environment.
+        found: [u8; 4],
+        /// Checksum of the environment's content.
+        expected: [u8; 4],
+    },
+    /// An entry is not valid UTF-8.
     #[error("invalid UTF-8 encoding in entry")]
     InvalidUtf8(#[from] std::str::Utf8Error),
+    /// An entry has no `=`.
     #[error("invalid entry without `=`")]
     InvalidEntry,
 }

@@ -1,3 +1,6 @@
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
 //! Content-addressed file store that deduplicates and compresses chunks.
 //!
 //! A [`Store`] keeps files as lists of chunks. Chunks are named after the hash of

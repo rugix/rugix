@@ -8,9 +8,8 @@ use std::io;
 use std::path::Path;
 use std::path::PathBuf;
 
-use crate::hooks::HooksLoader;
-use crate::hooks::RunOptions;
 use byte_calc::NumBytes;
+use journal::Journal;
 use reportify::ResultExt;
 use reportify::bail;
 use reportify::ensure;
@@ -36,16 +35,16 @@ use crate::config::bootstrapping::Filesystem;
 use crate::config::bootstrapping::SystemLayoutConfig;
 use crate::config::system::PartitionConfig;
 use crate::config::system::SystemConfig;
-use crate::system::SystemResult;
+use crate::error::SystemResult;
+use crate::hooks::HooksLoader;
+use crate::hooks::RunOptions;
 use crate::system::config::SYSTEM_CONFIG_PATH;
 use crate::system::data_partition::DriverContext;
 use crate::system::data_partition::resolve_driver;
+use crate::system::flags::clear_flag;
 use crate::system::paths::MOUNT_POINT_CONFIG;
 use crate::system::paths::MOUNT_POINT_DATA;
 use crate::system::root::SystemRoot;
-use crate::utils::clear_flag;
-
-use journal::Journal;
 
 mod journal;
 

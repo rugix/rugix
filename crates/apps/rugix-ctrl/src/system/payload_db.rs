@@ -1,11 +1,10 @@
 //! Payload database for block indices and payload state.
 
 use std::hash::BuildHasher;
+use std::io::BufReader;
 use std::path::Path;
 use std::path::PathBuf;
 
-use crate::slot_state::SlotState;
-use crate::system::SystemResult;
 use byte_calc::NumBytes;
 use hashbrown::DefaultHashBuilder;
 use hashbrown::HashTable;
@@ -24,8 +23,10 @@ use rugix_bundle::reader::StoredBlockProvider;
 use rugix_store::Store;
 use rugix_store::StoreBlockProvider;
 use si_crypto_hashes::HashAlgorithm;
-use std::io::BufReader;
 use tracing::warn;
+
+use crate::error::SystemResult;
+use crate::system::slot_state::SlotState;
 
 /// State of an installed payload (hashes, size, timestamp).
 ///

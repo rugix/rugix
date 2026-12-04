@@ -1,20 +1,21 @@
 //! Operations concerning the Rugix system and its components.
 
-use crate::hooks::HooksLoader;
 use reportify::ResultExt;
 use serde::Deserialize;
 use serde::Serialize;
 use tracing::info;
 use xscript::Vars;
 
+use crate::config::output::ComponentsCheckOutput;
+use crate::config::output::SystemInfoOutput;
+use crate::error::SystemResult;
+use crate::hooks::HooksLoader;
+use crate::system::System;
+
 use super::EventSink;
 use super::NoEvent;
 use super::Operation;
 use super::local::ExecutionContext;
-use crate::config::output::ComponentsCheckOutput;
-use crate::config::output::SystemInfoOutput;
-use crate::system::System;
-use crate::system::SystemResult;
 
 /// Query the current system state.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -96,7 +97,7 @@ impl Operation for RebootSystem {
 }
 
 fn query_system(system: &System) -> SystemResult<SystemInfoOutput> {
-    crate::system_state::state_from_system(system)
+    crate::system::info::state_from_system(system)
 }
 
 fn check_components() -> SystemResult<ComponentsCheckOutput> {

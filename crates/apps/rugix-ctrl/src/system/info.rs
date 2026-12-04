@@ -9,11 +9,6 @@ use reportify::ResultExt;
 use rugix_disk::blkdev::find_block_device;
 use tracing::error;
 
-use crate::payload_db;
-use crate::system::System;
-use crate::system::SystemResult;
-use crate::system::paths::MOUNT_POINT_DATA;
-
 use crate::config::output::BootGroupInfoOutput;
 use crate::config::output::BootInfoOutput;
 use crate::config::output::SlotInfoOutput;
@@ -21,6 +16,10 @@ use crate::config::output::StateInfoActiveOutput;
 use crate::config::output::StateInfoErrorOutput;
 use crate::config::output::StateInfoOutput;
 use crate::config::output::SystemInfoOutput;
+use crate::error::SystemResult;
+use crate::system::System;
+use crate::system::paths::MOUNT_POINT_DATA;
+use crate::system::payload_db;
 
 pub fn state_from_system(system: &System) -> SystemResult<SystemInfoOutput> {
     let slots = system

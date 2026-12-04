@@ -8,6 +8,8 @@
 //! filesystem and optionally make Rugix Ctrl the init process. Rugix Bakery uses them
 //! when building images, and Rugix Ctrl when bootstrapping a system.
 
+#![warn(missing_docs)]
+
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
@@ -25,9 +27,12 @@ pub mod tryboot;
 pub mod uboot;
 
 reportify::new_whatever_type! {
+    /// Error patching the boot configuration of a boot group.
     pub BootPatchError
 }
 
+/// Patches `boot.grubenv` to use the given root device and Rugix Ctrl as its init
+/// process.
 pub fn grub_patch_env(
     boot_dir: impl AsRef<Path>,
     root: impl AsRef<str>,

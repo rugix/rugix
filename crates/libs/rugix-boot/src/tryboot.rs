@@ -1,3 +1,5 @@
+//! Raspberry Pi tryboot configuration and the one-time boot flag.
+
 use std::io;
 
 use crate::rpi;
@@ -16,13 +18,18 @@ boot_partition=3
 [tryboot]
 boot_partition=2";
 
+/// Section of an `autoboot.txt` file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AutobootSection {
+    /// A section other than `[all]` and `[tryboot]`.
     Unknown,
+    /// The `[all]` section, which applies to every boot.
     All,
+    /// The `[tryboot]` section, which applies to one-time boots.
     Tryboot,
 }
 
+/// Request a one-time boot of the spare boot group through the firmware.
 pub fn set_spare_flag() -> Result<(), io::Error> {
     // Instead of rebooting with `reboot "0 tryboot"`, we directly set the
     // required flag via Raspberry Pi's firmware interface. By default,
@@ -35,6 +42,7 @@ pub fn set_spare_flag() -> Result<(), io::Error> {
     Ok(())
 }
 
+/// Clear the request for a one-time boot of the spare boot group, if set.
 pub fn clear_spare_flag() -> Result<(), io::Error> {
     if rpi::get_tryboot_flag()? {
         rpi::set_tryboot_flag(false)?;
