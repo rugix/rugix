@@ -3,10 +3,12 @@
 use std::fs;
 use std::io::Read;
 use std::os::unix::fs::FileTypeExt;
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
@@ -32,6 +34,7 @@ use super::protocol::write_event;
 use super::protocol::write_output;
 use crate::bundle::source::BundleInput;
 use crate::bundle::source::InstallSource;
+use crate::bundle::source::VerificationDeadline;
 use crate::config::load_ctrl_config;
 use crate::error::CtrlError;
 use crate::error::CtrlResult;
@@ -57,11 +60,35 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 /// Time the daemon waits for a rejected client to accept the rejection.
 const REJECTION_TIMEOUT: Duration = Duration::from_secs(1);
 
+/// Time within which a client's bundle must be verified.
+///
+/// Bounds how long a bundle that turns out not to be trusted can occupy a connection.
+const VERIFICATION_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// Bytes a client must send of a streamed bundle within each [`IDLE_TIMEOUT`].
+///
+/// Installing a system update holds the update lock while its payloads stream in, so a
+/// client must not hold it by sending a byte now and then.
+const MIN_STREAM_PROGRESS: u64 = 64 * 1024;
+
 pub(crate) fn serve(settings: DaemonSettings) -> CtrlResult<()> {
     prepare_socket(&settings.socket_path)?;
-    let listener = UnixListener::bind(&settings.socket_path)
+    // The socket must not be accessible beyond its owner before its mode is set, which
+    // clients that connect in between would keep.
+    let umask = nix::sys::stat::umask(nix::sys::stat::Mode::from_bits_truncate(0o177));
+    let listener = UnixListener::bind(&settings.socket_path);
+    nix::sys::stat::umask(umask);
+    let listener = listener
         .whatever("unable to bind daemon socket")
         .field("socket", settings.socket_path.clone())?;
+    if let Some(group) = &settings.socket_group {
+        let group = nix::unistd::Group::from_name(group)
+            .whatever("unable to look up daemon socket group")?
+            .ok_or_else(|| reportify::whatever!("daemon socket group {group:?} does not exist"))?;
+        nix::unistd::chown(&settings.socket_path, None, Some(group.gid))
+            .whatever("unable to set daemon socket group")
+            .field("socket", settings.socket_path.clone())?;
+    }
     fs::set_permissions(&settings.socket_path, fs::Permissions::from_mode(0o660))
         .whatever("unable to set daemon socket permissions")
         .field("socket", settings.socket_path.clone())?;
@@ -85,6 +112,7 @@ pub(crate) fn serve(settings: DaemonSettings) -> CtrlResult<()> {
             }
             if let Err(error) = write_error(
                 &mut socket,
+                settings.max_control_frame_size,
                 ErrorKind::Protocol,
                 "daemon is busy, try again later".to_owned(),
             ) {
@@ -128,9 +156,12 @@ fn handle_connection(
     ) {
         Ok(request) => request,
         Err(error) => {
-            if let Err(write_error) =
-                write_error(&mut socket, ErrorKind::Protocol, client_message(&error))
-            {
+            if let Err(write_error) = write_error(
+                &mut socket,
+                max_control_frame_size,
+                ErrorKind::Protocol,
+                client_message(&error),
+            ) {
                 warn!(error = ?write_error, "unable to report daemon protocol error");
             }
             return Err(error);
@@ -139,11 +170,34 @@ fn handle_connection(
     socket
         .set_read_timeout(Some(IDLE_TIMEOUT))
         .whatever("unable to set daemon read timeout")?;
+    // Record who requests what across the privilege boundary.
+    let peer = nix::sys::socket::getsockopt(&socket, nix::sys::socket::sockopt::PeerCredentials)
+        .whatever("unable to read daemon client credentials")?;
+    let operation = request.name();
     if let Err(error) = policy.authorize(&request) {
-        write_error(&mut socket, ErrorKind::Operation, client_message(&error))?;
+        warn!(
+            uid = peer.uid(),
+            gid = peer.gid(),
+            pid = peer.pid(),
+            operation,
+            "denied daemon request"
+        );
+        write_error(
+            &mut socket,
+            max_control_frame_size,
+            ErrorKind::Operation,
+            client_message(&error),
+        )?;
         return Ok(());
     }
-    dispatch(request, socket, config, daemon_info)
+    info!(
+        uid = peer.uid(),
+        gid = peer.gid(),
+        pid = peer.pid(),
+        operation,
+        "admitted daemon request"
+    );
+    dispatch(request, socket, config, daemon_info, max_control_frame_size)
 }
 
 fn dispatch(
@@ -151,58 +205,78 @@ fn dispatch(
     mut socket: UnixStream,
     config: &Config,
     daemon_info: &DaemonInfo,
+    max_frame_size: usize,
 ) -> CtrlResult<()> {
     let executor = LocalExecutor::new(config);
     match request {
-        Request::QueryInfo => write_output(&mut socket, daemon_info),
+        Request::QueryInfo => write_output(&mut socket, max_frame_size, daemon_info),
         Request::InstallBundle(operation) => {
+            let deadline = VerificationDeadline::after(Some(VERIFICATION_TIMEOUT));
             let input = match &operation.source {
-                InstallSource::Stream => BundleInput::Stream(Box::new(
+                InstallSource::Stream => BundleInput::Stream(Box::new(ProgressReader::new(
                     socket
                         .try_clone()
                         .whatever("unable to prepare daemon bundle input")?,
-                )),
+                    deadline.clone(),
+                ))),
                 InstallSource::Http { .. } => BundleInput::None,
             };
-            execute_operation(&executor, operation, input, &mut socket)
+            let executor = executor.with_verification_deadline(deadline);
+            execute_operation(&executor, operation, input, &mut socket, max_frame_size)
         }
-        Request::QuerySystem(operation) => execute_operation(&executor, operation, (), &mut socket),
+        Request::QuerySystem(operation) => {
+            execute_operation(&executor, operation, (), &mut socket, max_frame_size)
+        }
         Request::CheckComponents(operation) => {
-            execute_operation(&executor, operation, (), &mut socket)
+            execute_operation(&executor, operation, (), &mut socket, max_frame_size)
         }
-        Request::ListApps(operation) => execute_operation(&executor, operation, (), &mut socket),
-        Request::QueryApp(operation) => execute_operation(&executor, operation, (), &mut socket),
+        Request::ListApps(operation) => {
+            execute_operation(&executor, operation, (), &mut socket, max_frame_size)
+        }
+        Request::QueryApp(operation) => {
+            execute_operation(&executor, operation, (), &mut socket, max_frame_size)
+        }
         Request::QueryAppConfiguration(operation) => {
-            execute_operation(&executor, operation, (), &mut socket)
+            execute_operation(&executor, operation, (), &mut socket, max_frame_size)
         }
         Request::QueryAppConfigurationSchema(operation) => {
-            execute_operation(&executor, operation, (), &mut socket)
+            execute_operation(&executor, operation, (), &mut socket, max_frame_size)
         }
         Request::QueryAppLogs(operation) => {
-            execute_operation(&executor, operation, (), &mut socket)
+            execute_operation(&executor, operation, (), &mut socket, max_frame_size)
         }
         Request::SetAppConfiguration(operation) => {
-            execute_operation(&executor, operation, (), &mut socket)
+            execute_operation(&executor, operation, (), &mut socket, max_frame_size)
         }
         Request::FactoryReset(operation) => {
-            execute_operation(&executor, operation, (), &mut socket)
+            execute_operation(&executor, operation, (), &mut socket, max_frame_size)
         }
         Request::CommitSystem(operation) => {
-            execute_operation(&executor, operation, (), &mut socket)
+            execute_operation(&executor, operation, (), &mut socket, max_frame_size)
         }
         Request::RebootSystem(operation) => {
-            execute_operation(&executor, operation, (), &mut socket)
+            execute_operation(&executor, operation, (), &mut socket, max_frame_size)
         }
-        Request::ActivateApp(operation) => execute_operation(&executor, operation, (), &mut socket),
+        Request::ActivateApp(operation) => {
+            execute_operation(&executor, operation, (), &mut socket, max_frame_size)
+        }
         Request::DeactivateApp(operation) => {
-            execute_operation(&executor, operation, (), &mut socket)
+            execute_operation(&executor, operation, (), &mut socket, max_frame_size)
         }
-        Request::StartApp(operation) => execute_operation(&executor, operation, (), &mut socket),
-        Request::StopApp(operation) => execute_operation(&executor, operation, (), &mut socket),
-        Request::RollbackApp(operation) => execute_operation(&executor, operation, (), &mut socket),
-        Request::RemoveApp(operation) => execute_operation(&executor, operation, (), &mut socket),
+        Request::StartApp(operation) => {
+            execute_operation(&executor, operation, (), &mut socket, max_frame_size)
+        }
+        Request::StopApp(operation) => {
+            execute_operation(&executor, operation, (), &mut socket, max_frame_size)
+        }
+        Request::RollbackApp(operation) => {
+            execute_operation(&executor, operation, (), &mut socket, max_frame_size)
+        }
+        Request::RemoveApp(operation) => {
+            execute_operation(&executor, operation, (), &mut socket, max_frame_size)
+        }
         Request::GarbageCollectApps(operation) => {
-            execute_operation(&executor, operation, (), &mut socket)
+            execute_operation(&executor, operation, (), &mut socket, max_frame_size)
         }
     }
 }
@@ -212,15 +286,42 @@ fn execute_operation<O: Operation>(
     operation: O,
     input: O::Input,
     socket: &mut UnixStream,
+    max_frame_size: usize,
 ) -> CtrlResult<()> {
-    let mut events = SocketEventSink::new(socket);
+    let mut events = SocketEventSink::new(socket, max_frame_size);
     let result = executor.execute(operation, input, &mut events);
-    events.finish()?;
+    // An event that cannot be encoded leaves the socket usable, so the client learns why
+    // the operation's events stopped.
+    if let Err(error) = events.finish() {
+        error!(error = ?error, "unable to send daemon event");
+        return write_error(
+            socket,
+            max_frame_size,
+            ErrorKind::Operation,
+            client_message(&error),
+        );
+    }
     match result {
-        Ok(output) => write_output(socket, &output),
+        Ok(output) => match write_output(socket, max_frame_size, &output) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                error!(error = ?error, "unable to send daemon output");
+                write_error(
+                    socket,
+                    max_frame_size,
+                    ErrorKind::Operation,
+                    client_message(&error),
+                )
+            }
+        },
         Err(error) => {
             error!(error = ?error, "daemon operation failed");
-            write_error(socket, ErrorKind::Operation, client_message(&error))
+            write_error(
+                socket,
+                max_frame_size,
+                ErrorKind::Operation,
+                client_message(&error),
+            )
         }
     }
 }
@@ -284,6 +385,159 @@ impl Read for DeadlineReader<'_> {
     }
 }
 
+/// Reader of a streamed bundle that fails unless the client sends at least
+/// [`MIN_STREAM_PROGRESS`] bytes within each [`IDLE_TIMEOUT`] of waiting for it.
+///
+/// Only time spent waiting in reads counts, so that the daemon's own work between
+/// reads, such as waiting for a lock, does not count against the client.
+///
+/// Until the bundle is verified, reads also end at its verification deadline.
+struct ProgressReader {
+    socket: UnixStream,
+    deadline: VerificationDeadline,
+    window_waited: Duration,
+    window_bytes: u64,
+}
+
+impl ProgressReader {
+    fn new(socket: UnixStream, deadline: VerificationDeadline) -> Self {
+        Self {
+            socket,
+            deadline,
+            window_waited: Duration::ZERO,
+            window_bytes: 0,
+        }
+    }
+}
+
+impl Read for ProgressReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let timeout = match self.deadline.remaining() {
+            Some(remaining) if remaining.is_zero() => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "bundle was not verified in time",
+                ));
+            }
+            Some(remaining) => remaining.min(IDLE_TIMEOUT),
+            None => IDLE_TIMEOUT,
+        };
+        self.socket.set_read_timeout(Some(timeout))?;
+        let started = Instant::now();
+        let count = self.socket.read(buf)?;
+        self.window_waited += started.elapsed();
+        self.window_bytes += count as u64;
+        if self.window_waited >= IDLE_TIMEOUT {
+            // The end of the stream needs no further progress.
+            if self.window_bytes < MIN_STREAM_PROGRESS && count > 0 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "client sends the bundle too slowly",
+                ));
+            }
+            self.window_waited = Duration::ZERO;
+            self.window_bytes = 0;
+        }
+        Ok(count)
+    }
+}
+
+/// Fail unless only the daemon's user or root can change which socket `directory`
+/// leads to.
+///
+/// Resolves the path one component at a time. Every directory on the way, including
+/// those that symbolic links pass through, must belong to the daemon's user or root and
+/// must not be writable by its group or others, unless its sticky bit keeps others from
+/// replacing the entries they do not own, as for `/tmp`. Symbolic links must belong to
+/// the daemon's user or root. The directory itself must belong to the daemon's user and
+/// must not be writable by its group or others.
+fn check_socket_directory(directory: &Path) -> CtrlResult<()> {
+    use std::ffi::OsString;
+    use std::path::Component;
+
+    /// Symbolic links followed at most, as Linux does.
+    const MAX_LINKS: usize = 40;
+
+    let euid = nix::unistd::geteuid().as_raw();
+    let untrusted = |path: &Path| -> CtrlResult<()> {
+        bail!(
+            "daemon socket directory {} is not trusted, because users other than the daemon's could change {}",
+            directory.display(),
+            path.display()
+        )
+    };
+    let metadata = |path: &Path| {
+        fs::symlink_metadata(path)
+            .whatever("unable to inspect daemon socket directory")
+            .field("path", path.to_owned())
+    };
+    let given = std::path::absolute(directory)
+        .whatever("unable to resolve daemon socket directory")
+        .field("path", directory.to_owned())?;
+    // Components as owned strings, with the root as `/`, so that link targets can be
+    // spliced in.
+    let segments = |path: &Path| -> Vec<OsString> {
+        path.components()
+            .map(|component| match component {
+                Component::RootDir | Component::Prefix(_) => OsString::from("/"),
+                component => component.as_os_str().to_owned(),
+            })
+            .collect()
+    };
+    let mut pending = std::collections::VecDeque::from(segments(&given));
+    let mut current = PathBuf::new();
+    let mut links = 0;
+    while let Some(segment) = pending.pop_front() {
+        let next = match segment.to_str() {
+            Some("/") => PathBuf::from("/"),
+            Some(".") => continue,
+            Some("..") => {
+                current.pop();
+                continue;
+            }
+            _ => current.join(&segment),
+        };
+        let entry = metadata(&next)?;
+        if entry.file_type().is_symlink() {
+            if entry.uid() != euid && entry.uid() != 0 {
+                return untrusted(&next);
+            }
+            links += 1;
+            if links > MAX_LINKS {
+                bail!(
+                    "too many symbolic links in daemon socket directory {}",
+                    directory.display()
+                );
+            }
+            let target = fs::read_link(&next)
+                .whatever("unable to read daemon socket directory link")
+                .field("path", next.clone())?;
+            // A relative target continues from the directory that contains the link.
+            for segment in segments(&target).into_iter().rev() {
+                pending.push_front(segment);
+            }
+            continue;
+        }
+        if !entry.is_dir() {
+            bail!(
+                "daemon socket directory {} is not a directory",
+                next.display()
+            );
+        }
+        if (entry.uid() != euid && entry.uid() != 0)
+            || (entry.mode() & 0o022 != 0 && entry.mode() & 0o1000 == 0)
+        {
+            return untrusted(&next);
+        }
+        current = next;
+    }
+    let entry = metadata(&current)?;
+    if entry.uid() != euid || entry.mode() & 0o022 != 0 {
+        return untrusted(&current);
+    }
+    Ok(())
+}
+
 fn prepare_socket(socket_path: &Path) -> CtrlResult<()> {
     let parent = socket_path
         .parent()
@@ -291,6 +545,7 @@ fn prepare_socket(socket_path: &Path) -> CtrlResult<()> {
     fs::create_dir_all(parent)
         .whatever("unable to create daemon socket directory")
         .field("path", parent.to_owned())?;
+    check_socket_directory(parent)?;
     let metadata = match fs::symlink_metadata(socket_path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -321,13 +576,15 @@ fn prepare_socket(socket_path: &Path) -> CtrlResult<()> {
 
 struct SocketEventSink<'a> {
     socket: &'a mut UnixStream,
+    max_frame_size: usize,
     error: Option<Report<CtrlError>>,
 }
 
 impl<'a> SocketEventSink<'a> {
-    fn new(socket: &'a mut UnixStream) -> Self {
+    fn new(socket: &'a mut UnixStream, max_frame_size: usize) -> Self {
         Self {
             socket,
+            max_frame_size,
             error: None,
         }
     }
@@ -343,7 +600,7 @@ impl<'a> SocketEventSink<'a> {
 impl<E: serde::Serialize> EventSink<E> for SocketEventSink<'_> {
     fn emit(&mut self, event: E) {
         if self.error.is_none() {
-            self.error = write_event(self.socket, &event).err();
+            self.error = write_event(self.socket, self.max_frame_size, &event).err();
         }
     }
 }
@@ -390,8 +647,11 @@ mod tests {
     use indexmap::IndexMap;
 
     use super::DeadlineReader;
+    use super::ProgressReader;
+    use super::check_socket_directory;
     use super::client_message;
     use super::handle_connection;
+    use crate::bundle::source::VerificationDeadline;
     use crate::daemon::config::DaemonFeatureSettings;
     use crate::daemon::config::DaemonSettings;
     use crate::daemon::policy::AdmissionPolicy;
@@ -404,11 +664,65 @@ mod tests {
     use crate::schema::config::Config;
     use crate::schema::output::AppListEntryOutput;
 
+    /// Verifies that a socket directory that others can change is refused.
+    #[test]
+    fn socket_directories_must_be_trusted() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("run");
+        std::fs::create_dir(&directory).unwrap();
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o755)).unwrap();
+        check_socket_directory(&directory).unwrap();
+
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o775)).unwrap();
+        assert!(check_socket_directory(&directory).is_err());
+
+        // A writable ancestor without the sticky bit lets others replace the directory.
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(check_socket_directory(&directory).is_err());
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o1777)).unwrap();
+        check_socket_directory(&directory).unwrap();
+
+        // A link in a directory that others can change may later lead elsewhere.
+        let untrusted = root.path().join("untrusted");
+        std::fs::create_dir(&untrusted).unwrap();
+        std::fs::set_permissions(&untrusted, std::fs::Permissions::from_mode(0o777)).unwrap();
+        std::os::unix::fs::symlink(&directory, untrusted.join("link")).unwrap();
+        assert!(check_socket_directory(&untrusted.join("link")).is_err());
+
+        // A trusted start and destination do not help if a link passes through a
+        // directory that others can change.
+        let trusted = root.path().join("trusted");
+        std::fs::create_dir(&trusted).unwrap();
+        std::fs::set_permissions(&trusted, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::os::unix::fs::symlink(untrusted.join("hop"), trusted.join("start")).unwrap();
+        std::os::unix::fs::symlink(&directory, untrusted.join("hop")).unwrap();
+        assert!(check_socket_directory(&trusted.join("start")).is_err());
+        std::os::unix::fs::symlink(&directory, trusted.join("direct")).unwrap();
+        check_socket_directory(&trusted.join("direct")).unwrap();
+    }
+
+    /// Verifies that reading a streamed bundle ends at its verification deadline.
+    #[test]
+    fn stream_reads_end_at_the_verification_deadline() {
+        let (_client, server) = UnixStream::pair().unwrap();
+        let deadline = VerificationDeadline::after(Some(Duration::from_millis(100)));
+        let started = Instant::now();
+        assert!(
+            ProgressReader::new(server, deadline)
+                .read(&mut [0; 8])
+                .is_err()
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
     #[test]
     fn typed_query_round_trips_through_daemon_dispatch_and_local_execution() {
         let (mut client, server) = UnixStream::pair().unwrap();
         let settings = DaemonSettings {
             socket_path: PathBuf::from("/tmp/rugix-test.sock"),
+            socket_group: None,
             max_control_frame_size: 1024 * 1024,
             dangerously_insecure: false,
             features: DaemonFeatureSettings::default(),

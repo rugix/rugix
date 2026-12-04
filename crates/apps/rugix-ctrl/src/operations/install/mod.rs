@@ -31,6 +31,7 @@ use crate::apps::manager::AppManager;
 use crate::bundle::source::BundleInput;
 use crate::bundle::source::BundleSourceResult;
 use crate::bundle::source::InstallSource;
+use crate::bundle::source::VerificationDeadline;
 use crate::bundle::source::with_bundle_source;
 use crate::error::CtrlResult;
 use crate::schema::apps::AppConfiguration;
@@ -77,6 +78,7 @@ impl Operation for InstallBundle {
                         source,
                         input,
                         options,
+                        context.verification_deadline(),
                         ResolvedInstallTarget::Apps(manager),
                         events,
                     )
@@ -87,52 +89,17 @@ impl Operation for InstallBundle {
                 keep_overlay,
                 boot_group,
             } => {
-                let _update_lock = lock_update()?;
                 events.emit(BundleInstallEvent::Started);
-                let system = System::initialize()?;
-                if system.needs_commit()? {
-                    bail!("system needs to be committed before installing an update");
-                }
-                let boot_group = match boot_group.as_deref() {
-                    Some(group_name) => {
-                        let Some(group) = system.boot_entries().find_by_name(group_name) else {
-                            bail!("unable to find boot group {group_name}");
-                        };
-                        Some(group)
-                    }
-                    None => {
-                        if system.boot_entries().iter().count() > 2 {
-                            None
-                        } else {
-                            system
-                                .boot_entries()
-                                .iter()
-                                .find(|(_, entry)| !entry.active())
-                        }
-                    }
-                };
-                if let Some((_, boot_group)) = boot_group {
-                    info!("installing update to boot group {:?}", boot_group.name());
-                    if boot_group.active() {
-                        bail!("selected boot group {} is active", boot_group.name());
-                    }
-                }
-                // Fail before the update runs, not after.
-                if boot_group.is_none()
-                    && let Some(mode) = reboot
-                    && !matches!(mode, SystemRebootMode::No)
-                {
-                    bail!(
-                        "{mode:?} reboot requires a target boot group, select it with `--boot-group`"
-                    );
-                }
+                // Fail before reading the bundle. The update lock is taken only once the
+                // bundle is verified, which then checks the system again.
+                SystemTarget::resolve(boot_group.as_deref(), reboot)?;
                 install_bundle(
                     context.config(),
                     source,
                     input,
                     options,
+                    context.verification_deadline(),
                     ResolvedInstallTarget::System {
-                        system: &system,
                         boot_group,
                         reboot,
                         keep_overlay,
@@ -214,8 +181,7 @@ mod system;
 enum ResolvedInstallTarget<'a> {
     Apps(&'a AppManager),
     System {
-        system: &'a System,
-        boot_group: Option<(BootGroupIdx, &'a BootGroup)>,
+        boot_group: Option<String>,
         reboot: Option<SystemRebootMode>,
         keep_overlay: bool,
     },
@@ -223,7 +189,60 @@ enum ResolvedInstallTarget<'a> {
 
 enum TargetInstallOutput {
     Apps,
-    System(SystemRebootMode),
+    System {
+        target: Box<SystemTarget>,
+        default_reboot: SystemRebootMode,
+        /// The update lock, held until the boot selection is complete.
+        _update_lock: nix::fcntl::Flock<fs::File>,
+    },
+}
+
+/// System that an update is installed to, with its target boot group, if any.
+struct SystemTarget {
+    system: System,
+    boot_group: Option<BootGroupIdx>,
+}
+
+impl SystemTarget {
+    /// Check that the system can take an update and select the target boot group.
+    fn resolve(boot_group: Option<&str>, reboot: Option<SystemRebootMode>) -> CtrlResult<Self> {
+        let system = System::initialize()?;
+        if system.needs_commit()? {
+            bail!("system needs to be committed before installing an update");
+        }
+        let boot_group = match boot_group {
+            Some(group_name) => {
+                let Some((idx, _)) = system.boot_entries().find_by_name(group_name) else {
+                    bail!("unable to find boot group {group_name}");
+                };
+                Some(idx)
+            }
+            None if system.boot_entries().iter().count() > 2 => None,
+            None => system
+                .boot_entries()
+                .iter()
+                .find(|(_, entry)| !entry.active())
+                .map(|(idx, _)| idx),
+        };
+        if let Some(idx) = boot_group {
+            let group = &system.boot_entries()[idx];
+            if group.active() {
+                bail!("selected boot group {} is active", group.name());
+            }
+        }
+        if boot_group.is_none()
+            && let Some(mode) = reboot
+            && !matches!(mode, SystemRebootMode::No)
+        {
+            bail!("{mode:?} reboot requires a target boot group, select it with `--boot-group`");
+        }
+        Ok(Self { system, boot_group })
+    }
+
+    fn boot_group(&self) -> Option<(BootGroupIdx, &BootGroup)> {
+        self.boot_group
+            .map(|idx| (idx, &self.system.boot_entries()[idx]))
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -246,6 +265,7 @@ fn install_bundle(
     source: InstallSource,
     input: BundleInput,
     options: BundleInstallOptions,
+    deadline: &VerificationDeadline,
     target: ResolvedInstallTarget<'_>,
     events: &mut dyn EventSink<BundleInstallEvent>,
 ) -> CtrlResult<()> {
@@ -262,40 +282,53 @@ fn install_bundle(
         input,
         &options,
         kind,
+        deadline,
         |bundle_reader| match &target {
             ResolvedInstallTarget::Apps(manager) => {
                 apps::install_payloads(config, manager, bundle_reader, &options, events)?;
                 Ok(TargetInstallOutput::Apps)
             }
             ResolvedInstallTarget::System {
-                system,
                 boot_group,
+                reboot,
                 keep_overlay,
-                ..
-            } => system::install_payloads(
-                system,
-                config,
-                bundle_reader,
-                boot_group.as_ref(),
-                &options,
-                *keep_overlay,
-                events,
-            )
-            .map(TargetInstallOutput::System),
+            } => {
+                // Only a client with a verified bundle can hold the update lock.
+                let update_lock = lock_update()?;
+                let target = SystemTarget::resolve(boot_group.as_deref(), *reboot)?;
+                if let Some((_, group)) = target.boot_group() {
+                    info!("installing update to boot group {:?}", group.name());
+                }
+                let default_reboot = system::install_payloads(
+                    &target.system,
+                    config,
+                    bundle_reader,
+                    target.boot_group().as_ref(),
+                    &options,
+                    *keep_overlay,
+                    events,
+                )?;
+                Ok(TargetInstallOutput::System {
+                    target: Box::new(target),
+                    default_reboot,
+                    _update_lock: update_lock,
+                })
+            }
         },
     )?;
 
     match (target, output) {
         (ResolvedInstallTarget::Apps(_), TargetInstallOutput::Apps) => Ok(()),
         (
-            ResolvedInstallTarget::System {
-                system,
-                boot_group,
-                reboot,
-                ..
+            ResolvedInstallTarget::System { reboot, .. },
+            TargetInstallOutput::System {
+                target,
+                default_reboot,
+                _update_lock,
             },
-            TargetInstallOutput::System(default_reboot),
         ) => {
+            let system = &target.system;
+            let boot_group = target.boot_group();
             if let Some(stats) = download_stats {
                 info!(
                     "downloaded {:.1}% ({}/{}) of the full bundle",
@@ -460,13 +493,21 @@ fn with_verified_bundle<T>(
     input: BundleInput,
     options: &BundleInstallOptions,
     kind: BundleKind,
+    deadline: &VerificationDeadline,
     install: impl FnOnce(BundleReader) -> CtrlResult<T>,
 ) -> CtrlResult<BundleSourceResult<T>> {
-    with_bundle_source(source, input, |source, size_hint, reader_options| {
-        let bundle_reader = start_verified_bundle(config, source, options, kind, reader_options)?
-            .with_size_hint(size_hint);
-        install(bundle_reader)
-    })
+    with_bundle_source(
+        source,
+        input,
+        deadline,
+        |source, size_hint, reader_options| {
+            let bundle_reader =
+                start_verified_bundle(config, source, options, kind, reader_options)?
+                    .with_size_hint(size_hint);
+            deadline.settle_verified()?;
+            install(bundle_reader)
+        },
+    )
 }
 
 fn run_compatibility_check(

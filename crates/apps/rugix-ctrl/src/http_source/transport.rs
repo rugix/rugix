@@ -18,6 +18,9 @@ use ureq::unversioned::transport::time;
 
 use super::Cancellation;
 
+/// Longest wait for input before checking whether the download was canceled.
+const CANCELLATION_POLL_INTERVAL: Duration = Duration::from_millis(250);
+
 /// Place cancellation below TLS, which can perform several socket reads before
 /// returning plaintext. This chain preserves the enabled TCP, CONNECT, and Rustls
 /// transports; SOCKS and native TLS are not enabled in this application.
@@ -70,20 +73,35 @@ impl<T: Transport> Transport for IdleTransport<T> {
     }
 
     fn await_input(&mut self, mut timeout: NextTimeout) -> Result<bool, ureq::Error> {
-        if self.cancellation.is_canceled() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::ConnectionAborted,
-                "bundle download canceled",
-            )
-            .into());
-        }
         if *timeout.after > self.timeout {
             timeout = NextTimeout {
                 after: time::Duration::Exact(self.timeout),
                 reason: ureq::Timeout::RecvBody,
             };
         }
-        self.inner.await_input(timeout)
+        // Waiting in slices notices a cancellation while the peer sends nothing.
+        let Some(deadline) = std::time::Instant::now().checked_add(*timeout.after) else {
+            return self.inner.await_input(timeout);
+        };
+        loop {
+            if self.cancellation.is_canceled() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionAborted,
+                    "bundle download canceled",
+                )
+                .into());
+            }
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            let slice = remaining.min(CANCELLATION_POLL_INTERVAL);
+            let result = self.inner.await_input(NextTimeout {
+                after: time::Duration::Exact(slice),
+                reason: timeout.reason,
+            });
+            match result {
+                Err(ureq::Error::Timeout(_)) if slice < remaining => continue,
+                result => return result,
+            }
+        }
     }
 
     fn is_open(&mut self) -> bool {

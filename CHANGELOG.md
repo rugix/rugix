@@ -86,11 +86,53 @@
 - The output of `docker`, `docker compose`, and `systemctl` goes to stderr, so that it
   no longer mixes with JSON events on stdout.
 
+### Privileged Daemon
+
+- `rugix-ctrl apps install --config` through the daemon requires the `app-lifecycle`
+  feature, like setting the configuration directly. Previously, it bypassed that
+  feature.
+
+- The daemon refuses HTTP settings above fixed limits, at most 16 concurrent requests
+  of 16 MiB, 100 retries, a stall timeout of 10 minutes, and backoffs of 60 seconds,
+  and expects a streamed bundle to arrive at a rate of at least 64 KiB per 5 minutes
+  of waiting and to be verified within 5 minutes. System updates take the update lock
+  only once their bundle is verified, so that unverified bundles cannot hold it. The
+  daemon logs the credentials of each client with the operation it requests.
+  Previously, clients could make it buffer large amounts of memory or hold the update
+  lock.
+
+- The `socket-group` setting in `/etc/rugix/daemon.toml` sets the group of the
+  daemon's socket, so that the daemon can run as `root:root` and the files it creates
+  do not belong to its clients' group. The NixOS module uses it. The daemon creates
+  its socket without access for others and requires a socket directory that only its
+  user can modify, below directories that only it or root can modify, or that have
+  the sticky bit set.
+
+- Large outputs, such as those of `rugix-ctrl apps logs` and `rugix-ctrl apps info`
+  for apps with many generations, work through the daemon. Previously, they could
+  exceed the frame size limit of 8 MiB. The daemon protocol version is 2, so the
+  client and the daemon must run the same version.
+
+- A client whose streamed bundle the daemon rejected exits right away, even while its
+  input stays open.
+
+- `/etc/rugix/daemon.toml` rejects a relative `socket-path` and a
+  `max-control-frame-size` below 1024 bytes, so existing configurations with either
+  no longer load. Clients only send requests to a daemon that runs as root or as
+  their own user. Previously, a relative path could lead the daemon and its clients
+  to different sockets.
+
 ### Fixes
 
 - Rugix Ctrl prints JSON on a terminal with the fields in the same order as when its
   output is piped, and without colors if the terminal does not support them or
   `NO_COLOR` is set.
+
+- Rugix Ctrl syncs the directory of a cleared flag also when a previous attempt
+  removed the flag, so that a cleared deferred reboot cannot return after a power cut.
+  Bundle component paths must be in canonical form, so that distinct paths name
+  distinct files. Errors reading `/etc/rugix/ctrl.toml` other than a missing file are
+  reported instead of using the default configuration.
 
 - Rugix Ctrl replaces a corrupted chunk in its store when it stores the same chunk
   again, instead of referencing the corrupted copy.

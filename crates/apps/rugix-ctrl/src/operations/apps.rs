@@ -160,22 +160,28 @@ pub struct QueryAppLogs {
     pub(crate) query: LogQuery,
 }
 
+/// Records are events rather than the output, so that each takes a frame of its own
+/// through the daemon.
 impl Operation for QueryAppLogs {
     type Input = ();
-    type Event = NoEvent;
-    type Output = Vec<AppLogRecord>;
+    type Event = AppLogRecord;
+    type Output = ();
 
     fn execute(
         self,
         context: &ExecutionContext<'_>,
         _input: Self::Input,
-        _events: &mut dyn EventSink<Self::Event>,
+        events: &mut dyn EventSink<Self::Event>,
     ) -> CtrlResult<Self::Output> {
-        context.with_app_manager(|manager| {
+        let records = context.with_app_manager(|manager| {
             manager
                 .read_logs(&self.name, &self.query)
                 .whatever("unable to read app logs")
-        })
+        })?;
+        for record in records {
+            events.emit(record);
+        }
+        Ok(())
     }
 }
 

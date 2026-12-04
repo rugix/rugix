@@ -5,6 +5,7 @@ use reportify::ResultExt;
 use super::EventSink;
 use super::Operation;
 use crate::apps::manager::AppManager;
+use crate::bundle::source::VerificationDeadline;
 use crate::error::CtrlResult;
 use crate::schema::config::Config;
 
@@ -12,12 +13,18 @@ use crate::schema::config::Config;
 pub struct ExecutionContext<'a> {
     config: &'a Config,
     app_manager: Option<&'a AppManager>,
+    verification_deadline: VerificationDeadline,
 }
 
 impl ExecutionContext<'_> {
     /// Access the loaded Rugix Ctrl configuration.
     pub(crate) fn config(&self) -> &Config {
         self.config
+    }
+
+    /// Deadline for verifying a bundle, which bundle installations observe.
+    pub(crate) fn verification_deadline(&self) -> &VerificationDeadline {
+        &self.verification_deadline
     }
 
     /// Execute a function with the supplied or lazily loaded application manager.
@@ -53,8 +60,16 @@ impl<'a> LocalExecutor<'a> {
             context: ExecutionContext {
                 config,
                 app_manager: None,
+                verification_deadline: VerificationDeadline::default(),
             },
         }
+    }
+
+    /// Fail bundle installations whose bundle is not verified by `deadline`, so that
+    /// unverified bundles cannot occupy the executor.
+    pub(crate) fn with_verification_deadline(mut self, deadline: VerificationDeadline) -> Self {
+        self.context.verification_deadline = deadline;
+        self
     }
 
     /// Execute an operation on this host.

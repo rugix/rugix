@@ -1,7 +1,5 @@
 //! Commands managing the state and data partition.
 
-use std::fs;
-
 use reportify::ResultExt;
 use reportify::bail;
 
@@ -79,9 +77,9 @@ fn run_data_wipe(yes: bool, no_reboot: bool) -> CtrlResult<()> {
     let config_partition = system.require_config_partition()?;
     config_partition
         .ensure_writable(|| -> CtrlResult<()> {
+            // Setting the flag creates its directory durably.
             let rugix_dir = config_partition.path().join(".rugix");
-            fs::create_dir_all(&rugix_dir).whatever("unable to create `.rugix` directory")?;
-            fs::write(rugix_dir.join("wipe-data"), "")
+            crate::flags::set_flag(rugix_dir.join("wipe-data"))
                 .whatever("unable to write `wipe-data` marker")?;
             Ok(())
         })

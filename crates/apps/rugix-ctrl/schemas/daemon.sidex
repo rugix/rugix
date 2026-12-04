@@ -1,9 +1,13 @@
 /// Configuration for the privileged Rugix Ctrl daemon.
 #[json(rename_all = "kebab-case")]
 record DaemonConfig {
-    /// Path of the daemon's Unix socket.
+    /// Absolute path of the daemon's Unix socket.
     socket_path?: string,
-    /// Maximum size of a serialized control frame in bytes.
+    /// Group whose members may connect to the daemon's socket.
+    ///
+    /// Without it, the socket belongs to the daemon's effective group.
+    socket_group?: string,
+    /// Maximum size of a serialized control frame in bytes, at least 1024.
     max_control_frame_size?: u64,
     /// Allow installation options that bypass verification or compatibility checks.
     dangerously_insecure?: bool,
@@ -20,7 +24,8 @@ record DaemonFeatures {
     system_commit?: bool,
     /// Allow rebooting the system.
     system_reboot?: bool,
-    /// Allow starting, stopping, activating, removing, and garbage collecting apps,
+    /// Allow starting, stopping, activating, deactivating, rolling back, removing, and
+    /// garbage collecting apps, setting their configuration, also when installing them,
     /// and inspecting their configuration and logs.
     app_lifecycle?: bool,
 }

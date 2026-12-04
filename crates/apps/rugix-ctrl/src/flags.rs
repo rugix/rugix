@@ -22,16 +22,23 @@ pub fn set_flag_data(path: impl AsRef<Path>, data: &[u8]) -> CtrlResult<()> {
 pub fn clear_flag(path: impl AsRef<Path>) -> CtrlResult<()> {
     let path = path.as_ref();
     match fs::remove_file(path) {
-        Ok(()) => {
-            if let Some(parent) = path.parent() {
-                fs::File::open(parent)
-                    .whatever("unable to open flag directory")?
-                    .sync_all()
-                    .whatever("unable to synchronize flag directory")?;
-            }
-        }
+        Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error).whatever("unable to clear flag"),
+    }
+    // Synchronizing even if the flag is already gone completes an earlier clear whose
+    // synchronization failed.
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        match fs::File::open(parent) {
+            Ok(directory) => directory
+                .sync_all()
+                .whatever("unable to synchronize flag directory")?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error).whatever("unable to open flag directory"),
+        }
     }
     Ok(())
 }

@@ -110,13 +110,33 @@ impl DownloadTracker {
 }
 
 impl HttpSource {
+    #[cfg(test)]
     pub(crate) fn new(
         url: &str,
         strategy: RangeQueryStrategy,
         retry: RetryConfig,
         options: &HttpFetchConfig,
     ) -> CtrlResult<Self> {
-        Self::new_with_timeouts(url, strategy, retry, Duration::from_secs(60), options)
+        Self::new_cancelable(url, strategy, retry, options, Arc::default())
+    }
+
+    /// Open a source whose requests, including the first, end once `cancellation` is
+    /// canceled.
+    pub(crate) fn new_cancelable(
+        url: &str,
+        strategy: RangeQueryStrategy,
+        retry: RetryConfig,
+        options: &HttpFetchConfig,
+        cancellation: Arc<Cancellation>,
+    ) -> CtrlResult<Self> {
+        Self::new_with_timeouts(
+            url,
+            strategy,
+            retry,
+            Duration::from_secs(60),
+            options,
+            cancellation,
+        )
     }
 
     fn new_with_timeouts(
@@ -125,11 +145,11 @@ impl HttpSource {
         retry: RetryConfig,
         timeout: Duration,
         options: &HttpFetchConfig,
+        cancellation: Arc<Cancellation>,
     ) -> CtrlResult<Self> {
         if options.stall_timeout.is_zero() {
             bail!("HTTP stall timeout must be positive");
         }
-        let cancellation = Arc::new(Cancellation::default());
         // ureq carries a configured response deadline into body reads. The
         // request-send deadline also bounds GET response headers; the transport
         // bounds body idleness without expiring a progressing stream.
@@ -502,7 +522,7 @@ impl Cancellation {
             .expect("cancellation lock only guards a boolean")
     }
 
-    fn cancel(&self) {
+    pub(crate) fn cancel(&self) {
         *self
             .canceled
             .lock()
@@ -729,6 +749,7 @@ mod tests {
                     stall_timeout: TIMEOUT,
                     ..HttpFetchConfig::default()
                 },
+                Arc::default(),
             )
             .unwrap()
         }
@@ -1006,11 +1027,41 @@ mod tests {
                 &HttpFetchConfig {
                     stall_timeout: TIMEOUT * 3,
                     ..HttpFetchConfig::default()
-                }
+                },
+                Arc::default(),
             )
             .is_err()
         );
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    /// Verify that canceling ends the first request while its response stalls.
+    #[test]
+    fn cancellation_ends_a_stalled_first_request() {
+        let mut stalled = Response::full();
+        stalled.header_delay = Duration::from_secs(3);
+        let server = Server::new(vec![stalled]);
+        let cancellation = Arc::new(super::Cancellation::default());
+        let canceler = {
+            let cancellation = Arc::clone(&cancellation);
+            std::thread::spawn(move || {
+                std::thread::sleep(TIMEOUT);
+                cancellation.cancel();
+            })
+        };
+        let started = Instant::now();
+        assert!(
+            HttpSource::new_cancelable(
+                &server.url,
+                RangeQueryStrategy::Disabled,
+                RetryConfig::default(),
+                &HttpFetchConfig::default(),
+                cancellation,
+            )
+            .is_err()
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
+        canceler.join().unwrap();
     }
 
     /// Verify that the update downloader accepts HTTPS using the system trust store.

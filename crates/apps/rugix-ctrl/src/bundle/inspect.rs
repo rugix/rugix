@@ -36,7 +36,7 @@ pub(crate) fn inspect(
     source: InstallSource,
     input: BundleInput,
 ) -> CtrlResult<BundleInspectOutput> {
-    with_bundle_source(source, input, |source, _, options| {
+    with_bundle_source(source, input, &Default::default(), |source, _, options| {
         let reader = BundleReader::start_with_options(source, None, options)
             .whatever("unable to read bundle")?;
         inspect_reader(&reader)

@@ -41,6 +41,12 @@ pub trait EventSink<E> {
     fn emit(&mut self, event: E);
 }
 
+impl<E, F: FnMut(E)> EventSink<E> for F {
+    fn emit(&mut self, event: E) {
+        self(event)
+    }
+}
+
 /// The event type for operations that cannot emit events.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub enum NoEvent {}

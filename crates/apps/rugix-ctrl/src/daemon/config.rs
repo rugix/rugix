@@ -16,11 +16,14 @@ use crate::schema::daemon::DaemonInfo;
 const DAEMON_CONFIG_PATH: &str = "/etc/rugix/daemon.toml";
 const DEFAULT_SOCKET_PATH: &str = "/run/rugix/ctrl.sock";
 const DEFAULT_MAX_CONTROL_FRAME_SIZE: u64 = 8 * 1024 * 1024;
+/// Smallest maximum control frame size, leaving room for error messages.
+const MIN_MAX_CONTROL_FRAME_SIZE: u64 = 1024;
 
 /// Resolved configuration used by daemon clients and the server.
 #[derive(Debug, Clone)]
 pub(crate) struct DaemonSettings {
     pub(crate) socket_path: PathBuf,
+    pub(crate) socket_group: Option<String>,
     pub(crate) max_control_frame_size: usize,
     pub(crate) dangerously_insecure: bool,
     pub(crate) features: DaemonFeatureSettings,
@@ -72,17 +75,25 @@ fn resolve_daemon_settings(config: DaemonConfig) -> CtrlResult<DaemonSettings> {
     let max_control_frame_size = config
         .max_control_frame_size
         .unwrap_or(DEFAULT_MAX_CONTROL_FRAME_SIZE);
-    if max_control_frame_size == 0 {
-        bail!("daemon maximum control frame size must be greater than zero");
+    if max_control_frame_size < MIN_MAX_CONTROL_FRAME_SIZE {
+        bail!(
+            "daemon maximum control frame size must be at least {MIN_MAX_CONTROL_FRAME_SIZE} bytes"
+        );
     }
     let max_control_frame_size = usize::try_from(max_control_frame_size)
         .whatever("daemon maximum control frame size does not fit this platform")?;
+    let socket_path = config
+        .socket_path
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_SOCKET_PATH));
+    // The daemon and its clients may run in different working directories.
+    if !socket_path.is_absolute() {
+        bail!("daemon socket path {socket_path:?} must be absolute");
+    }
     let features = config.features.unwrap_or_default();
     Ok(DaemonSettings {
-        socket_path: config
-            .socket_path
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(DEFAULT_SOCKET_PATH)),
+        socket_path,
+        socket_group: config.socket_group.map(Into::into),
         max_control_frame_size,
         dangerously_insecure: config.dangerously_insecure.unwrap_or(false),
         features: DaemonFeatureSettings {
@@ -108,6 +119,18 @@ mod tests {
         assert!(!settings.features.system_commit);
         assert!(!settings.features.system_reboot);
         assert!(!settings.features.app_lifecycle);
+    }
+
+    #[test]
+    fn rejects_relative_socket_paths() {
+        let config = toml::from_str(r#"socket-path = "rugix.sock""#).unwrap();
+        assert!(resolve_daemon_settings(config).is_err());
+    }
+
+    #[test]
+    fn rejects_tiny_control_frames() {
+        let config = toml::from_str("max-control-frame-size = 1023").unwrap();
+        assert!(resolve_daemon_settings(config).is_err());
     }
 
     #[test]

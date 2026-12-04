@@ -7,6 +7,9 @@
     "socket-path": {
       "type": "string"
     },
+    "socket-group": {
+      "type": "string"
+    },
     "max-control-frame-size": {
       "type": [
         "integer",

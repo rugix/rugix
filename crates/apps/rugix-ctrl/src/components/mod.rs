@@ -739,23 +739,11 @@ fn read_bundle_component_file(
 }
 
 fn validate_bundle_component_path(path: &str) -> CtrlResult<()> {
-    let path = Path::new(path);
-    if path.is_absolute() {
-        bail!("bundle component path must be relative");
-    }
-    let mut has_component = false;
-    for component in path.components() {
-        let std::path::Component::Normal(part) = component else {
-            bail!("invalid bundle component path: {path:?}");
-        };
-        if part.to_str().is_some_and(str::is_empty) {
-            bail!("invalid bundle component path: {path:?}");
-        }
-        has_component = true;
-    }
-    if !has_component {
+    // A validated path has one spelling, so that distinct paths name distinct files.
+    if rugix_fs::path::ValidatedRelativePath::new(path).is_err() {
         bail!("invalid bundle component path: {path:?}");
     }
+    let path = Path::new(path);
     if !is_component_file(path) {
         bail!("unsupported bundle component file extension: {path:?}");
     }
