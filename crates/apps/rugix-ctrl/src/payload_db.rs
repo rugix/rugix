@@ -1,7 +1,8 @@
-//! Payload database for block indices and payload state.
+//! Payload database: the states and block indices of installed payloads of slots and
+//! app generations, and the lookup of their blocks for delta updates.
 
+use std::collections::HashMap;
 use std::hash::BuildHasher;
-use std::io::BufReader;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -10,28 +11,37 @@ use hashbrown::DefaultHashBuilder;
 use hashbrown::HashTable;
 use reportify::ResultExt;
 use reportify::whatever;
+use rugix_bundle::block_encoding::block_index::BlockIndex;
 use rugix_bundle::block_encoding::block_index::BlockIndexConfig;
 use rugix_bundle::block_encoding::block_index::compute_block_index;
-use rugix_bundle::format::BlockIndex;
-use rugix_bundle::format::decode::Decode;
-use rugix_bundle::format::decode::Decoder;
-use rugix_bundle::format::stlv::SeekReader;
-use rugix_bundle::format::{self};
 use rugix_bundle::manifest::ChunkerAlgorithm;
 use rugix_bundle::reader::StoredBlock;
 use rugix_bundle::reader::StoredBlockProvider;
 use rugix_store::Store;
 use rugix_store::StoreBlockProvider;
 use si_crypto_hashes::HashAlgorithm;
+use si_crypto_hashes::HashDigest;
 use tracing::warn;
 
-use crate::error::SystemResult;
-use crate::system::slot_state::SlotState;
+use crate::error::CtrlResult;
+use crate::paths::DATA_SLOTS_DIR;
+use crate::paths::MOUNT_POINT_DATA;
+use crate::paths::VAR_SLOTS_DIR;
 
-/// State of an installed payload (hashes, size, timestamp).
-///
-/// Currently identical to [`SlotState`] but separated so the two can diverge.
-pub type PayloadState = SlotState;
+/// State of an installed payload in a slot or an app generation.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PayloadState {
+    /// Hashes of the payload.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub hashes: HashMap<HashAlgorithm, HashDigest>,
+    /// Size of the payload, which is the defined part of a slot's block device.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<NumBytes>,
+    /// When the payload was installed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<jiff::Timestamp>,
+}
 
 /// Stored block index.
 #[derive(Debug, serde::Serialize)]
@@ -82,7 +92,7 @@ impl BlockProvider {
         }
     }
 
-    pub fn add_slot(&mut self, slot_name: &str, slot_file: PathBuf) -> SystemResult<()> {
+    pub fn add_slot(&mut self, slot_name: &str, slot_file: PathBuf) -> CtrlResult<()> {
         self.add_indices(&get_stored_indices(slot_name)?, slot_file)
     }
 
@@ -90,38 +100,38 @@ impl BlockProvider {
         &mut self,
         indices: &[StoredBlockIndex],
         data_file: PathBuf,
-    ) -> SystemResult<()> {
-        for index in indices {
-            if index.hash_algorithm != self.hash_algorithm {
+    ) -> CtrlResult<()> {
+        for stored in indices {
+            if stored.hash_algorithm != self.hash_algorithm {
                 continue;
             }
-            if index.chunker_algorithm != self.chunker_algorithm {
+            if stored.chunker_algorithm != self.chunker_algorithm {
                 continue;
             }
-            // Load the index.
-            let source = SeekReader::new(BufReader::new(
-                std::fs::File::open(&index.index_file).whatever("unable to open index file")?,
-            ))
-            .whatever("unable to open index reader")?;
-            let mut decoder = Decoder::new(source, 16, NumBytes::new(u64::MAX));
-            let atom = decoder
-                .next_atom_head()
-                .whatever("unable to decode bundle")?;
-            if !atom.is_start() || atom.tag() != format::tags::BLOCK_INDEX {
-                warn!("invalid block index file");
+            let bytes = std::fs::read(&stored.index_file).whatever("unable to read index file")?;
+            let index = match BlockIndex::decode(&bytes) {
+                Ok(index) => index,
+                Err(error) => {
+                    warn!(path = ?stored.index_file, "ignoring invalid block index: {error:#}");
+                    continue;
+                }
+            };
+            let config = index.config();
+            if config.hash_algorithm != self.hash_algorithm
+                || config.chunker != self.chunker_algorithm
+            {
+                warn!(
+                    path = ?stored.index_file,
+                    "ignoring block index whose algorithms do not match its file name",
+                );
                 continue;
             }
-            let index =
-                BlockIndex::decode(&mut decoder, atom).whatever("unable to decode block index")?;
             let file_idx = self.files.len();
             self.files.push(data_file);
-            let first_block_idx = self.hashes.len() / self.hash_algorithm.hash_size();
-            self.hashes.extend_from_slice(&index.block_hashes.raw);
-            let mut current_offset = NumBytes::ZERO;
-            for (block, size) in (first_block_idx..).zip(index.block_sizes.raw.as_chunks::<4>().0) {
-                let size = NumBytes::new(u32::from_be_bytes(*size).into());
-                self.dimensions.push((current_offset, size));
-                current_offset += size;
+            let first_block_idx = self.dimensions.len();
+            for (block, entry) in (first_block_idx..).zip(index.entries()) {
+                self.hashes.extend_from_slice(entry.hash);
+                self.dimensions.push((entry.offset, entry.size));
                 let table_hash = self.table_hasher.hash_one(self.get_hash(block));
                 self.table
                     .entry(
@@ -167,7 +177,7 @@ impl StoredBlockProvider for BlockProvider {
     }
 }
 
-pub fn erase(slot_name: &str) -> SystemResult<()> {
+pub fn erase(slot_name: &str) -> CtrlResult<()> {
     std::fs::remove_dir_all(db_dir().join(slot_name)).or_else(|error| match error.kind() {
         std::io::ErrorKind::NotFound => Ok(()),
         _ => Err(whatever!("unable to erase slot metadata")),
@@ -175,7 +185,7 @@ pub fn erase(slot_name: &str) -> SystemResult<()> {
 }
 
 /// Store a block index included with an installed payload.
-pub fn store_index(slot_name: &str, block_index: &BlockIndex) -> SystemResult<()> {
+pub fn store_index(slot_name: &str, block_index: &BlockIndex) -> CtrlResult<()> {
     store_index_in(db_dir(), slot_name, block_index)
 }
 
@@ -185,7 +195,7 @@ pub fn add_index(
     slot_file: &Path,
     chunker_algorithm: &ChunkerAlgorithm,
     hash_algorithm: &HashAlgorithm,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     add_index_in(
         db_dir(),
         slot_name,
@@ -201,7 +211,7 @@ pub fn ensure_index(
     slot_file: &Path,
     chunker_algorithm: &ChunkerAlgorithm,
     hash_algorithm: &HashAlgorithm,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     ensure_index_in(
         db_dir(),
         slot_name,
@@ -212,7 +222,7 @@ pub fn ensure_index(
 }
 
 /// Get the stored block indices.
-pub fn get_stored_indices(slot: &str) -> SystemResult<Vec<StoredBlockIndex>> {
+pub fn get_stored_indices(slot: &str) -> CtrlResult<Vec<StoredBlockIndex>> {
     let slot_dir = db_dir().join(slot);
     let mut indices = Vec::new();
     if slot_dir.exists() {
@@ -255,7 +265,7 @@ pub fn add_app_file_index(
     data_file: &Path,
     chunker_algorithm: &ChunkerAlgorithm,
     hash_algorithm: &HashAlgorithm,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     let path = gen_dir
         .join(".rugix/block-indices")
         .join(payload_path)
@@ -277,7 +287,7 @@ pub fn add_app_file_index(
 pub fn get_app_file_indices(
     gen_dir: &Path,
     payload_path: &str,
-) -> SystemResult<Vec<StoredBlockIndex>> {
+) -> CtrlResult<Vec<StoredBlockIndex>> {
     let index_dir = gen_dir.join(".rugix/block-indices").join(payload_path);
     let mut indices = Vec::new();
     if !index_dir.exists() {
@@ -314,7 +324,7 @@ pub fn get_app_file_indices(
 }
 
 /// Get the stored block state.
-pub fn get_stored_state(slot: &str) -> SystemResult<Option<SlotState>> {
+pub fn get_stored_state(slot: &str) -> CtrlResult<Option<PayloadState>> {
     let slot_dir = db_dir().join(slot);
     let state_file = slot_dir.join("state.json");
     if !state_file.exists() {
@@ -328,9 +338,9 @@ pub fn get_stored_state(slot: &str) -> SystemResult<Option<SlotState>> {
 }
 
 /// Save the slot state.
-pub fn save_slot_state(slot: &str, state: &SlotState) -> SystemResult<()> {
+pub fn save_slot_state(slot: &str, state: &PayloadState) -> CtrlResult<()> {
     let state_json = serde_json::to_string(state).whatever("unable to encode slot state")?;
-    rugix_fs::fsutils::atomic_write(
+    rugix_fs::durable::atomic_write(
         &db_dir().join(slot).join("state.json"),
         state_json.as_bytes(),
     )
@@ -340,23 +350,21 @@ pub fn save_slot_state(slot: &str, state: &SlotState) -> SystemResult<()> {
 
 /// Directory with the slot database.
 pub fn db_dir() -> &'static Path {
-    const DATA_PATH: &str = "/run/rugix/mounts/data/rugix/slots";
-    const VAR_PATH: &str = "/var/lib/rugix/slots";
-    if Path::new("/run/rugix/mounts/data").exists() {
-        Path::new(DATA_PATH)
+    if Path::new(MOUNT_POINT_DATA).exists() {
+        Path::new(DATA_SLOTS_DIR)
     } else {
-        Path::new(VAR_PATH)
+        Path::new(VAR_SLOTS_DIR)
     }
 }
 
-fn store_index_in(db_root: &Path, slot_name: &str, block_index: &BlockIndex) -> SystemResult<()> {
-    let bytes = format::encode::to_vec(block_index, format::tags::BLOCK_INDEX);
+fn store_index_in(db_root: &Path, slot_name: &str, block_index: &BlockIndex) -> CtrlResult<()> {
+    let config = block_index.config();
     write_index(
         db_root,
         slot_name,
-        &block_index.chunker,
-        &block_index.hash_algorithm,
-        &bytes,
+        &config.chunker,
+        &config.hash_algorithm,
+        &block_index.encode(),
     )
 }
 
@@ -366,7 +374,7 @@ fn add_index_in(
     slot_file: &Path,
     chunker_algorithm: &ChunkerAlgorithm,
     hash_algorithm: &HashAlgorithm,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     let index_config = BlockIndexConfig {
         hash_algorithm: *hash_algorithm,
         chunker: chunker_algorithm.clone(),
@@ -388,7 +396,7 @@ fn ensure_index_in(
     slot_file: &Path,
     chunker_algorithm: &ChunkerAlgorithm,
     hash_algorithm: &HashAlgorithm,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     if index_path(db_root, slot_name, chunker_algorithm, hash_algorithm).exists() {
         return Ok(());
     }
@@ -407,10 +415,10 @@ fn write_index(
     chunker_algorithm: &ChunkerAlgorithm,
     hash_algorithm: &HashAlgorithm,
     bytes: &[u8],
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     let slot_dir = db_root.join(slot_name);
     std::fs::create_dir_all(&slot_dir).whatever("unable to create block index directory")?;
-    rugix_fs::fsutils::atomic_write(
+    rugix_fs::durable::atomic_write(
         &index_path(db_root, slot_name, chunker_algorithm, hash_algorithm),
         bytes,
     )
@@ -431,15 +439,55 @@ fn index_path(
 
 #[cfg(test)]
 mod tests {
+    use rugix_bundle::block_encoding::block_index::BlockIndex;
     use rugix_bundle::block_encoding::block_index::BlockIndexConfig;
-    use rugix_bundle::format;
     use rugix_bundle::manifest::ChunkerAlgorithm;
+    use rugix_bundle::reader::StoredBlockProvider;
     use si_crypto_hashes::HashAlgorithm;
 
+    use super::BlockProvider;
+    use super::StoredBlockIndex;
     use super::compute_block_index;
     use super::ensure_index_in;
     use super::index_path;
     use super::store_index_in;
+
+    /// Verifies that only indices whose content matches their file name offer blocks.
+    #[test]
+    fn indices_with_other_algorithms_are_skipped() {
+        let tempdir = tempfile::tempdir().unwrap();
+        let data_file = tempdir.path().join("data.img");
+        std::fs::write(&data_file, vec![0x5a; 4096]).unwrap();
+        let chunker = ChunkerAlgorithm::Fixed { block_size_kib: 4 };
+        let write_index = |name: &str, hash_algorithm| {
+            let config = BlockIndexConfig {
+                chunker: chunker.clone(),
+                hash_algorithm,
+            };
+            let index_file = tempdir.path().join(name);
+            let index = compute_block_index(config, &data_file).unwrap();
+            std::fs::write(&index_file, index.encode()).unwrap();
+            StoredBlockIndex {
+                chunker_algorithm: chunker.clone(),
+                hash_algorithm: HashAlgorithm::Sha256,
+                index_file,
+            }
+        };
+        let mislabeled = write_index("mislabeled", HashAlgorithm::Sha512);
+        let matching = write_index("matching", HashAlgorithm::Sha256);
+        let block_hash = HashAlgorithm::Sha256.hash(&[0x5a; 4096]);
+
+        let mut provider = BlockProvider::new(chunker.clone(), HashAlgorithm::Sha256);
+        provider
+            .add_indices(std::slice::from_ref(&mislabeled), data_file.clone())
+            .unwrap();
+        assert!(provider.query(block_hash.as_bytes()).is_none());
+
+        provider
+            .add_indices(&[mislabeled, matching], data_file)
+            .unwrap();
+        assert!(provider.query(block_hash.as_bytes()).is_some());
+    }
 
     /// Verifies that an index delivered with a payload is stored without recomputation.
     #[test]
@@ -458,7 +506,7 @@ mod tests {
         )
         .unwrap()
         .encode();
-        let block_index: format::BlockIndex = format::decode::decode_slice(&encoded).unwrap();
+        let block_index = BlockIndex::decode(&encoded).unwrap();
 
         store_index_in(tempdir.path(), "system-b", &block_index).unwrap();
 

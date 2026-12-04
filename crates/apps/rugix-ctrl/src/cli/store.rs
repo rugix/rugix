@@ -4,17 +4,17 @@ use reportify::ResultExt;
 use reportify::bail;
 use rugix_store::RefName;
 
-use crate::config::output::StoreGcOutput;
-use crate::config::output::StoreInfoOutput;
-use crate::config::output::StoreRefOutput;
-use crate::config::output::StoreVerifyOutput;
-use crate::error::SystemResult;
-
-use super::StoreCommand;
+use super::args::StoreCommand;
+use crate::cli::apps::load_cli_app_manager;
+use crate::error::CtrlResult;
+use crate::schema::output::StoreGcOutput;
+use crate::schema::output::StoreInfoOutput;
+use crate::schema::output::StoreRefOutput;
+use crate::schema::output::StoreVerifyOutput;
 
 /// Run a `store` command, printing its JSON output.
-pub(super) fn run(command: &StoreCommand) -> SystemResult<()> {
-    let store = crate::store::open();
+pub(crate) fn run(command: &StoreCommand) -> CtrlResult<()> {
+    let store = crate::state::open_store();
     match command {
         StoreCommand::Info => {
             let info = store.info().whatever("unable to inspect store")?;
@@ -47,7 +47,7 @@ pub(super) fn run(command: &StoreCommand) -> SystemResult<()> {
                         size.get(),
                     ))
                 })
-                .collect::<SystemResult<Vec<_>>>()?;
+                .collect::<CtrlResult<Vec<_>>>()?;
             print(&output)
         }
         StoreCommand::Verify => {
@@ -67,7 +67,7 @@ pub(super) fn run(command: &StoreCommand) -> SystemResult<()> {
         }
         StoreCommand::Gc => {
             // Only Rugix Apps knows which of its refs are no longer needed.
-            let summary = super::load_cli_app_manager()?
+            let summary = load_cli_app_manager()?
                 .collect_store_garbage()
                 .whatever("unable to collect store garbage")?;
             print(&StoreGcOutput::new(
@@ -80,6 +80,6 @@ pub(super) fn run(command: &StoreCommand) -> SystemResult<()> {
     }
 }
 
-fn print<T: serde::Serialize>(output: &T) -> SystemResult<()> {
+fn print<T: serde::Serialize>(output: &T) -> CtrlResult<()> {
     rugix_cli::json::print_json(output, false).whatever("unable to write output to stdout")
 }

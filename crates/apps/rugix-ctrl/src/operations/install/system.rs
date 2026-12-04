@@ -24,22 +24,6 @@ use tracing::trace;
 use tracing::warn;
 use xscript::vars;
 
-use crate::error::SystemResult;
-use crate::hooks::HooksLoader;
-use crate::hooks::RunOptions;
-use crate::operations::EventSink;
-use crate::system::System;
-use crate::system::boot_groups::BootGroup;
-use crate::system::boot_groups::BootGroupIdx;
-use crate::system::overlay::overlay_dir;
-use crate::system::payload_db;
-use crate::system::payload_db::BlockProvider;
-use crate::system::slot_state::SlotState;
-use crate::system::slots::Slot;
-use crate::system::slots::SlotIdx;
-use crate::system::slots::SlotKind;
-use crate::system::slots::SystemSlots;
-
 use super::BufferedPipeTarget;
 use super::BundleInstallEvent;
 use super::BundleInstallOptions;
@@ -51,16 +35,31 @@ use super::enforce_bundle_component_policy;
 use super::report_compatibility_skip;
 use super::require_compatible_components;
 use super::run_compatibility_check;
+use crate::error::CtrlResult;
+use crate::hooks::HooksLoader;
+use crate::hooks::RunOptions;
+use crate::operations::EventSink;
+use crate::payload_db;
+use crate::payload_db::BlockProvider;
+use crate::payload_db::PayloadState;
+use crate::state::overlay_dir;
+use crate::system::System;
+use crate::system::boot_groups::BootGroup;
+use crate::system::boot_groups::BootGroupIdx;
+use crate::system::slots::Slot;
+use crate::system::slots::SlotIdx;
+use crate::system::slots::SlotKind;
+use crate::system::slots::SystemSlots;
 
 pub(crate) fn install_payloads(
     system: &System,
-    config: &crate::config::config::Config,
+    config: &crate::schema::config::Config,
     mut bundle_reader: BundleReader,
     boot_group: Option<&(BootGroupIdx, &BootGroup)>,
     options: &BundleInstallOptions,
     keep_overlay: bool,
     events: &mut dyn EventSink<BundleInstallEvent>,
-) -> SystemResult<SystemRebootMode> {
+) -> CtrlResult<SystemRebootMode> {
     run_compatibility_check(options, BundleKind::System, events, |events| {
         check_system_update_compatibility(config, &bundle_reader, events)
     })?;
@@ -88,7 +87,7 @@ pub(crate) fn install_payloads(
         },
         || {
             if !keep_overlay && let Some(boot_group) = &boot_group {
-                clear_target_overlay(&overlay_dir(boot_group.1))?;
+                clear_target_overlay(&overlay_dir(boot_group.1.name()))?;
             }
             Ok(())
         },
@@ -175,10 +174,10 @@ pub(crate) fn install_payloads(
                 )?;
             }
             SystemPayloadDestination::Execute => {
-                let type_execute = payload_entry
-                    .type_execute
-                    .as_ref()
-                    .ok_or_else(|| whatever!("execute delivery disappeared after preflight"))?;
+                let Some(format::PayloadDelivery::Execute(type_execute)) = payload_entry.delivery()
+                else {
+                    bail!("execute delivery disappeared after preflight");
+                };
                 info!("executing update payload {}", payload.idx());
                 let target = CustomTarget::new(
                     type_execute
@@ -213,7 +212,7 @@ fn prepare_boot(
     system: &System,
     is_incremental: bool,
     boot_group: Option<&(BootGroupIdx, &BootGroup)>,
-) -> SystemResult<SystemRebootMode> {
+) -> CtrlResult<SystemRebootMode> {
     if is_incremental {
         return Ok(SystemRebootMode::No);
     }
@@ -233,7 +232,7 @@ fn install_slot_payload<F: FnMut(&BundleProgress)>(
     payload: PayloadReader<'_>,
     compute_missing_block_indices: bool,
     progress: &mut F,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     let slot = &system.slots()[slot_idx];
     info!(
         "installing bundle payload {} to slot {}",
@@ -285,7 +284,7 @@ fn decode_full_payload<F: FnMut(&BundleProgress)>(
     payload: PayloadReader<'_>,
     provider: Option<&dyn StoredBlockProvider>,
     progress: &mut F,
-) -> SystemResult<DecodedPayloadInfo> {
+) -> CtrlResult<DecodedPayloadInfo> {
     let decoded = match slot.kind() {
         SlotKind::Block(_) | SlotKind::File { .. } => {
             payload.decode_into(open_slot_target(slot)?, provider, progress)
@@ -306,7 +305,7 @@ fn decode_delta_payload<F: FnMut(&BundleProgress)>(
     payload: PayloadReader<'_>,
     provider: Option<&dyn StoredBlockProvider>,
     progress: &mut F,
-) -> SystemResult<DecodedPayloadInfo> {
+) -> CtrlResult<DecodedPayloadInfo> {
     if delta_encoding.inputs.len() != 1 {
         bail!("unsupported number of delta encoding inputs");
     }
@@ -362,7 +361,7 @@ fn decode_delta_payload<F: FnMut(&BundleProgress)>(
 fn find_delta_source<'system>(
     system: &'system System,
     input: &format::DeltaEncodingInput,
-) -> SystemResult<&'system Slot> {
+) -> CtrlResult<&'system Slot> {
     for (_, slot) in system.slots().iter() {
         let Ok(Some(slot_state)) = payload_db::get_stored_state(slot.name()) else {
             continue;
@@ -383,7 +382,7 @@ fn find_delta_source<'system>(
 }
 
 /// Open the block device or file backing a slot for writing its new content.
-fn open_slot_target(slot: &Slot) -> SystemResult<fs::File> {
+fn open_slot_target(slot: &Slot) -> CtrlResult<fs::File> {
     match slot.kind() {
         SlotKind::Block(_) => fs::OpenOptions::new()
             .read(true)
@@ -405,12 +404,12 @@ fn open_slot_target(slot: &Slot) -> SystemResult<fs::File> {
 ///
 /// Only immutable slots keep their recorded content, so only their hash and size are
 /// recorded for later delta updates.
-fn record_slot_state(slot: &Slot, decoded_payload_info: &DecodedPayloadInfo) -> SystemResult<()> {
+fn record_slot_state(slot: &Slot, decoded_payload_info: &DecodedPayloadInfo) -> CtrlResult<()> {
     store_installed_block_index(slot, decoded_payload_info)?;
     let immutable = slot.is_immutable();
     payload_db::save_slot_state(
         slot.name(),
-        &SlotState {
+        &PayloadState {
             hashes: if immutable {
                 [(
                     decoded_payload_info.hash.algorithm(),
@@ -434,7 +433,7 @@ fn prepare_block_provider(
     target_slot_idx: SlotIdx,
     block_encoding: &format::BlockEncoding,
     compute_missing_block_indices: bool,
-) -> SystemResult<BlockProvider> {
+) -> CtrlResult<BlockProvider> {
     let mut provider = BlockProvider::new(
         block_encoding.chunker.clone(),
         block_encoding.hash_algorithm,
@@ -463,7 +462,7 @@ fn prepare_block_provider(
         }
         provider.add_slot(source_slot.name(), source_path.to_path_buf())?;
     }
-    provider.add_store(&crate::store::open());
+    provider.add_store(&crate::state::open_store());
     Ok(provider)
 }
 
@@ -471,7 +470,7 @@ fn prepare_block_provider(
 fn store_installed_block_index(
     slot: &Slot,
     decoded_payload_info: &DecodedPayloadInfo,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     if matches!(slot.kind(), SlotKind::Custom { .. }) {
         return Ok(());
     }
@@ -481,7 +480,7 @@ fn store_installed_block_index(
     Ok(())
 }
 
-fn auto_index_enabled(config: &crate::config::config::Config, is_incremental: bool) -> bool {
+fn auto_index_enabled(config: &crate::schema::config::Config, is_incremental: bool) -> bool {
     !is_incremental
         && config
             .install
@@ -491,10 +490,10 @@ fn auto_index_enabled(config: &crate::config::config::Config, is_incremental: bo
 }
 
 fn check_system_update_compatibility(
-    config: &crate::config::config::Config,
+    config: &crate::schema::config::Config,
     bundle_reader: &BundleReader,
     events: &mut dyn EventSink<BundleInstallEvent>,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     let Some(bundle_components) = bundle_reader.header().components.as_ref() else {
         enforce_bundle_component_policy(config, false, "update")?;
         report_compatibility_skip(
@@ -504,7 +503,8 @@ fn check_system_update_compatibility(
         );
         return Ok(());
     };
-    let installed = crate::components::InstalledComponents::load()
+    let apps = crate::apps::open_manager().whatever("unable to open app manager")?;
+    let installed = crate::components::InstalledComponents::load(&apps)
         .whatever("unable to load installed components")?;
     let output = if bundle_reader.header().is_incremental {
         installed
@@ -524,30 +524,30 @@ enum SystemPayloadDestination {
     Execute,
 }
 
+/// Delivery of a payload as far as system updates are concerned.
 #[derive(Debug, Clone, Copy)]
-struct PayloadDelivery<'a> {
-    slot: Option<&'a str>,
-    execute: bool,
-    app_file: bool,
-    app_archive: bool,
+enum SystemDelivery<'a> {
+    Slot(&'a str),
+    Execute,
+    App,
 }
 
 fn preflight_system_payloads(
     header: &format::BundleHeader,
     slots: &SystemSlots,
     boot_group: Option<&BootGroup>,
-) -> SystemResult<Vec<SystemPayloadDestination>> {
+) -> CtrlResult<Vec<SystemPayloadDestination>> {
     let deliveries = header
         .payload_index
         .iter()
-        .map(|entry| PayloadDelivery {
-            slot: entry
-                .type_slot
-                .as_ref()
-                .map(|delivery| delivery.slot.as_str()),
-            execute: entry.type_execute.is_some(),
-            app_file: entry.type_app_file.is_some(),
-            app_archive: entry.type_app_archive.is_some(),
+        .map(|entry| {
+            entry.delivery().map(|delivery| match delivery {
+                format::PayloadDelivery::Slot(slot) => SystemDelivery::Slot(slot.slot.as_str()),
+                format::PayloadDelivery::Execute(_) => SystemDelivery::Execute,
+                format::PayloadDelivery::AppFile(_) | format::PayloadDelivery::AppArchive(_) => {
+                    SystemDelivery::App
+                }
+            })
         })
         .collect::<Vec<_>>();
     preflight_system_deliveries(header.is_incremental, &deliveries, slots, boot_group)
@@ -555,10 +555,10 @@ fn preflight_system_payloads(
 
 fn preflight_system_deliveries(
     is_incremental: bool,
-    deliveries: &[PayloadDelivery<'_>],
+    deliveries: &[Option<SystemDelivery<'_>>],
     slots: &SystemSlots,
     boot_group: Option<&BootGroup>,
-) -> SystemResult<Vec<SystemPayloadDestination>> {
+) -> CtrlResult<Vec<SystemPayloadDestination>> {
     if !is_incremental && boot_group.is_none() {
         bail!("full system updates require the specification of a boot group");
     }
@@ -568,62 +568,47 @@ fn preflight_system_deliveries(
     let mut system_payloads = 0usize;
 
     for (payload_idx, delivery) in deliveries.iter().enumerate() {
-        let delivery_type_count = [
-            delivery.slot.is_some(),
-            delivery.execute,
-            delivery.app_file,
-            delivery.app_archive,
-        ]
-        .into_iter()
-        .filter(|present| *present)
-        .count();
-        if delivery_type_count != 1 {
-            bail!(
-                "bundle payload {payload_idx} must declare exactly one delivery type, found {delivery_type_count}"
-            );
-        }
-        if delivery.app_file || delivery.app_archive {
-            bail!(
+        let slot_name = match delivery {
+            None => bail!("bundle payload {payload_idx} must declare exactly one delivery type"),
+            Some(SystemDelivery::App) => bail!(
                 "bundle payload {payload_idx} is an app payload and cannot be installed as a system update"
+            ),
+            Some(SystemDelivery::Execute) => {
+                destinations.push(SystemPayloadDestination::Execute);
+                continue;
+            }
+            Some(SystemDelivery::Slot(slot_name)) => *slot_name,
+        };
+        let slot_idx = boot_group
+            .and_then(|group| group.get_slot(slot_name))
+            .or_else(|| slots.find_by_name(slot_name).map(|(idx, _)| idx))
+            .ok_or_else(|| {
+                whatever!(
+                    "unknown destination slot {:?} for bundle payload {payload_idx}",
+                    slot_name
+                )
+            })?;
+        let slot = &slots[slot_idx];
+        if !slot.is_available() {
+            bail!(
+                "destination slot {:?} for bundle payload {payload_idx} is unavailable",
+                slot.name()
             );
         }
-
-        if let Some(slot_name) = delivery.slot {
-            let slot_idx = boot_group
-                .and_then(|group| group.get_slot(slot_name))
-                .or_else(|| slots.find_by_name(slot_name).map(|(idx, _)| idx))
-                .ok_or_else(|| {
-                    whatever!(
-                        "unknown destination slot {:?} for bundle payload {payload_idx}",
-                        slot_name
-                    )
-                })?;
-            let slot = &slots[slot_idx];
-            if !slot.is_available() {
-                bail!(
-                    "destination slot {:?} for bundle payload {payload_idx} is unavailable",
-                    slot.name()
-                );
-            }
-            if slot.active() {
-                bail!(
-                    "refusing to install bundle payload {payload_idx} to active slot {:?}",
-                    slot.name()
-                );
-            }
-            if !targeted_slots.insert(slot_idx) {
-                bail!(
-                    "multiple bundle payloads resolve to destination slot {:?}",
-                    slot.name()
-                );
-            }
-            system_payloads += 1;
-            destinations.push(SystemPayloadDestination::Slot(slot_idx));
-        } else if delivery.execute {
-            destinations.push(SystemPayloadDestination::Execute);
-        } else {
-            unreachable!("delivery type was validated above");
+        if slot.active() {
+            bail!(
+                "refusing to install bundle payload {payload_idx} to active slot {:?}",
+                slot.name()
+            );
         }
+        if !targeted_slots.insert(slot_idx) {
+            bail!(
+                "multiple bundle payloads resolve to destination slot {:?}",
+                slot.name()
+            );
+        }
+        system_payloads += 1;
+        destinations.push(SystemPayloadDestination::Slot(slot_idx));
     }
 
     if destinations.is_empty() {
@@ -635,11 +620,11 @@ fn preflight_system_deliveries(
     Ok(destinations)
 }
 
-fn clear_target_overlay(path: &Path) -> SystemResult<()> {
+fn clear_target_overlay(path: &Path) -> CtrlResult<()> {
     clear_target_overlay_with(path, |path| fs::remove_dir_all(path))
 }
 
-fn clear_target_overlay_with<F>(path: &Path, remove: F) -> SystemResult<()>
+fn clear_target_overlay_with<F>(path: &Path, remove: F) -> CtrlResult<()>
 where
     F: FnOnce(&Path) -> io::Result<()>,
 {
@@ -653,11 +638,11 @@ where
 }
 
 fn prepare_system_update<T>(
-    preflight: impl FnOnce() -> SystemResult<T>,
-    pre_update_hook: impl FnOnce() -> SystemResult<()>,
-    overlay_cleanup: impl FnOnce() -> SystemResult<()>,
-    pre_install: impl FnOnce() -> SystemResult<()>,
-) -> SystemResult<T> {
+    preflight: impl FnOnce() -> CtrlResult<T>,
+    pre_update_hook: impl FnOnce() -> CtrlResult<()>,
+    overlay_cleanup: impl FnOnce() -> CtrlResult<()>,
+    pre_install: impl FnOnce() -> CtrlResult<()>,
+) -> CtrlResult<T> {
     let preflight = preflight()?;
     pre_update_hook()?;
     overlay_cleanup()?;
@@ -666,9 +651,9 @@ fn prepare_system_update<T>(
 }
 
 fn finalize_payload_and_record<T>(
-    finalize: impl FnOnce() -> SystemResult<T>,
-    record: impl FnOnce(T) -> SystemResult<()>,
-) -> SystemResult<()> {
+    finalize: impl FnOnce() -> CtrlResult<T>,
+    record: impl FnOnce(T) -> CtrlResult<()>,
+) -> CtrlResult<()> {
     let finalized = finalize()?;
     record(finalized)
 }
@@ -679,7 +664,7 @@ struct CustomTarget {
 }
 
 impl CustomTarget {
-    fn new<'arg>(mut command: impl Iterator<Item = &'arg str>) -> SystemResult<Self> {
+    fn new<'arg>(mut command: impl Iterator<Item = &'arg str>) -> CtrlResult<Self> {
         let Some(program) = command.next() else {
             bail!("custom update handler cannot be an empty sequence");
         };
@@ -737,7 +722,7 @@ mod tests {
     use si_crypto_hashes::HashDigest;
     use tempfile::TempDir;
 
-    use super::PayloadDelivery;
+    use super::SystemDelivery;
     use super::SystemPayloadDestination;
     use super::auto_index_enabled;
     use super::clear_target_overlay_with;
@@ -745,16 +730,16 @@ mod tests {
     use super::install_payloads;
     use super::preflight_system_deliveries;
     use super::prepare_system_update;
-    use crate::config::config::Config;
-    use crate::config::system::BlockSlotConfig;
-    use crate::config::system::BootGroupConfig;
-    use crate::config::system::FileSlotConfig;
-    use crate::config::system::SlotConfig;
-    use crate::error::SystemResult;
+    use crate::error::CtrlResult;
     use crate::operations::EventSink;
     use crate::operations::install::BundleInstallEvent;
     use crate::operations::install::BundleInstallOptions;
     use crate::operations::install::SystemRebootMode;
+    use crate::schema::config::Config;
+    use crate::schema::system::BlockSlotConfig;
+    use crate::schema::system::BootGroupConfig;
+    use crate::schema::system::FileSlotConfig;
+    use crate::schema::system::SlotConfig;
     use crate::system::System;
     use crate::system::boot_flows;
     use crate::system::boot_groups::BootGroups;
@@ -809,7 +794,7 @@ mod tests {
         bytes: &[u8],
         hash: HashDigest,
         allow_missing_index: bool,
-    ) -> SystemResult<SystemRebootMode> {
+    ) -> CtrlResult<SystemRebootMode> {
         let slots = file_slots(&[]);
         let groups = BootGroups::from_config(&slots, Some(&sidex::types::Map::new())).unwrap();
         let boot_flow = boot_flows::from_config(None, None, &groups).unwrap();
@@ -863,27 +848,12 @@ mod tests {
         }
     }
 
-    fn no_delivery() -> PayloadDelivery<'static> {
-        PayloadDelivery {
-            slot: None,
-            execute: false,
-            app_file: false,
-            app_archive: false,
-        }
+    fn slot_delivery(slot: &'static str) -> Option<SystemDelivery<'static>> {
+        Some(SystemDelivery::Slot(slot))
     }
 
-    fn slot_delivery(slot: &'static str) -> PayloadDelivery<'static> {
-        PayloadDelivery {
-            slot: Some(slot),
-            ..no_delivery()
-        }
-    }
-
-    fn execute_delivery() -> PayloadDelivery<'static> {
-        PayloadDelivery {
-            execute: true,
-            ..no_delivery()
-        }
+    fn execute_delivery() -> Option<SystemDelivery<'static>> {
+        Some(SystemDelivery::Execute)
     }
 
     fn file_slots(names: &[&str]) -> SystemSlots {
@@ -970,11 +940,7 @@ mod tests {
     #[test]
     fn preflight_requires_one_supported_delivery_type() {
         let slots = file_slots(&["target"]);
-        assert!(preflight_system_deliveries(true, &[no_delivery()], &slots, None).is_err());
-
-        let mut ambiguous = slot_delivery("target");
-        ambiguous.execute = true;
-        assert!(preflight_system_deliveries(true, &[ambiguous], &slots, None).is_err());
+        assert!(preflight_system_deliveries(true, &[None], &slots, None).is_err());
     }
 
     #[test]
@@ -1001,11 +967,9 @@ mod tests {
     #[test]
     fn preflight_rejects_app_only_empty_and_inapplicable_full_bundles() {
         let slots = file_slots(&["target"]);
-        let app_delivery = PayloadDelivery {
-            app_archive: true,
-            ..no_delivery()
-        };
-        assert!(preflight_system_deliveries(true, &[app_delivery], &slots, None).is_err());
+        assert!(
+            preflight_system_deliveries(true, &[Some(SystemDelivery::App)], &slots, None).is_err()
+        );
         assert!(preflight_system_deliveries(true, &[], &slots, None).is_err());
 
         let groups_config = [(
@@ -1047,7 +1011,7 @@ mod tests {
         let target = Cell::new(false);
         let payload_database = Cell::new(false);
         let result = prepare_system_update(
-            || -> SystemResult<()> { reportify::bail!("invalid destination") },
+            || -> CtrlResult<()> { reportify::bail!("invalid destination") },
             || {
                 hook.set(true);
                 Ok(())
@@ -1080,7 +1044,7 @@ mod tests {
         let prepared = prepare_system_update(
             || Ok(()),
             || Ok(()),
-            || -> SystemResult<()> { reportify::bail!("injected overlay failure") },
+            || -> CtrlResult<()> { reportify::bail!("injected overlay failure") },
             || {
                 pre_install.set(true);
                 Ok(())
@@ -1099,7 +1063,7 @@ mod tests {
         let payload_state_written = Cell::new(false);
         let boot_selection_changed = Cell::new(false);
         let result = finalize_payload_and_record(
-            || -> SystemResult<()> { reportify::bail!("injected payload synchronization failure") },
+            || -> CtrlResult<()> { reportify::bail!("injected payload synchronization failure") },
             |_| {
                 payload_state_written.set(true);
                 Ok(())

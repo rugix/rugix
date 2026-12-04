@@ -13,9 +13,13 @@ use xscript::Run;
 use xscript::run;
 
 reportify::new_whatever_type! {
+    /// Error mounting a filesystem.
     pub MountError
 }
 
+/// Whether `path` is a mount point, i.e., resides on another device than its parent.
+///
+/// Returns `false` if the path or its parent cannot be inspected.
 pub fn is_mount_point<P: AsRef<Path>>(path: P) -> bool {
     fn is_mount_point(path: &Path) -> bool {
         let Ok(path) = path.canonicalize() else {
@@ -38,11 +42,16 @@ pub fn is_mount_point<P: AsRef<Path>>(path: P) -> bool {
     is_mount_point(path.as_ref())
 }
 
+/// Mounted filesystem that is unmounted when dropped.
+///
+/// If the filesystem is busy, it is unmounted lazily, so that it disappears once no
+/// longer in use.
 pub struct Mounted {
     path: PathBuf,
 }
 
 impl Mounted {
+    /// Mount the filesystem on `dev` at `dst` with the default options.
     pub fn mount(dev: impl AsRef<Path>, dst: impl AsRef<Path>) -> Result<Self, Report<MountError>> {
         Self::mount_with_options(dev, dst, "defaults")
     }
@@ -65,10 +74,12 @@ impl Mounted {
         Ok(Mounted { path: dst.into() })
     }
 
+    /// Mount point of the filesystem.
     pub fn path(&self) -> &Path {
         &self.path
     }
 
+    /// Mount `src` at `dst` as a filesystem of the given type, such as `proc` or `tmpfs`.
     pub fn mount_fs(
         fstype: impl AsRef<str>,
         src: impl AsRef<Path>,
@@ -92,6 +103,7 @@ impl Mounted {
         Ok(Mounted { path: dst.into() })
     }
 
+    /// Bind-mount the directory `src` at `dst`.
     pub fn bind(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> Result<Self, Report<MountError>> {
         let dst = dst.as_ref();
         let src = src.as_ref();
@@ -109,6 +121,7 @@ impl Mounted {
         Ok(Mounted { path: dst.into() })
     }
 
+    /// Bind-mount the directory `src` at `dst`, including the mounts below it.
     pub fn bind_recursive(
         src: impl AsRef<Path>,
         dst: impl AsRef<Path>,
@@ -148,21 +161,26 @@ impl Drop for Mounted {
     }
 }
 
+/// Stack of mounted filesystems, unmounted in reverse order.
 pub struct MountStack(Vec<Mounted>);
 
 impl MountStack {
+    /// Create an empty stack.
     pub fn new() -> Self {
         Self(Vec::new())
     }
 
+    /// Whether the stack has no mounts.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
+    /// Push a mount onto the stack.
     pub fn push(&mut self, mounted: Mounted) {
         self.0.push(mounted);
     }
 
+    /// Unmount all filesystems, the most recently pushed first.
     pub fn unmount_all(&mut self) {
         while let Some(top) = self.0.pop() {
             drop(top);

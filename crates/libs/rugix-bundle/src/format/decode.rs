@@ -169,15 +169,19 @@ impl<S: StlvRead> Decoder<S> {
     }
 }
 
+/// Decode a value of the bundle format from bytes.
 pub fn decode_slice<T: Decode>(slice: &[u8]) -> BundleResult<T> {
     let source = slice;
     let mut decoder = Decoder::new(source, 32, NumBytes::new(u64::MAX));
     decoder.decode()
 }
 
+/// Value of the bundle format that can be decoded from STLV atoms.
 pub trait Decode: Sized {
+    /// Decode a value starting with the given atom.
     fn decode<S: StlvRead>(decoder: &mut Decoder<S>, atom: AtomHead) -> BundleResult<Self>;
 
+    /// Continue decoding a value that occurs repeatedly, such as a list.
     #[expect(unused_variables)]
     fn continue_decode<S: StlvRead>(
         &mut self,
@@ -190,6 +194,7 @@ pub trait Decode: Sized {
         )
     }
 
+    /// Value of an absent optional field.
     fn initial_value() -> Option<Self> {
         None
     }

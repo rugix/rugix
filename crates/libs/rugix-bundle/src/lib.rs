@@ -14,11 +14,13 @@
 //!   tools.
 //! - [`block_encoding`] builds encoded payloads and block indices.
 //! - [`compression`] compresses and decompresses blocks with bounded memory.
-//! - [`signature`] checks bundle signatures against trust roots.
+//! - [`signature`] creates and checks bundle signatures.
 //! - [`xdelta`] integrates Xdelta compression and decompression.
 //!
-//! [`bundle_hash`], [`signed_metadata`], and [`add_bundle_signature`] support external
-//! signing workflows.
+//! [`bundle_hash`] computes the hash that identifies a bundle and that its signatures
+//! sign.
+
+#![warn(missing_docs)]
 
 use std::io::BufReader;
 use std::io::BufWriter;
@@ -32,14 +34,10 @@ use reader::expect_start;
 use reader::read_into_vec;
 use reportify::Report;
 use reportify::ResultExt;
-use rugix_fs::fsutils::atomic_file;
+use rugix_fs::durable::atomic_file;
 use si_crypto_hashes::HashDigest;
 
-use crate::format::Bytes;
-use crate::format::SignedMetadata;
 use crate::format::stlv::SeekReader;
-use crate::format::stlv::write_segment_start;
-use crate::reader::read_optional_metadata;
 
 pub mod block_encoding;
 pub mod builder;
@@ -110,7 +108,7 @@ impl reportify::Whatever for BundleError {
 /// Result with [`BundleError`] as error type.
 pub type BundleResult<T> = Result<T, Report<BundleError>>;
 
-const BUNDLE_HEADER_SIZE_LIMIT: NumBytes = NumBytes::kibibytes(128);
+pub(crate) const BUNDLE_HEADER_SIZE_LIMIT: NumBytes = NumBytes::kibibytes(128);
 // We need a large limit here as the payload header may contain a block index.
 const PAYLOAD_HEADER_SIZE_LIMIT: NumBytes = NumBytes::mebibytes(32);
 
@@ -132,10 +130,7 @@ pub fn block_size_limit(chunker: &rugix_chunker::ChunkerAlgorithm) -> NumBytes {
 }
 
 // Signature metadata is attacker-controlled and must have a bounded parsing cost.
-const SIGNATURES_SIZE_LIMIT: NumBytes = NumBytes::kibibytes(256);
-/// Maximum DER-encoded CMS message size accepted in a bundle signature section.
-pub const MAX_CMS_SIGNATURE_SIZE: usize = 16 * 1024;
-const MAX_CMS_SIGNATURES: usize = 16;
+pub(crate) const SIGNATURES_SIZE_LIMIT: NumBytes = NumBytes::kibibytes(256);
 
 /// Compute the encoded header hash using the algorithm declared by the bundle.
 pub fn bundle_hash(bundle: &Path) -> BundleResult<HashDigest> {
@@ -154,64 +149,6 @@ pub fn bundle_hash(bundle: &Path) -> BundleResult<HashDigest> {
     let bundle_header = decode_slice::<BundleHeader>(&header_bytes)?;
     let hash_algorithm = bundle_header.hash_algorithm;
     Ok(hash_algorithm.hash(&header_bytes))
-}
-
-/// Encode the header hash as the metadata to be signed by an external signer.
-pub fn signed_metadata(bundle: &Path) -> BundleResult<Vec<u8>> {
-    let hash = bundle_hash(bundle)?;
-    let metadata = SignedMetadata { header_hash: hash };
-    Ok(format::encode::to_vec(
-        &metadata,
-        format::tags::SIGNED_METADATA,
-    ))
-}
-
-/// Append an externally produced CMS signature and atomically write a bundle copy.
-///
-/// The input and output must refer to different files. Existing signatures and
-/// encoded payloads are preserved; this function stores the supplied signature.
-pub fn add_bundle_signature(bundle: &Path, signature: Vec<u8>, out: &Path) -> BundleResult<()> {
-    if paths_refer_to_same_file(bundle, out)? {
-        reportify::bail!("input and output bundle must be different files");
-    }
-    let bundle_file =
-        BufReader::new(std::fs::File::open(bundle).whatever("unable to open bundle file")?);
-    let mut source = SeekReader::new(bundle_file)?;
-    let _ = expect_start(&mut source, format::tags::BUNDLE)?;
-    // Copy the header as is.
-    let mut header_bytes = Vec::new();
-    let start = expect_start(&mut source, format::tags::BUNDLE_HEADER)?;
-    read_into_vec(
-        &mut source,
-        &mut header_bytes,
-        start,
-        BUNDLE_HEADER_SIZE_LIMIT,
-    )?;
-    // Read existing signatures.
-    let mut signatures = read_optional_metadata(&mut source)?.unwrap_or_default();
-    signatures.cms_signatures.push(Bytes { raw: signature });
-    validate_signatures(&signatures)?;
-    let signature_bytes = format::encode::to_vec(&signatures, format::tags::SIGNATURES);
-    if signature_bytes.len() as u64 > SIGNATURES_SIZE_LIMIT.get() {
-        return Err(BundleError::Limit.report("signature section exceeds the 256 KiB size limit"));
-    }
-    atomic_output(out, |bundle_file| {
-        write_segment_start(bundle_file, format::tags::BUNDLE)
-            .whatever("unable to write bundle root")?;
-        bundle_file
-            .write_all(&header_bytes)
-            .whatever("unable to write bundle header")?;
-        bundle_file
-            .write_all(&signature_bytes)
-            .whatever("unable to write signatures")?;
-        // At this point, we are in the payloads section in the source file.
-        write_segment_start(bundle_file, format::tags::PAYLOADS)
-            .whatever("unable to write payload section")?;
-        // Closing tags are copied as well.
-        std::io::copy(&mut source.into_inner(), bundle_file)
-            .whatever("unable to copy bundle data")?;
-        Ok(())
-    })
 }
 
 /// Write a bundle to `dst`, replacing it atomically and durably once `write` succeeds.
@@ -243,21 +180,6 @@ pub(crate) fn paths_refer_to_same_file(input: &Path, output: &Path) -> BundleRes
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error).whatever("unable to resolve output bundle path"),
     }
-}
-
-/// Bound per-signature parsing work and the number of cryptographic attempts.
-fn validate_signatures(signatures: &format::Signatures) -> BundleResult<()> {
-    if signatures.cms_signatures.len() > MAX_CMS_SIGNATURES {
-        return Err(BundleError::Limit.report("bundle exceeds the 16 CMS signature limit"));
-    }
-    if signatures
-        .cms_signatures
-        .iter()
-        .any(|signature| signature.raw.len() > MAX_CMS_SIGNATURE_SIZE)
-    {
-        return Err(BundleError::Limit.report("CMS signature exceeds the 16 KiB size limit"));
-    }
-    Ok(())
 }
 
 #[cfg(test)]

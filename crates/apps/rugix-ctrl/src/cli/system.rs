@@ -12,23 +12,31 @@ use rugix_fs::mount::is_mount_point;
 use tracing::debug;
 use tracing::info;
 
-use crate::config::output::BlockDeviceInfo;
-use crate::error::SystemResult;
+use crate::cli::apps::load_cli_app_manager;
+use crate::cli::args::Boolean;
+use crate::cli::args::BootCommand;
+use crate::cli::args::ComponentsCommand;
+use crate::cli::args::SlotsCommand;
+use crate::cli::args::SystemCommand;
+use crate::cli::args::UnstableCommand;
+use crate::cli::args::UtilsCommand;
+use crate::cli::exec::execute_operation;
+use crate::error::CtrlResult;
+use crate::flags::clear_flag;
+use crate::flags::set_flag;
 use crate::operations::system::CheckComponents;
 use crate::operations::system::CommitSystem;
 use crate::operations::system::QuerySystem;
 use crate::operations::system::RebootSystem;
+use crate::paths::DEFERRED_SPARE_REBOOT_FLAG;
+use crate::payload_db::{self};
+use crate::schema::output::BlockDeviceInfo;
 use crate::system::System;
-use crate::system::flags::DEFERRED_SPARE_REBOOT_FLAG;
-use crate::system::flags::clear_flag;
-use crate::system::flags::set_flag;
-use crate::system::payload_db::{self};
+use crate::system::boot_groups::BootGroupIdx;
 use crate::system::slots::SlotKind;
 
-use super::*;
-
 /// Run a `system` subcommand.
-pub(super) fn run(sys_cmd: &SystemCommand) -> SystemResult<()> {
+pub(crate) fn run(sys_cmd: &SystemCommand) -> CtrlResult<()> {
     match sys_cmd {
         SystemCommand::Info { json } => {
             let output = execute_operation(QuerySystem, ())?;
@@ -46,16 +54,18 @@ pub(super) fn run(sys_cmd: &SystemCommand) -> SystemResult<()> {
 }
 
 /// Run a `components` subcommand.
-pub(super) fn run_components(cmd: &ComponentsCommand) -> SystemResult<()> {
+pub(crate) fn run_components(cmd: &ComponentsCommand) -> CtrlResult<()> {
     match cmd {
         ComponentsCommand::List => {
-            let components = crate::components::InstalledComponents::load()?;
+            let components =
+                crate::components::InstalledComponents::load(&load_cli_app_manager()?)?;
             let output = components.output();
             rugix_cli::json::print_json(&output, false)
                 .whatever("unable to write component list to stdout")?;
         }
         ComponentsCommand::Info { component } => {
-            let components = crate::components::InstalledComponents::load()?;
+            let components =
+                crate::components::InstalledComponents::load(&load_cli_app_manager()?)?;
             let output = components.output_for_component(component)?;
             rugix_cli::json::print_json(&output, false)
                 .whatever("unable to write component info to stdout")?;
@@ -81,7 +91,7 @@ pub(super) fn run_components(cmd: &ComponentsCommand) -> SystemResult<()> {
 }
 
 /// Run a `unstable` subcommand.
-pub(super) fn run_unstable(command: &UnstableCommand) -> SystemResult<()> {
+pub(crate) fn run_unstable(command: &UnstableCommand) -> CtrlResult<()> {
     match command {
         UnstableCommand::SetDeferredSpareReboot { value } => match value {
             Boolean::True => set_flag(DEFERRED_SPARE_REBOOT_FLAG)?,
@@ -105,7 +115,7 @@ pub(super) fn run_unstable(command: &UnstableCommand) -> SystemResult<()> {
 }
 
 /// Run a `slots` subcommand.
-pub(super) fn run_slots(slots_command: &SlotsCommand) -> SystemResult<()> {
+pub(crate) fn run_slots(slots_command: &SlotsCommand) -> CtrlResult<()> {
     match slots_command {
         SlotsCommand::Inspect { slot } => {
             let indices = payload_db::get_stored_indices(slot)?;
@@ -199,7 +209,7 @@ pub(super) fn run_slots(slots_command: &SlotsCommand) -> SystemResult<()> {
 }
 
 /// Run a `boot` subcommand.
-pub(super) fn run_boot(cmd: &BootCommand) -> SystemResult<()> {
+pub(crate) fn run_boot(cmd: &BootCommand) -> CtrlResult<()> {
     match cmd {
         BootCommand::MarkGood { group } => {
             let system = System::initialize()?;
@@ -236,7 +246,7 @@ pub(super) fn run_boot(cmd: &BootCommand) -> SystemResult<()> {
 }
 
 /// Run a `utils` subcommand.
-pub(super) fn run_utils(cmd: &UtilsCommand) -> SystemResult<()> {
+pub(crate) fn run_utils(cmd: &UtilsCommand) -> CtrlResult<()> {
     match cmd {
         UtilsCommand::FindBlockDevice { path } => {
             let Some(device) = find_block_device(path).whatever("error finding block device")?
@@ -297,4 +307,65 @@ pub(super) fn run_utils(cmd: &UtilsCommand) -> SystemResult<()> {
         }
     };
     Ok(())
+}
+
+fn resolve_mark_good_group(
+    groups: &crate::system::boot_groups::BootGroups,
+    active: Option<BootGroupIdx>,
+    requested: Option<&str>,
+) -> CtrlResult<BootGroupIdx> {
+    if let Some(requested) = requested {
+        return groups
+            .find_by_name(requested)
+            .map(|(index, _)| index)
+            .ok_or_else(|| whatever!("unable to find boot group {requested}"));
+    }
+    active.ok_or_else(|| whatever!("unable to determine the active boot group"))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::schema::system::BootGroupConfig;
+    use crate::schema::system::FileSlotConfig;
+    use crate::schema::system::SlotConfig;
+    use crate::system::boot_groups::BootGroups;
+    use crate::system::slots::SystemSlots;
+
+    use super::resolve_mark_good_group;
+
+    fn file_slots(names: &[&str]) -> SystemSlots {
+        let config = names
+            .iter()
+            .map(|name| {
+                (
+                    (*name).to_owned(),
+                    SlotConfig::File(FileSlotConfig {
+                        path: format!("/tmp/{name}").into(),
+                        immutable: Some(true),
+                    }),
+                )
+            })
+            .map(|(key, value)| (sidex::types::Str::from(key), value))
+            .collect::<sidex::types::Map<_, _>>();
+        SystemSlots::from_config(None, Some(&config)).unwrap()
+    }
+
+    #[test]
+    fn mark_good_without_a_known_active_group_returns_a_command_error() {
+        let slots = file_slots(&["system"]);
+        let groups_config = [(
+            "a".to_owned(),
+            BootGroupConfig {
+                slots: sidex::types::Map::new(),
+            },
+        )]
+        .into_iter()
+        .map(|(key, value)| (sidex::types::Str::from(key), value))
+        .collect::<sidex::types::Map<_, _>>();
+        let groups = BootGroups::from_config(&slots, Some(&groups_config)).unwrap();
+
+        let error = resolve_mark_good_group(&groups, None, None).unwrap_err();
+        assert!(format!("{error:?}").contains("unable to determine the active boot group"));
+        assert!(resolve_mark_good_group(&groups, None, Some("missing")).is_err());
+    }
 }

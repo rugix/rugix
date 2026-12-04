@@ -88,19 +88,49 @@ impl BundleComponentFile {
 define_struct! {
     /// Entry in the payload index of a bundle.
     pub struct PayloadEntry {
-        /// Slot where the payload should be installed to.
-        pub type_slot[PAYLOAD_ENTRY_TYPE_SLOT]: Option<SlotPayloadType>,
-        pub type_execute[PAYLOAD_ENTRY_TYPE_EXECUTE]: Option<ExecutePayloadType>,
-        /// App file payload.
-        pub type_app_file[PAYLOAD_ENTRY_TYPE_APP_FILE]: Option<AppFilePayloadType>,
-        /// App archive payload.
-        pub type_app_archive[PAYLOAD_ENTRY_TYPE_APP_ARCHIVE]: Option<AppArchivePayloadType>,
+        // Read the delivery fields through `PayloadEntry::delivery`, which checks that
+        // exactly one of them is set.
+        pub(crate) type_slot[PAYLOAD_ENTRY_TYPE_SLOT]: Option<SlotPayloadType>,
+        pub(crate) type_execute[PAYLOAD_ENTRY_TYPE_EXECUTE]: Option<ExecutePayloadType>,
+        pub(crate) type_app_file[PAYLOAD_ENTRY_TYPE_APP_FILE]: Option<AppFilePayloadType>,
+        pub(crate) type_app_archive[PAYLOAD_ENTRY_TYPE_APP_ARCHIVE]: Option<AppArchivePayloadType>,
         /// Hash of the payload header.
         pub header_hash[PAYLOAD_ENTRY_HEADER_HASH]: Bytes,
         /// Hash of the payload file.
         pub file_hash[PAYLOAD_ENTRY_FILE_HASH]: Bytes,
         /// Delta encoding.
         pub delta_encoding[PAYLOAD_ENTRY_DELTA_ENCODING]: Option<DeltaEncoding>,
+    }
+}
+
+/// How a payload is delivered to the device.
+#[derive(Debug, Clone, Copy)]
+pub enum PayloadDelivery<'entry> {
+    /// Install the payload into a slot.
+    Slot(&'entry SlotPayloadType),
+    /// Pass the payload to a handler command.
+    Execute(&'entry ExecutePayloadType),
+    /// Install the payload as a file of an app.
+    AppFile(&'entry AppFilePayloadType),
+    /// Install the payload as an archive of an app.
+    AppArchive(&'entry AppArchivePayloadType),
+}
+
+impl PayloadEntry {
+    /// How the payload is delivered, or `None` unless it declares exactly one delivery.
+    pub fn delivery(&self) -> Option<PayloadDelivery<'_>> {
+        match (
+            &self.type_slot,
+            &self.type_execute,
+            &self.type_app_file,
+            &self.type_app_archive,
+        ) {
+            (Some(slot), None, None, None) => Some(PayloadDelivery::Slot(slot)),
+            (None, Some(execute), None, None) => Some(PayloadDelivery::Execute(execute)),
+            (None, None, Some(file), None) => Some(PayloadDelivery::AppFile(file)),
+            (None, None, None, Some(archive)) => Some(PayloadDelivery::AppArchive(archive)),
+            _ => None,
+        }
     }
 }
 
@@ -205,33 +235,11 @@ define_struct! {
 }
 
 define_struct! {
-    pub struct BlockIndex {
+    pub(crate) struct BlockIndex {
         pub chunker[BLOCK_INDEX_CHUNKER]: ChunkerAlgorithm,
         pub hash_algorithm[BLOCK_INDEX_HASH_ALGORITHM]: HashAlgorithm,
         pub block_hashes[BLOCK_INDEX_BLOCK_HASHES]: Bytes,
         pub block_sizes[BLOCK_INDEX_BLOCK_SIZES]: Bytes,
-    }
-}
-
-impl BlockIndex {
-    /// Create a block index from concatenated block hashes and the block sizes.
-    pub fn new(
-        chunker: ChunkerAlgorithm,
-        hash_algorithm: HashAlgorithm,
-        block_hashes: Vec<u8>,
-        block_sizes: &[u32],
-    ) -> Self {
-        Self {
-            chunker,
-            hash_algorithm,
-            block_hashes: Bytes { raw: block_hashes },
-            block_sizes: Bytes {
-                raw: block_sizes
-                    .iter()
-                    .flat_map(|size| size.to_be_bytes())
-                    .collect(),
-            },
-        }
     }
 }
 
@@ -336,5 +344,45 @@ impl Decode for CompressionFormat {
         String::decode(decoder, atom)?
             .parse::<Self>()
             .whatever("unknown compression format")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Bytes;
+    use super::ExecutePayloadType;
+    use super::PayloadDelivery;
+    use super::PayloadEntry;
+    use super::SlotPayloadType;
+
+    fn entry(slot: bool, execute: bool) -> PayloadEntry {
+        PayloadEntry {
+            type_slot: slot.then(|| SlotPayloadType {
+                slot: "rootfs".to_owned(),
+            }),
+            type_execute: execute.then(|| ExecutePayloadType {
+                handler: vec!["true".to_owned()],
+            }),
+            type_app_file: None,
+            type_app_archive: None,
+            header_hash: Bytes { raw: Vec::new() },
+            file_hash: Bytes { raw: Vec::new() },
+            delta_encoding: None,
+        }
+    }
+
+    /// Verifies that a delivery is reported only if an entry declares exactly one.
+    #[test]
+    fn entries_declare_exactly_one_delivery() {
+        assert!(matches!(
+            entry(true, false).delivery(),
+            Some(PayloadDelivery::Slot(slot)) if slot.slot == "rootfs"
+        ));
+        assert!(matches!(
+            entry(false, true).delivery(),
+            Some(PayloadDelivery::Execute(_))
+        ));
+        assert!(entry(false, false).delivery().is_none());
+        assert!(entry(true, true).delivery().is_none());
     }
 }

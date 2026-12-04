@@ -12,16 +12,15 @@ use tracing::error;
 use xscript::Run;
 use xscript::read_str;
 
-use crate::system::boot_groups::BootGroups;
-
 use super::BootFlow;
 use super::BootFlowCapabilities;
+use crate::system::boot_groups::BootGroups;
 
 /// Custom boot flow implementation.
 #[derive(Debug)]
 pub struct CustomBootFlow {
     /// Path to the boot flow executable.
-    pub(super) controller: PathBuf,
+    pub(crate) controller: PathBuf,
 }
 
 impl BootFlow for CustomBootFlow {
@@ -192,9 +191,9 @@ mod tests {
     use std::path::Path;
 
     use super::CustomBootFlow;
-    use crate::config::system::BootGroupConfig;
-    use crate::config::system::FileSlotConfig;
-    use crate::config::system::SlotConfig;
+    use crate::schema::system::BootGroupConfig;
+    use crate::schema::system::FileSlotConfig;
+    use crate::schema::system::SlotConfig;
     use crate::system::System;
     use crate::system::boot_groups::BootGroups;
     use crate::system::slots::SystemSlots;

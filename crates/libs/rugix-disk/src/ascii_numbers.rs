@@ -107,14 +107,14 @@ mod tests {
     use super::*;
 
     #[test]
-    pub fn test_encoding() {
+    fn test_encoding() {
         assert_eq!(digit_to_ascii_hex(0, Case::Lower), b'0');
         assert_eq!(digit_to_ascii_hex(10, Case::Lower), b'a');
         assert_eq!(digit_to_ascii_hex(15, Case::Upper), b'F');
     }
 
     #[test]
-    pub fn test_decoding() {
+    fn test_decoding() {
         assert_eq!(parse_ascii_hex_digit(b'0', 0, None).unwrap(), 0x0);
         assert_eq!(parse_ascii_hex_digit(b'a', 0, None).unwrap(), 0xa);
         assert_eq!(parse_ascii_hex_digit(b'F', 0, None).unwrap(), 0xF);

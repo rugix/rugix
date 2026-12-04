@@ -6,24 +6,24 @@ use nix::mount::MsFlags;
 use reportify::ResultExt;
 use rugix_fs::mount::is_mount_point;
 
-use crate::error::SystemResult;
+use crate::error::CtrlResult;
 
 /// Return whether quiet initialization is requested on the kernel command line.
-pub(crate) fn init_quiet() -> SystemResult<bool> {
+pub(crate) fn init_quiet() -> CtrlResult<bool> {
     Ok(read()?
         .split_whitespace()
         .any(|param| param == INIT_QUIET_PARAM))
 }
 
 /// Read the kernel command line, mounting procfs first when necessary.
-pub(crate) fn read() -> SystemResult<String> {
+pub(crate) fn read() -> CtrlResult<String> {
     mount_proc()?;
     fs::read_to_string("/proc/cmdline").whatever("failed to read `/proc/cmdline`")
 }
 
 const INIT_QUIET_PARAM: &str = "rugix.init.quiet";
 
-fn mount_proc() -> SystemResult<()> {
+fn mount_proc() -> CtrlResult<()> {
     if is_mount_point("/proc") {
         return Ok(());
     }

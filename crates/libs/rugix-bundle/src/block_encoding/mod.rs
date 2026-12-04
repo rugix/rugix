@@ -25,7 +25,7 @@ use crate::manifest::BlockEncoding;
 use crate::manifest::{self};
 
 pub mod block_index;
-pub mod block_table;
+pub(crate) mod block_table;
 
 /// Encode a payload file.
 pub fn encode_payload_file(

@@ -85,9 +85,6 @@ class ReleaseTests(unittest.TestCase):
             path = self.root / "build" / directory / name
             path.parent.mkdir(parents=True)
             path.write_text("release fixture")
-        (self.root / "build/debs/rugix-util-musl_1.5.0_amd64.deb").write_text(
-            "excluded"
-        )
 
     def test_preview_and_stable_baseline(self):
         """Preview uses committed notes, skips prereleases as the stable baseline, and writes nothing."""
@@ -176,12 +173,6 @@ class ReleaseTests(unittest.TestCase):
                 any(command[:2] == ("release", "create") for command in self.commands)
             )
             self.assertIn("--latest=true", self.commands[-1])
-            upload = next(
-                command
-                for command in self.commands
-                if command[:2] == ("release", "upload")
-            )
-            self.assertFalse(any("rugix-util" in arg for arg in upload))
             self.commands.clear()
             self.existing["draft"] = False
             release.publish(self.root, "v1.5.0")

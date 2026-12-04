@@ -10,9 +10,9 @@ homepage.workspace = true
 publish = false
 
 [dependencies]
+byte-calc.workspace = true
 bytes.workspace = true
 clap.workspace = true
-cms.workspace = true
 console.workspace = true
 jsonschema.workspace = true
 reportify.workspace = true

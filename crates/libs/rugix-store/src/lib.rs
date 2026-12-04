@@ -55,7 +55,7 @@
 //! atomically and removing a ref only makes data eligible for deletion.
 //!
 //! [`PayloadTarget`]: rugix_bundle::reader::PayloadTarget
-//! [block index]: rugix_bundle::format::BlockIndex
+//! [block index]: rugix_bundle::block_encoding::block_index::BlockIndex
 
 use std::fs;
 use std::io::ErrorKind;

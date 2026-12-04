@@ -14,13 +14,7 @@ use reportify::ResultExt;
 use reportify::bail;
 use reportify::ensure;
 use rugix_disk::PartitionTable;
-use rugix_disk::PartitionTableType;
 use rugix_disk::blkpg::update_kernel_partitions;
-use rugix_disk::mkfs::mkfs_ext4;
-use rugix_disk::repart::PartitionSchema;
-use rugix_disk::repart::SchemaPartition;
-use rugix_disk::repart::generic_efi_partition_schema;
-use rugix_disk::repart::generic_mbr_partition_schema;
 use rugix_disk::repart::repart;
 use sha2::Digest;
 use tracing::info;
@@ -29,24 +23,27 @@ use xscript::Run;
 use xscript::Vars;
 use xscript::run;
 
-use crate::config::bootstrapping::BootstrappingConfig;
-use crate::config::bootstrapping::DefaultLayoutConfig;
-use crate::config::bootstrapping::Filesystem;
-use crate::config::bootstrapping::SystemLayoutConfig;
-use crate::config::system::PartitionConfig;
-use crate::config::system::SystemConfig;
-use crate::error::SystemResult;
+use self::layout::partition_schema;
+use crate::error::CtrlResult;
+use crate::flags::clear_flag;
 use crate::hooks::HooksLoader;
 use crate::hooks::RunOptions;
+use crate::paths::MOUNT_POINT_CONFIG;
+use crate::paths::MOUNT_POINT_DATA;
+use crate::schema::bootstrapping::BootstrappingConfig;
+use crate::schema::bootstrapping::DefaultLayoutConfig;
+use crate::schema::bootstrapping::Filesystem;
+use crate::schema::bootstrapping::SystemLayoutConfig;
+use crate::schema::system::PartitionConfig;
+use crate::schema::system::SystemConfig;
 use crate::system::config::SYSTEM_CONFIG_PATH;
 use crate::system::data_partition::DriverContext;
 use crate::system::data_partition::resolve_driver;
-use crate::system::flags::clear_flag;
-use crate::system::paths::MOUNT_POINT_CONFIG;
-use crate::system::paths::MOUNT_POINT_DATA;
+use crate::system::mkfs::mkfs_ext4;
 use crate::system::root::SystemRoot;
 
 mod journal;
+mod layout;
 
 const CONFIG_PATH: &str = "/etc/rugix/bootstrapping.toml";
 
@@ -64,7 +61,7 @@ pub fn run_bootstrap(
     root: &SystemRoot,
     system_config: &SystemConfig,
     hook_options: &RunOptions,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     let path = journal_path();
     let journal = Journal::load(&path)?;
     let system_bytes = read_optional(Path::new(SYSTEM_CONFIG_PATH))?;
@@ -179,8 +176,8 @@ pub fn run_bootstrap(
 fn initialize_pending(
     journal: &mut Journal,
     path: &Path,
-    mut format: impl FnMut(u8) -> SystemResult<()>,
-) -> SystemResult<()> {
+    mut format: impl FnMut(u8) -> CtrlResult<()>,
+) -> CtrlResult<()> {
     while let Some(&number) = journal.pending.first() {
         format(number)?;
         run!(["sync"]).whatever("unable to synchronize initialized partition")?;
@@ -232,7 +229,7 @@ fn format_partition(
     layout: &SystemLayoutConfig,
     data_config: &PartitionConfig,
     data_number: u32,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     if u32::from(number) == data_number
         && (data_config.driver.is_some() || matches!(layout, SystemLayoutConfig::Default(_)))
     {
@@ -259,35 +256,6 @@ fn format_partition(
     .whatever("unable to create bootstrap filesystem")
 }
 
-/// Translate a layout for the existing table type, or skip layouts of type `none`.
-fn partition_schema(
-    layout: &SystemLayoutConfig,
-    ty: PartitionTableType,
-) -> Option<PartitionSchema> {
-    match layout {
-        SystemLayoutConfig::Mbr(layout) | SystemLayoutConfig::Gpt(layout) => {
-            Some(PartitionSchema {
-                ty,
-                partitions: layout
-                    .partitions
-                    .iter()
-                    .map(|partition| SchemaPartition {
-                        number: None,
-                        name: partition.name.clone().map(Into::into),
-                        size: partition.size.map(|size| *size),
-                        ty: partition.ty.map(|value| value.0),
-                    })
-                    .collect(),
-            })
-        }
-        SystemLayoutConfig::Default(layout) => Some(match ty {
-            PartitionTableType::Gpt => generic_efi_partition_schema(*layout.system_size),
-            PartitionTableType::Mbr => generic_mbr_partition_schema(*layout.system_size),
-        }),
-        SystemLayoutConfig::None => None,
-    }
-}
-
 /// Distinguish an absent file from an empty file and hash exactly the supplied bytes.
 fn configuration_digest(bootstrap: Option<&[u8]>, system: Option<&[u8]>) -> String {
     let mut hash = sha2::Sha256::new();
@@ -302,7 +270,7 @@ fn configuration_digest(bootstrap: Option<&[u8]>, system: Option<&[u8]>) -> Stri
 }
 
 /// Read original configuration bytes, returning `None` only when the file is absent.
-fn read_optional(path: &Path) -> SystemResult<Option<Vec<u8>>> {
+fn read_optional(path: &Path) -> CtrlResult<Option<Vec<u8>>> {
     match fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),

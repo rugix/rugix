@@ -5,7 +5,9 @@ use std::fs;
 use byte_calc::NumBytes;
 use reportify::ResultExt;
 use reportify::bail;
-use rugix_bundle::format;
+use rugix_bundle::block_encoding::block_index::BlockIndex;
+use rugix_bundle::block_encoding::block_index::BlockIndexConfig;
+use rugix_bundle::block_encoding::block_index::BlockIndexEntry;
 use rugix_chunker::ChunkerAlgorithm;
 use si_crypto_hashes::HashAlgorithm;
 
@@ -16,7 +18,7 @@ use crate::layout::Layout;
 /// Stored file described by the hashes and sizes of its chunks.
 #[derive(Debug, Clone)]
 pub(crate) struct Object {
-    index: format::BlockIndex,
+    index: BlockIndex,
 }
 
 impl Object {
@@ -25,10 +27,18 @@ impl Object {
         algorithm: HashAlgorithm,
         hashes: Vec<u8>,
         sizes: &[u32],
-    ) -> Self {
-        Self {
-            index: format::BlockIndex::new(chunker, algorithm, hashes, sizes),
-        }
+    ) -> StoreResult<Self> {
+        let config = BlockIndexConfig {
+            hash_algorithm: algorithm,
+            chunker,
+        };
+        let sizes = sizes
+            .iter()
+            .map(|size| NumBytes::new((*size).into()))
+            .collect();
+        let index = BlockIndex::from_blocks(config, hashes, sizes)
+            .whatever("unable to build object block index")?;
+        Ok(Self { index })
     }
 
     /// Load and verify a committed object.
@@ -38,24 +48,14 @@ impl Object {
         if id.algorithm().hash(&bytes).as_bytes() != id.as_bytes() {
             bail!("object {id} does not match its ID");
         }
-        let index: format::BlockIndex = format::decode::decode_slice(&bytes)
-            .whatever_with(|_| format!("unable to decode object {id}"))?;
-        let hashes_length = index.block_hashes.raw.len();
-        let sizes_length = index.block_sizes.raw.len();
-        let hash_size = index.hash_algorithm.hash_size();
-        if index.hash_algorithm != id.algorithm()
-            || !hashes_length.is_multiple_of(hash_size)
-            || !sizes_length.is_multiple_of(4)
-            || hashes_length / hash_size != sizes_length / 4
-        {
+        let index =
+            BlockIndex::decode(&bytes).whatever_with(|_| format!("object {id} is malformed"))?;
+        if index.config().hash_algorithm != id.algorithm() {
             bail!("object {id} is malformed");
         }
         let object = Self { index };
         let limit = object.chunk_size_limit();
-        if object
-            .chunks()
-            .any(|(_, size)| u64::from(size) > limit.get())
-        {
+        if object.index.entries().any(|entry| entry.size > limit) {
             bail!("object {id} has a chunk exceeding the {limit} limit");
         }
         Ok(object)
@@ -63,43 +63,39 @@ impl Object {
 
     /// Encode the object and compute its ID.
     pub(crate) fn encode(&self) -> (ObjectId, Vec<u8>) {
-        let bytes = format::encode::to_vec(&self.index, format::tags::BLOCK_INDEX);
-        (self.index.hash_algorithm.hash(&bytes), bytes)
+        let bytes = self.index.encode();
+        (self.algorithm().hash(&bytes), bytes)
     }
 
     pub(crate) fn algorithm(&self) -> HashAlgorithm {
-        self.index.hash_algorithm
+        self.index.config().hash_algorithm
     }
 
     /// Largest chunk of the object's chunker.
     ///
     /// Bounds the memory reading a single chunk needs before its hash has been checked.
     pub(crate) fn chunk_size_limit(&self) -> NumBytes {
-        rugix_bundle::block_size_limit(&self.index.chunker)
+        rugix_bundle::block_size_limit(&self.index.config().chunker)
     }
 
     /// Hash and size of the chunk at `index` in content order.
     pub(crate) fn chunk(&self, index: usize) -> Option<(&[u8], u32)> {
-        let hash_size = self.index.hash_algorithm.hash_size();
-        let hash = self
-            .index
-            .block_hashes
-            .raw
-            .get(index * hash_size..(index + 1) * hash_size)?;
-        let size = self.index.block_sizes.raw.get(index * 4..(index + 1) * 4)?;
-        Some((
-            hash,
-            u32::from_be_bytes(size.try_into().expect("the slice has four bytes")),
-        ))
+        self.index.get(index).map(chunk_of)
     }
 
     /// Hashes and sizes of the object's chunks in content order.
     pub(crate) fn chunks(&self) -> impl Iterator<Item = (&[u8], u32)> {
-        (0..).map_while(|index| self.chunk(index))
+        self.index.entries().map(chunk_of)
     }
 
     /// Size of the object's content.
     pub(crate) fn size(&self) -> NumBytes {
-        NumBytes::new(self.chunks().map(|(_, size)| u64::from(size)).sum())
+        self.index.size()
     }
+}
+
+/// Hash and size of a chunk, whose size the block index format bounds to `u32`.
+fn chunk_of(entry: BlockIndexEntry<'_>) -> (&[u8], u32) {
+    let size = u32::try_from(entry.size.get()).expect("block index sizes fit into u32");
+    (entry.hash, size)
 }

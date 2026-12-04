@@ -6,28 +6,27 @@ use std::path::PathBuf;
 
 use reportify::ResultExt;
 
-use crate::apps::AppsResult;
-use crate::config::apps::AppState;
-use crate::config::apps::AppStateActive;
-
 use super::AppDeployment;
 use super::AppManager;
 use super::contribution_generation;
 use super::validate_app_name;
+use crate::apps::AppsResult;
+use crate::schema::apps::AppState;
+use crate::schema::apps::AppStateActive;
 
 impl AppManager {
     /// Write the state of an app.
-    pub(super) fn write_state(&self, app_name: &str, state: &AppState) -> AppsResult<()> {
+    pub(crate) fn write_state(&self, app_name: &str, state: &AppState) -> AppsResult<()> {
         let path = self.state_path(app_name);
         let content =
             serde_json::to_string_pretty(state).whatever("unable to serialize app state")?;
-        rugix_fs::fsutils::atomic_write(&path, content.as_bytes())
+        rugix_fs::durable::atomic_write(&path, content.as_bytes())
             .whatever("unable to write app state")?;
         self.sync_current_generation(app_name, state)
     }
 
     /// Reconcile the derived generation symlink with the durable lifecycle state.
-    pub(super) fn sync_current_generation(
+    pub(crate) fn sync_current_generation(
         &self,
         app_name: &str,
         state: &AppState,
@@ -97,7 +96,7 @@ impl AppManager {
     }
 
     /// Persist a deployment pair as the active lifecycle state.
-    pub(super) fn write_active_state(
+    pub(crate) fn write_active_state(
         &self,
         app_name: &str,
         deployment: AppDeployment,
@@ -112,7 +111,7 @@ impl AppManager {
     }
 
     /// Select the current deployment or, without one, the newest complete generation.
-    pub(super) fn current_or_newest_complete_deployment(
+    pub(crate) fn current_or_newest_complete_deployment(
         &self,
         app_name: &str,
     ) -> AppsResult<AppDeployment> {

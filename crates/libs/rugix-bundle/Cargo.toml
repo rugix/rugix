@@ -10,7 +10,6 @@ publish = false
 
 [dependencies]
 byte-calc.workspace = true
-console.workspace = true
 flume.workspace = true
 hashbrown.workspace = true
 reportify.workspace = true

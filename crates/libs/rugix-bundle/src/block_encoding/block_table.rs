@@ -28,15 +28,7 @@ impl BlockTable {
         }
     }
 
-    /// Create a block table from the provided index.
-    pub fn from_index(index: &BlockIndex) -> Self {
-        let mut table = Self::new();
-        for block in index.iter() {
-            table.insert(index, block);
-        }
-        table
-    }
-
+    /// Block of `index` with the given hash, if any.
     pub fn get_raw(&self, index: &RawBlockIndex, hash: &[u8]) -> Option<BlockId> {
         let block_hash = self.hasher.hash_one(hash);
         self.table
@@ -44,6 +36,7 @@ impl BlockTable {
             .cloned()
     }
 
+    /// Insert a block of `index`, returning whether a block with its hash was absent.
     pub fn insert_raw(&mut self, index: &RawBlockIndex, block: BlockId) -> bool {
         let block_hash = self.hasher.hash_one(index.block_hash(block));
         match self.table.entry(

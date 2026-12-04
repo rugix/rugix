@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Packaging
+
+- Rugix Util moved to Rugix Bakery, its only user. Rugix's binary archives and Nix
+  flake no longer include it.
+
 ### Signed Updates
 
 - `rugix-bundler signatures verify` applies the same check as Rugix Ctrl. It
@@ -9,6 +14,10 @@
   `--algorithm`, for example `--algorithm ml-dsa-65`. Previously, it ignored the
   algorithm restrictions that devices enforce, so it could accept bundles that a
   device configured with `signatures.algorithms` rejects.
+
+- `rugix-bundler signatures add` checks that the signature signs the bundle with
+  the same CMS parser as Rugix Ctrl. It no longer prints the CMS version and the
+  number of embedded certificates.
 
 ### Logging
 

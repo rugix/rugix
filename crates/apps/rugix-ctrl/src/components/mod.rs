@@ -25,23 +25,23 @@ use rugix_component_set::ComponentSet;
 use rugix_component_set::Problem;
 
 use crate::apps::manager::AppManager;
-use crate::config::output::CapabilityOutput;
-use crate::config::output::CapabilitySelectorOutput;
-use crate::config::output::ClaimOutput;
-use crate::config::output::ComponentConflictProblemOutput;
-use crate::config::output::ComponentOutput;
-use crate::config::output::ComponentProblemOutput;
-use crate::config::output::ComponentRefOutput;
-use crate::config::output::ComponentRootOutput;
-use crate::config::output::ComponentSourceKindOutput;
-use crate::config::output::ComponentSourceOutput;
-use crate::config::output::ComponentsCheckOutput;
-use crate::config::output::ComponentsOutput;
-use crate::config::output::DuplicateClaimProblemOutput;
-use crate::config::output::DuplicateComponentProblemOutput;
-use crate::config::output::LoadedComponentOutput;
-use crate::config::output::UnsatisfiedRequirementProblemOutput;
-use crate::error::SystemResult;
+use crate::error::CtrlResult;
+use crate::schema::output::CapabilityOutput;
+use crate::schema::output::CapabilitySelectorOutput;
+use crate::schema::output::ClaimOutput;
+use crate::schema::output::ComponentConflictProblemOutput;
+use crate::schema::output::ComponentOutput;
+use crate::schema::output::ComponentProblemOutput;
+use crate::schema::output::ComponentRefOutput;
+use crate::schema::output::ComponentRootOutput;
+use crate::schema::output::ComponentSourceKindOutput;
+use crate::schema::output::ComponentSourceOutput;
+use crate::schema::output::ComponentsCheckOutput;
+use crate::schema::output::ComponentsOutput;
+use crate::schema::output::DuplicateClaimProblemOutput;
+use crate::schema::output::DuplicateComponentProblemOutput;
+use crate::schema::output::LoadedComponentOutput;
+use crate::schema::output::UnsatisfiedRequirementProblemOutput;
 
 mod format;
 
@@ -59,7 +59,7 @@ pub struct InstalledComponents {
 
 impl InstalledComponents {
     /// Load installed components from the standard Rugix component roots.
-    pub fn load() -> SystemResult<Self> {
+    pub fn load(apps: &AppManager) -> CtrlResult<Self> {
         let mut components = Self {
             roots: Vec::new(),
             components: Vec::new(),
@@ -76,7 +76,7 @@ impl InstalledComponents {
             ComponentSourceKindOutput::Runtime,
             RUNTIME_COMPONENTS_DIR,
         ))?;
-        components.load_active_app_roots()?;
+        components.load_active_app_roots(apps)?;
         components.load_synthetic_components();
         Ok(components)
     }
@@ -87,7 +87,7 @@ impl InstalledComponents {
     }
 
     /// Build inventory output for components with the given component ID.
-    pub fn output_for_component(&self, component_id: &str) -> SystemResult<ComponentsOutput> {
+    pub fn output_for_component(&self, component_id: &str) -> CtrlResult<ComponentsOutput> {
         let components = self
             .components
             .iter()
@@ -131,7 +131,7 @@ impl InstalledComponents {
     pub fn check_system_update(
         &self,
         bundle_components: &BundleComponents,
-    ) -> SystemResult<ComponentsCheckOutput> {
+    ) -> CtrlResult<ComponentsCheckOutput> {
         let mut candidate = self.without_locations(is_system_location);
         candidate.load_bundle_components(bundle_components)?;
         Ok(candidate.check_output())
@@ -142,7 +142,7 @@ impl InstalledComponents {
     pub fn check_incremental_update(
         &self,
         bundle_components: &BundleComponents,
-    ) -> SystemResult<ComponentsCheckOutput> {
+    ) -> CtrlResult<ComponentsCheckOutput> {
         let bundle_components = bundle_component_declarations(bundle_components)?;
         let mut candidate = self.without_component_ids(
             bundle_components
@@ -159,7 +159,7 @@ impl InstalledComponents {
         &self,
         touched_apps: &[String],
         bundle_components: Option<&BundleComponents>,
-    ) -> SystemResult<ComponentsCheckOutput> {
+    ) -> CtrlResult<ComponentsCheckOutput> {
         let mut candidate =
             self.without_locations(|location| is_touched_app_location(location, touched_apps));
         if let Some(bundle_components) = bundle_components {
@@ -181,7 +181,7 @@ impl InstalledComponents {
         app: &str,
         generation: u64,
         component_root: impl Into<PathBuf>,
-    ) -> SystemResult<ComponentsCheckOutput> {
+    ) -> CtrlResult<ComponentsCheckOutput> {
         let mut candidate = self.without_locations(|location| is_app_location(location, app));
         candidate.load_root(ComponentLocation::app(
             app.to_owned(),
@@ -205,7 +205,7 @@ impl InstalledComponents {
             .collect()
     }
 
-    fn load_root(&mut self, root: ComponentLocation) -> SystemResult<()> {
+    fn load_root(&mut self, root: ComponentLocation) -> CtrlResult<()> {
         for path in find_component_files(&root.path)? {
             let component = read_component_file(&path)?;
             self.components.push(LoadedComponent {
@@ -218,7 +218,7 @@ impl InstalledComponents {
         Ok(())
     }
 
-    fn load_bundle_components(&mut self, bundle_components: &BundleComponents) -> SystemResult<()> {
+    fn load_bundle_components(&mut self, bundle_components: &BundleComponents) -> CtrlResult<()> {
         let components = bundle_component_declarations(bundle_components)?;
         self.add_bundle_components(components);
         Ok(())
@@ -235,11 +235,7 @@ impl InstalledComponents {
         self.roots.push(root);
     }
 
-    fn load_active_app_roots(&mut self) -> SystemResult<()> {
-        let apps_config =
-            crate::apps::config::load_apps_config().whatever("unable to load apps config")?;
-        let apps_dir = crate::apps::config::apps_dir();
-        let manager = AppManager::new(apps_dir, crate::store::open(), apps_config);
+    fn load_active_app_roots(&mut self, manager: &AppManager) -> CtrlResult<()> {
         let apps = manager.list_apps().whatever("unable to list apps")?;
         for app in apps {
             let Some(generation) = manager
@@ -369,7 +365,7 @@ impl InstalledComponents {
 pub fn write_bundle_components(
     bundle_components: &BundleComponents,
     root: &Path,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     validate_bundle_components(bundle_components)?;
     prepare_component_root_parent(root)?;
     remove_component_root(root)?;
@@ -394,14 +390,14 @@ pub fn write_bundle_components(
 }
 
 /// Validate bundle-declared component metadata.
-pub fn validate_bundle_components(bundle_components: &BundleComponents) -> SystemResult<()> {
+pub fn validate_bundle_components(bundle_components: &BundleComponents) -> CtrlResult<()> {
     bundle_component_declarations(bundle_components).map(|_| ())
 }
 
 /// Parse and validate component files embedded in a bundle.
 pub(crate) fn bundle_component_declarations(
     bundle_components: &BundleComponents,
-) -> SystemResult<Vec<(String, Component)>> {
+) -> CtrlResult<Vec<(String, Component)>> {
     let mut paths = HashSet::new();
     let mut files = bundle_components.files.iter().collect::<Vec<_>>();
     files.sort_by(|left, right| left.path.cmp(&right.path));
@@ -550,7 +546,7 @@ fn rugix_ctrl_capability(version: &str) -> Capability {
     Capability::value("rugix.ctrl", version)
 }
 
-fn prepare_component_root_parent(root: &Path) -> SystemResult<()> {
+fn prepare_component_root_parent(root: &Path) -> CtrlResult<()> {
     let Some(parent) = root.parent() else {
         return Ok(());
     };
@@ -587,7 +583,7 @@ fn prepare_component_root_parent(root: &Path) -> SystemResult<()> {
         .field_debug("path", parent)
 }
 
-fn remove_component_root(root: &Path) -> SystemResult<()> {
+fn remove_component_root(root: &Path) -> CtrlResult<()> {
     let metadata = match fs::symlink_metadata(root) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -644,14 +640,14 @@ fn selector_output(selector: &CapabilitySelector) -> CapabilitySelectorOutput {
         .with_value(selector.value_str().map(str::to_owned).map(Into::into))
 }
 
-fn find_component_files(root: &Path) -> SystemResult<Vec<PathBuf>> {
+fn find_component_files(root: &Path) -> CtrlResult<Vec<PathBuf>> {
     let mut component_files = Vec::new();
     collect_component_files(root, &mut component_files)?;
     component_files.sort();
     Ok(component_files)
 }
 
-fn collect_component_files(root: &Path, component_files: &mut Vec<PathBuf>) -> SystemResult<()> {
+fn collect_component_files(root: &Path, component_files: &mut Vec<PathBuf>) -> CtrlResult<()> {
     let metadata = match fs::metadata(root) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -687,7 +683,7 @@ fn collect_component_files(root: &Path, component_files: &mut Vec<PathBuf>) -> S
     Ok(())
 }
 
-fn read_component_file(path: &Path) -> SystemResult<Component> {
+fn read_component_file(path: &Path) -> CtrlResult<Component> {
     let content = fs::read_to_string(path)
         .whatever("unable to read component file")
         .field_debug("path", path)?;
@@ -696,7 +692,7 @@ fn read_component_file(path: &Path) -> SystemResult<Component> {
 
 fn read_bundle_component_file(
     file: &rugix_bundle::format::BundleComponentFile,
-) -> SystemResult<Component> {
+) -> CtrlResult<Component> {
     validate_bundle_component_path(&file.path)?;
     let content = str::from_utf8(&file.data.raw)
         .whatever("bundle component file is not UTF-8")
@@ -704,7 +700,7 @@ fn read_bundle_component_file(
     parse_component(Path::new(&file.path), content).field_debug("path", &file.path)
 }
 
-fn validate_bundle_component_path(path: &str) -> SystemResult<()> {
+fn validate_bundle_component_path(path: &str) -> CtrlResult<()> {
     let path = Path::new(path);
     if path.is_absolute() {
         bail!("bundle component path must be relative");
@@ -736,7 +732,7 @@ fn is_component_file(path: &Path) -> bool {
         })
 }
 
-fn is_regular_file(path: &Path) -> SystemResult<bool> {
+fn is_regular_file(path: &Path) -> CtrlResult<bool> {
     fs::metadata(path)
         .map(|metadata| metadata.is_file())
         .whatever("unable to inspect component file")

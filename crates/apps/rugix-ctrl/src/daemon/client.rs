@@ -6,11 +6,6 @@ use std::os::unix::net::UnixStream;
 use reportify::ResultExt;
 use reportify::bail;
 
-use crate::config::daemon::DaemonInfo;
-use crate::error::SystemResult;
-use crate::operations::EventSink;
-use crate::operations::Operation;
-
 use super::config::DaemonSettings;
 use super::protocol::DaemonOperation;
 use super::protocol::Request;
@@ -19,6 +14,10 @@ use super::protocol::decode_response;
 use super::protocol::finish_input;
 use super::protocol::read_response;
 use super::protocol::write_request;
+use crate::error::CtrlResult;
+use crate::operations::EventSink;
+use crate::operations::Operation;
+use crate::schema::daemon::DaemonInfo;
 
 /// Executes typed operations through the privileged daemon.
 pub(crate) struct DaemonClient {
@@ -35,7 +34,7 @@ impl DaemonClient {
         operation: O,
         input: O::Input,
         events: &mut dyn EventSink<O::Event>,
-    ) -> SystemResult<O::Output>
+    ) -> CtrlResult<O::Output>
     where
         O::Input: Send,
     {
@@ -68,7 +67,7 @@ impl DaemonClient {
         })
     }
 
-    pub(crate) fn query_info(&self) -> SystemResult<DaemonInfo> {
+    pub(crate) fn query_info(&self) -> CtrlResult<DaemonInfo> {
         let mut socket = self.connect()?;
         write_request(&mut socket, Request::QueryInfo)?;
         finish_input(&socket).whatever("unable to finish daemon information request")?;
@@ -86,7 +85,7 @@ impl DaemonClient {
         }
     }
 
-    fn connect(&self) -> SystemResult<UnixStream> {
+    fn connect(&self) -> CtrlResult<UnixStream> {
         UnixStream::connect(&self.settings.socket_path)
             .whatever("unable to connect to the privileged Rugix Ctrl daemon")
             .field("socket", self.settings.socket_path.clone())
@@ -97,7 +96,7 @@ fn receive_response<O: Operation>(
     socket: &mut UnixStream,
     max_control_frame_size: usize,
     events: &mut dyn EventSink<O::Event>,
-) -> SystemResult<O::Output> {
+) -> CtrlResult<O::Output> {
     loop {
         match read_response(socket, max_control_frame_size)? {
             Response::Event(payload) => {

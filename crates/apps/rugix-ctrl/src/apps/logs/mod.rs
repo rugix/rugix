@@ -27,8 +27,8 @@ use tracing::warn;
 
 pub use self::text::write_text;
 use super::AppsResult;
-use crate::config::output::AppLogRecord;
-use crate::config::output::AppLogStream;
+use crate::schema::output::AppLogRecord;
+use crate::schema::output::AppLogStream;
 
 mod app_format;
 mod journal;
@@ -392,7 +392,7 @@ mod tests {
                 ),
             ]
         };
-        let summary = |records: Vec<crate::config::output::AppLogRecord>| {
+        let summary = |records: Vec<crate::schema::output::AppLogRecord>| {
             records
                 .into_iter()
                 .map(|record| format!("{}:{}", record.source.unwrap(), record.message))

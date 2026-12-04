@@ -23,9 +23,12 @@ use byte_calc::NumBlocks;
 use byte_calc::NumBytes;
 
 reportify::new_whatever_type! {
+    /// Error informing the kernel about changed partitions.
     pub BlkpgError
 }
 
+/// Inform the kernel about the partitions that changed from `old_table` to `new_table`
+/// on the device `dev`, without rereading the whole partition table.
 pub fn update_kernel_partitions(
     dev: &Path,
     old_table: &PartitionTable,
@@ -92,6 +95,7 @@ fn blkpg_command(
 }
 
 nix::ioctl_write_ptr_bad!(
+    /// Issue a `BLKPG` ioctl, which adds, resizes, or deletes a partition in the kernel.
     ioctl_blkpg,
     nix::request_code_none!(0x12, 105),
     BlkpgIoctlArg

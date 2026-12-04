@@ -51,7 +51,7 @@ use super::tar_append_metadata;
 ///   content-addressed store or as a file in the generation directory, as selected by the
 ///   image location.
 #[tracing::instrument(skip_all, fields(app = %cmd.app))]
-pub fn pack(cmd: &crate::PackDockerComposeCmd) -> BundleResult<()> {
+pub fn pack(cmd: &crate::args::PackDockerComposeCmd) -> BundleResult<()> {
     rugix_bundle::manifest::validate_app_name(&cmd.app)?;
     let bundle_dir = tempfile::TempDir::new().whatever("unable to create temp directory")?;
     let payloads_dir = bundle_dir.path().join("payloads");
@@ -133,7 +133,7 @@ pub fn pack(cmd: &crate::PackDockerComposeCmd) -> BundleResult<()> {
         payloads.push(Payload {
             delivery: DeliveryConfig::AppFile(
                 AppFileDeliveryConfig::new(cmd.app.clone(), image.app_path.clone()).with_store(
-                    (cmd.image_location == crate::ImageLocation::Store).then_some(true),
+                    (cmd.image_location == crate::args::ImageLocation::Store).then_some(true),
                 ),
             ),
             filename: image.payload_filename.clone().into(),
@@ -213,7 +213,7 @@ struct PodmanStoreInfo {
 #[tracing::instrument(level = "debug", skip_all, fields(image_count = images.len()))]
 fn package_images(
     images: &mut [PlannedImage],
-    cmd: &crate::PackDockerComposeCmd,
+    cmd: &crate::args::PackDockerComposeCmd,
     payloads_dir: &Path,
 ) -> BundleResult<()> {
     if images.is_empty() {
@@ -387,13 +387,13 @@ fn plan_compose_images(
 fn build_compose_image(
     image: &PlannedImage,
     build: &BuildConfig,
-    builder: crate::ImageBuilder,
+    builder: crate::args::ImageBuilder,
     platform: Option<&str>,
     pull: bool,
 ) -> BundleResult<ImageSourceKind> {
     let (builder_name, local_source) = match builder {
-        crate::ImageBuilder::Podman => ("podman", ImageSourceKind::ContainersStorage),
-        crate::ImageBuilder::Docker => ("docker", ImageSourceKind::DockerDaemon),
+        crate::args::ImageBuilder::Podman => ("podman", ImageSourceKind::ContainersStorage),
+        crate::args::ImageBuilder::Docker => ("docker", ImageSourceKind::DockerDaemon),
     };
     let mut cmd = Command::new(builder_name);
     cmd.arg("build");

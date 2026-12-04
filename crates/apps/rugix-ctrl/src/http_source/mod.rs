@@ -50,7 +50,7 @@ use ureq::Body;
 use ureq::http::Response;
 use ureq::unversioned::resolver::DefaultResolver;
 
-use crate::error::SystemResult;
+use crate::error::CtrlResult;
 
 mod options;
 mod stats;
@@ -115,7 +115,7 @@ impl HttpSource {
         strategy: RangeQueryStrategy,
         retry: RetryConfig,
         options: &HttpFetchConfig,
-    ) -> SystemResult<Self> {
+    ) -> CtrlResult<Self> {
         Self::new_with_timeouts(url, strategy, retry, Duration::from_secs(60), options)
     }
 
@@ -125,7 +125,7 @@ impl HttpSource {
         retry: RetryConfig,
         timeout: Duration,
         options: &HttpFetchConfig,
-    ) -> SystemResult<Self> {
+    ) -> CtrlResult<Self> {
         if options.stall_timeout.is_zero() {
             bail!("HTTP stall timeout must be positive");
         }
@@ -586,6 +586,18 @@ fn validate_encoding(response: &Response<Body>) -> BundleResult<()> {
     Ok(())
 }
 
+/// Install the process-wide TLS configuration.
+pub fn setup_tls() {
+    if rustls::crypto::aws_lc_rs::default_provider()
+        .install_default()
+        .is_err()
+    {
+        // This should never happen as there is no pre-installed provider at this
+        // point, so the installation should always succeed.
+        eprintln!("unable to install default crypto provider, continuing anyway");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
@@ -994,5 +1006,18 @@ mod tests {
             .is_err()
         );
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    /// Verify that the update downloader accepts HTTPS using the system trust store.
+    #[test]
+    fn https_request_does_not_panic() {
+        super::setup_tls();
+        super::HttpSource::new(
+            "https://rugix.org",
+            super::RangeQueryStrategy::Disabled,
+            super::RetryConfig::default(),
+            &super::HttpFetchConfig::default(),
+        )
+        .unwrap();
     }
 }

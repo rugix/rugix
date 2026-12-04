@@ -28,7 +28,7 @@ use nix::sys::termios::tcsetattr;
 use reportify::ResultExt;
 use tracing::warn;
 
-use crate::error::SystemResult;
+use crate::error::CtrlResult;
 
 const SHELL_ON_ERROR_PARAM: &str = "rugix.init.shell_on_error";
 const SHELL_ON_ERROR_PREFIX: &str = "rugix.init.shell_on_error=";
@@ -112,7 +112,7 @@ fn write_console_message(message: &str) -> io::Result<()> {
     console.flush()
 }
 
-fn prompt_for_debug_shell(timeout: Duration) -> SystemResult<()> {
+fn prompt_for_debug_shell(timeout: Duration) -> CtrlResult<()> {
     let mut console = OpenOptions::new()
         .read(true)
         .write(true)
@@ -136,7 +136,7 @@ fn prompt_for_debug_shell(timeout: Duration) -> SystemResult<()> {
     Ok(())
 }
 
-fn wait_for_debug_key(console: &fs::File, timeout: Duration) -> SystemResult<bool> {
+fn wait_for_debug_key(console: &fs::File, timeout: Duration) -> CtrlResult<bool> {
     let _input_mode = ConsoleInputMode::raw(console).inspect_err(|error| {
         warn!(error = ?error, "unable to set console raw mode");
     });
@@ -168,7 +168,7 @@ fn wait_for_debug_key(console: &fs::File, timeout: Duration) -> SystemResult<boo
     }
 }
 
-fn exec_debug_shell() -> SystemResult<()> {
+fn exec_debug_shell() -> CtrlResult<()> {
     let shell = CString::new("/bin/sh").unwrap();
     let Err(error) = nix::unistd::execv(&shell, &[&shell]);
     Err(error).whatever("unable to run debug shell")

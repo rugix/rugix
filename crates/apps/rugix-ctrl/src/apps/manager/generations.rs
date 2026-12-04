@@ -8,18 +8,17 @@ use std::path::PathBuf;
 use reportify::ResultExt;
 use tracing::error;
 
-use crate::apps::AppsResult;
-use crate::apps::files::GenerationFiles;
-use crate::apps::manifest;
-use crate::config::apps::AppGeneration;
-use crate::system::payload_db::PayloadState;
-
 use super::AppLock;
 use super::AppManager;
 use super::ResolvedGeneration;
 use super::contribution_generation;
 use super::finalize_generation_with;
 use super::validate_app_name;
+use crate::apps::AppsResult;
+use crate::apps::files::GenerationFiles;
+use crate::apps::manifest;
+use crate::payload_db::PayloadState;
+use crate::schema::apps::AppGeneration;
 
 impl AppManager {
     /// Allocate the next generation number and create its directory.
@@ -71,7 +70,7 @@ impl AppManager {
     ) -> AppsResult<()> {
         let metadata = serde_json::to_string_pretty(generation)
             .whatever("unable to serialize generation metadata")?;
-        rugix_fs::fsutils::atomic_write(
+        rugix_fs::durable::atomic_write(
             &gen_dir.join(".rugix/generation.json"),
             metadata.as_bytes(),
         )
@@ -102,7 +101,7 @@ impl AppManager {
     pub fn finalize_generation(gen_dir: &Path) -> AppsResult<()> {
         finalize_generation_with(
             || {
-                rugix_fs::fsutils::sync_tree(gen_dir)
+                rugix_fs::durable::sync_tree(gen_dir)
                     .whatever("unable to synchronize app generation")
             },
             || Self::mark_complete(gen_dir),
@@ -143,7 +142,7 @@ impl AppManager {
         fs::create_dir_all(path.parent().unwrap()).whatever("unable to create .rugix directory")?;
         let json =
             serde_json::to_string_pretty(states).whatever("unable to serialize payload states")?;
-        rugix_fs::fsutils::atomic_write(&path, json.as_bytes())
+        rugix_fs::durable::atomic_write(&path, json.as_bytes())
             .whatever("unable to write payload states")?;
         Ok(())
     }
@@ -158,7 +157,7 @@ impl AppManager {
     }
 
     /// Update the generation metadata to record the current time as `last_activated`.
-    pub(super) fn mark_activated(
+    pub(crate) fn mark_activated(
         gen_dir: &Path,
         configuration_revision: Option<u64>,
     ) -> AppsResult<()> {
@@ -171,7 +170,7 @@ impl AppManager {
         generation.configuration_revision = configuration_revision;
         let updated = serde_json::to_string_pretty(&generation)
             .whatever("unable to serialize generation metadata")?;
-        rugix_fs::fsutils::atomic_write(&meta_path, updated.as_bytes())
+        rugix_fs::durable::atomic_write(&meta_path, updated.as_bytes())
             .whatever("unable to write generation metadata")?;
         Ok(())
     }
@@ -260,7 +259,7 @@ impl AppManager {
     /// Removes the complete marker first so that an interrupted removal leaves
     /// the generation in an incomplete state rather than appearing valid. Stored
     /// files remain in the store until its next garbage collection.
-    pub(super) fn remove_generation(&self, app_name: &str, gen_number: u64) -> std::io::Result<()> {
+    pub(crate) fn remove_generation(&self, app_name: &str, gen_number: u64) -> std::io::Result<()> {
         let gen_dir = self.generation_dir_unchecked(app_name, gen_number);
         let complete_marker = gen_dir.join(".rugix/complete");
         if complete_marker.exists() {

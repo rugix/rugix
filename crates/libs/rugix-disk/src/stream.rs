@@ -35,6 +35,7 @@ pub struct ImgStream<R> {
 }
 
 impl<R: Read> ImgStream<R> {
+    /// Read the partition table from the start of an image stream.
     pub fn new(reader: R) -> Result<Self, ImgStreamError> {
         let mut this = Self {
             reader,
@@ -91,6 +92,7 @@ impl<R: Read> ImgStream<R> {
         Ok(this)
     }
 
+    /// Underlying reader, positioned after the data read so far.
     pub fn into_inner(self) -> R {
         self.reader
     }

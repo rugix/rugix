@@ -9,19 +9,21 @@ use reportify::ResultExt;
 use rugix_disk::blkdev::find_block_device;
 use tracing::error;
 
-use crate::config::output::BootGroupInfoOutput;
-use crate::config::output::BootInfoOutput;
-use crate::config::output::SlotInfoOutput;
-use crate::config::output::StateInfoActiveOutput;
-use crate::config::output::StateInfoErrorOutput;
-use crate::config::output::StateInfoOutput;
-use crate::config::output::SystemInfoOutput;
-use crate::error::SystemResult;
+use crate::error::CtrlResult;
+use crate::paths::MOUNT_POINT_DATA;
+use crate::paths::OVERLAY_FALLBACK_ERROR_LOG;
+use crate::paths::STATE_MOUNT_POINT;
+use crate::payload_db;
+use crate::schema::output::BootGroupInfoOutput;
+use crate::schema::output::BootInfoOutput;
+use crate::schema::output::SlotInfoOutput;
+use crate::schema::output::StateInfoActiveOutput;
+use crate::schema::output::StateInfoErrorOutput;
+use crate::schema::output::StateInfoOutput;
+use crate::schema::output::SystemInfoOutput;
 use crate::system::System;
-use crate::system::paths::MOUNT_POINT_DATA;
-use crate::system::payload_db;
 
-pub fn state_from_system(system: &System) -> SystemResult<SystemInfoOutput> {
+pub fn state_from_system(system: &System) -> CtrlResult<SystemInfoOutput> {
     let slots = system
         .slots()
         .iter()
@@ -79,8 +81,10 @@ pub fn state_from_system(system: &System) -> SystemResult<SystemInfoOutput> {
         None
     };
     let state = state_status(
-        Path::new("/run/rugix/state").exists(),
-        Path::new("/run/rugix/state/.rugix/overlay-fallback-error.log").exists(),
+        Path::new(STATE_MOUNT_POINT).exists(),
+        Path::new(STATE_MOUNT_POINT)
+            .join(OVERLAY_FALLBACK_ERROR_LOG)
+            .exists(),
         Path::new(MOUNT_POINT_DATA)
             .join(".rugix/data-mount-error.log")
             .exists(),
@@ -126,8 +130,8 @@ fn state_error(message: &str) -> StateInfoOutput {
 #[cfg(test)]
 mod tests {
     use super::state_status;
-    use crate::config::output::StateInfoOutput;
-    use crate::config::output::SystemInfoOutput;
+    use crate::schema::output::StateInfoOutput;
+    use crate::schema::output::SystemInfoOutput;
 
     #[test]
     fn system_info_without_boot_omits_boot_field() {

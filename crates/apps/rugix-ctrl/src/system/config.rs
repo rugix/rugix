@@ -6,15 +6,15 @@ use std::path::Path;
 use reportify::ResultExt;
 use reportify::bail;
 
-use crate::config::system::PartitionConfig;
-use crate::config::system::SystemConfig;
-use crate::error::SystemResult;
+use crate::error::CtrlResult;
+use crate::schema::system::PartitionConfig;
+use crate::schema::system::SystemConfig;
 
 /// Path of the system configuration file.
 pub const SYSTEM_CONFIG_PATH: &str = "/etc/rugix/system.toml";
 
 /// Load and validate the system configuration.
-pub fn load_system_config() -> SystemResult<SystemConfig> {
+pub fn load_system_config() -> CtrlResult<SystemConfig> {
     let config = if Path::new(SYSTEM_CONFIG_PATH).exists() {
         toml::from_str::<SystemConfig>(
             &fs::read_to_string(SYSTEM_CONFIG_PATH)
@@ -29,7 +29,7 @@ pub fn load_system_config() -> SystemResult<SystemConfig> {
 }
 
 /// Cross-field consistency checks that JSON Schema cannot express.
-fn validate(config: &SystemConfig) -> SystemResult<()> {
+fn validate(config: &SystemConfig) -> CtrlResult<()> {
     if let Some(partition) = &config.config_partition
         && partition.driver.is_some()
     {
@@ -44,7 +44,7 @@ fn validate(config: &SystemConfig) -> SystemResult<()> {
     Ok(())
 }
 
-fn validate_data_partition(partition: &PartitionConfig) -> SystemResult<()> {
+fn validate_data_partition(partition: &PartitionConfig) -> CtrlResult<()> {
     if partition.driver.is_some() && partition.mount_script.is_some() {
         bail!(
             "data-partition: `driver` and `mount-script` are mutually exclusive — \

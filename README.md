@@ -132,7 +132,6 @@ required:
 ```bash
 nix run github:rugix/rugix#rugix-ctrl -- --help
 nix run github:rugix/rugix#rugix-bundler -- --help
-nix run github:rugix/rugix#rugix-util -- --help
 ```
 
 Replace the flake reference with a tag or commit when a specific revision is required,

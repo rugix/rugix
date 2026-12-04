@@ -220,19 +220,6 @@ dependencies = [
 
 [[package]]
 name = "console"
-version = "0.15.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "054ccb5b10f9f2cbf51eb355ca1d05c2d279ce1804688d0db74b4733a5aeafd8"
-dependencies = [
- "encode_unicode",
- "libc",
- "once_cell",
- "unicode-width",
- "windows-sys 0.59.0",
-]
-
-[[package]]
-name = "console"
 version = "0.16.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e96a4956774c13c126a8b5af4daa79384f4d826534c95a02d76afb39e2ab64e3"
@@ -923,7 +910,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "879ce91a032f217f78785e46822f255c12de4818b226b573c74d621e72883ff1"
 dependencies = [
  "backtrace",
- "console 0.16.6",
+ "console",
  "tracing",
  "tracing-error",
 ]
@@ -962,7 +949,6 @@ name = "rugix-bundle"
 version = "0.1.0"
 dependencies = [
  "byte-calc",
- "console 0.15.11",
  "flume",
  "hashbrown 0.15.5",
  "reportify",
@@ -1741,15 +1727,6 @@ name = "windows-sys"
 version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d"
-dependencies = [
- "windows-targets",
-]
-
-[[package]]
-name = "windows-sys"
-version = "0.59.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e38bc4d79ed67fd075bcc251a1c39b32a1776bbe92e5bef1f0bf1f8c531853b"
 dependencies = [
  "windows-targets",
 ]

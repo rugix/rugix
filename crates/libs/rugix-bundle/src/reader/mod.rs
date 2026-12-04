@@ -363,7 +363,7 @@ pub(crate) fn read_optional_metadata(
                 let mut bundle_signatures = Vec::new();
                 read_into_vec(source, &mut bundle_signatures, head, SIGNATURES_SIZE_LIMIT)?;
                 let decoded = decode_slice(&bundle_signatures)?;
-                crate::validate_signatures(&decoded)?;
+                crate::signature::validate_signatures(&decoded)?;
                 signatures = Some(decoded);
             }
             _ if tags::is_required(head.tag()) => {
@@ -526,7 +526,7 @@ pub struct DecodedPayloadInfo {
     /// Total decoded bytes written to the target.
     pub size: NumBytes,
     /// Verified block index of the decoded payload, when included in the bundle.
-    pub block_index: Option<format::BlockIndex>,
+    pub block_index: Option<crate::block_encoding::block_index::BlockIndex>,
 }
 
 /// Verified block of a block-encoded payload, passed to [`PayloadTarget::write_block`].

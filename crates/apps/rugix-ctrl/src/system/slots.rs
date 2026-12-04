@@ -9,11 +9,10 @@ use reportify::whatever;
 use rugix_disk::blkdev::BlockDevice;
 use tracing::warn;
 
-use crate::config::system::BlockSlotConfig;
-use crate::config::system::SlotConfig;
-use crate::error::SystemResult;
-
 use super::root::SystemRoot;
+use crate::error::CtrlResult;
+use crate::schema::system::BlockSlotConfig;
+use crate::schema::system::SlotConfig;
 
 /// Unique index of a slot of a system.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -29,7 +28,7 @@ pub struct SystemSlots {
 }
 
 impl SystemSlots {
-    fn from_iter<'i, I>(root: Option<&SystemRoot>, iter: I) -> SystemResult<Self>
+    fn from_iter<'i, I>(root: Option<&SystemRoot>, iter: I) -> CtrlResult<Self>
     where
         I: Iterator<Item = (&'i str, &'i SlotConfig)>,
     {
@@ -85,7 +84,7 @@ impl SystemSlots {
     pub fn from_config(
         root: Option<&SystemRoot>,
         config: Option<&sidex::types::Map<sidex::types::Str, SlotConfig>>,
-    ) -> SystemResult<Self> {
+    ) -> CtrlResult<Self> {
         match config {
             Some(config) => Self::from_iter(
                 root,
@@ -193,7 +192,7 @@ impl Slot {
     /// Require that the slot is an available block slot, returning its
     /// device. Used at write sites (update / install), where an absent
     /// target must be a hard error.
-    pub fn require_available_block(&self) -> SystemResult<&BlockDevice> {
+    pub fn require_available_block(&self) -> CtrlResult<&BlockDevice> {
         match &self.kind {
             SlotKind::Block(block) => block.device.as_ref().ok_or_else(|| {
                 whatever!(

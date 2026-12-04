@@ -5,15 +5,14 @@ use reportify::ResultExt;
 use reportify::bail;
 use sidex::types::Str;
 
-use crate::config::system::RaucBootFlowConfig;
+use super::fwenv::load_vars;
+use super::fwenv::set_vars;
+use crate::schema::system::RaucBootFlowConfig;
 use crate::system::boot_flows::BootFlow;
 use crate::system::boot_flows::BootFlowCapabilities;
 use crate::system::boot_flows::BootFlowResult;
 use crate::system::boot_groups::BootGroupIdx;
 use crate::system::boot_groups::BootGroups;
-
-use super::env::fwenv::load_vars;
-use super::env::fwenv::set_vars;
 
 #[derive(Debug, Clone)]
 struct RaucBootGroup {

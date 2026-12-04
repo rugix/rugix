@@ -60,6 +60,7 @@ macro_rules! define_tags {
         $($tail:tt)*
     }) => {
         $(#[$meta])*
+        #[allow(missing_docs, reason = "named after the tag of the bundle format")]
         pub const $name: Tag = Tag::from_bytes(($tag as u32).to_be_bytes());
         define_tags! { @define $name { $($tail)* }}
     };

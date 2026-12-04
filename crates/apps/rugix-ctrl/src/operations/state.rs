@@ -7,16 +7,15 @@ use serde::Deserialize;
 use serde::Serialize;
 use xscript::Vars;
 
-use crate::error::SystemResult;
-use crate::hooks::HooksLoader;
-use crate::state::create_state_runtime_directory;
-use crate::state::set_state_flag;
-use crate::system::process::reboot;
-
 use super::EventSink;
 use super::NoEvent;
 use super::Operation;
 use super::local::ExecutionContext;
+use crate::error::CtrlResult;
+use crate::hooks::HooksLoader;
+use crate::state::create_state_runtime_directory;
+use crate::state::set_state_flag;
+use crate::system::process::reboot;
 
 /// Reset persistent system state and reboot.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -35,12 +34,12 @@ impl Operation for FactoryReset {
         _context: &ExecutionContext<'_>,
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
-    ) -> SystemResult<Self::Output> {
+    ) -> CtrlResult<Self::Output> {
         factory_reset(self.backup, self.backup_name)
     }
 }
 
-fn factory_reset(backup: bool, backup_name: Option<String>) -> SystemResult<()> {
+fn factory_reset(backup: bool, backup_name: Option<String>) -> CtrlResult<()> {
     if backup_name.is_some() && !backup {
         tracing::warn!("ignoring backup name because state backup is disabled");
     }

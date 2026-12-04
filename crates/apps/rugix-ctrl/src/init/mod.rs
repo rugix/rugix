@@ -28,31 +28,38 @@ use xscript::Vars;
 use xscript::run;
 use xscript::vars;
 
-use crate::config::state::OverlayConfig;
-use crate::config::state::OverlayFallbackConfig;
-use crate::config::state::PersistConfig;
-use crate::config::state::PersistDirectoryConfig;
-use crate::config::state::PersistFileConfig;
-use crate::config::state::StateConfig;
-use crate::config::system::SystemConfig;
-use crate::error::SystemError;
-use crate::error::SystemResult;
+use crate::error::CtrlError;
+use crate::error::CtrlResult;
+use crate::flags::clear_flag;
+use crate::flags::is_flag_set;
 use crate::hooks::HooksLoader;
 use crate::hooks::RunOptions;
+use crate::paths::DATA_OVERLAY_DIR;
+use crate::paths::DATA_OVERLAY_ROOT_DIR;
+use crate::paths::DATA_OVERLAY_WORK_DIR;
+use crate::paths::DEFAULT_STATE_PROFILE_DIR;
+use crate::paths::DEFERRED_SPARE_REBOOT_FLAG;
+use crate::paths::MOUNT_POINT_CONFIG;
+use crate::paths::MOUNT_POINT_DATA;
+use crate::paths::MOUNT_POINT_SYSTEM;
+use crate::paths::OVERLAY_FALLBACK_ERROR_LOG;
+use crate::paths::STATE_MOUNT_POINT;
+use crate::paths::STATE_PROFILES_DIR;
+use crate::schema::state::OverlayConfig;
+use crate::schema::state::OverlayFallbackConfig;
+use crate::schema::state::PersistConfig;
+use crate::schema::state::PersistDirectoryConfig;
+use crate::schema::state::PersistFileConfig;
+use crate::schema::state::StateConfig;
+use crate::schema::system::SystemConfig;
 use crate::state::load_state_config;
 use crate::system::System;
 use crate::system::boot_flows::BootFlowCapabilities;
 use crate::system::config::load_system_config;
 use crate::system::data_partition::DriverContext;
 use crate::system::data_partition::resolve_driver;
-use crate::system::flags::DEFERRED_SPARE_REBOOT_FLAG;
-use crate::system::flags::clear_flag;
-use crate::system::flags::is_flag_set;
-use crate::system::flags::read_deferred_reboot_target;
+use crate::system::deferred_reboot::read_deferred_reboot_target;
 use crate::system::partitions::resolve_data_partition;
-use crate::system::paths::MOUNT_POINT_CONFIG;
-use crate::system::paths::MOUNT_POINT_DATA;
-use crate::system::paths::MOUNT_POINT_SYSTEM;
 use crate::system::process::is_init_process;
 use crate::system::root::SystemRoot;
 use crate::system::root::find_system_device;
@@ -61,7 +68,7 @@ mod bootstrap;
 mod error_shell;
 mod kernel_cmdline;
 
-pub fn main() -> SystemResult<()> {
+pub fn main() -> CtrlResult<()> {
     ensure!(is_init_process(), "process must be the init process");
     let result = init();
     match &result {
@@ -79,11 +86,7 @@ pub fn main() -> SystemResult<()> {
     Ok(())
 }
 
-const STATE_PROFILES_DIR: &str = "/run/rugix/mounts/data/state/";
-
-const DEFAULT_STATE_DIR: &str = "/run/rugix/mounts/data/state/default";
-
-fn init() -> SystemResult<()> {
+fn init() -> CtrlResult<()> {
     let path = default_search_path(std::env::var("PATH").ok().as_deref());
     // SAFETY: No other thread exists yet. The logging setup below starts the first one.
     unsafe { std::env::set_var("PATH", &path) };
@@ -237,7 +240,7 @@ fn setup_state_and_exec_init(
     system: &System,
     requires_commit: bool,
     hook_options: &RunOptions,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     log_ignored_error(
         fs::create_dir_all(MOUNT_POINT_DATA),
         "unable to create data mount point",
@@ -309,7 +312,7 @@ fn setup_state_and_exec_init(
     }
 
     // 6️⃣ Setup state in `/run/rugix/state`.
-    let state_profile = Path::new(DEFAULT_STATE_DIR);
+    let state_profile = Path::new(DEFAULT_STATE_PROFILE_DIR);
     let reset_flag = state_profile.join(".rugix/reset-state");
     if reset_flag.exists() {
         let backup_name = log_ignored_error(
@@ -351,9 +354,18 @@ fn setup_state_and_exec_init(
         fs::create_dir_all(state_profile),
         "unable to create state profile",
     );
-    log_ignored_error(fs::create_dir_all(STATE_DIR), "unable to create state dir");
-    run!(["/usr/bin/env", "mount", "--bind", &state_profile, STATE_DIR])
-        .whatever("unable to bind mount state profile")?;
+    log_ignored_error(
+        fs::create_dir_all(STATE_MOUNT_POINT),
+        "unable to create state dir",
+    );
+    run!([
+        "/usr/bin/env",
+        "mount",
+        "--bind",
+        &state_profile,
+        STATE_MOUNT_POINT
+    ])
+    .whatever("unable to bind mount state profile")?;
 
     // 7️⃣ Setup the root filesystem overlay.
     let root_dir = setup_root_overlay(system, &state_config, state_profile)?;
@@ -385,7 +397,7 @@ fn write_data_mount_diagnostic(system: &System, diagnostic: &str) {
     let path = config_partition.path().join(".rugix/data-mount-error.log");
     log_ignored_error(
         config_partition
-            .ensure_writable(|| rugix_fs::fsutils::atomic_write(&path, diagnostic.as_bytes())),
+            .ensure_writable(|| rugix_fs::durable::atomic_write(&path, diagnostic.as_bytes())),
         "unable to make config partition writable for data mount diagnostic",
     )
     .and_then(|result| log_ignored_error(result, "unable to persist data mount diagnostic"));
@@ -432,19 +444,12 @@ fn should_exec_underlying_init_after_error(
     current_system_is_committed && !capabilities.userspace_failure_recovery.unwrap_or(false)
 }
 
-const STATE_DIR: &str = "/run/rugix/state";
-const OVERLAY_FALLBACK_ERROR_LOG: &str = ".rugix/overlay-fallback-error.log";
-
-pub fn state_dir() -> &'static Path {
-    Path::new(STATE_DIR)
-}
-
 /// Run a deferred `rugix-ctrl data wipe`. The driver's `wipe` is
 /// responsible for leaving the partition in a fresh, mountable state.
 ///
 /// Any error here propagates so the caller leaves the `wipe-data` marker
 /// in place — the next boot retries until the wipe actually succeeds.
-fn run_deferred_data_wipe(root: &SystemRoot, system_config: &SystemConfig) -> SystemResult<()> {
+fn run_deferred_data_wipe(root: &SystemRoot, system_config: &SystemConfig) -> CtrlResult<()> {
     let data_partition_config = system_config.data_partition.clone().unwrap_or_default();
     let Some(data_partition) = resolve_data_partition(Some(root), &data_partition_config) else {
         bail!("deferred data wipe: data partition not resolvable");
@@ -458,10 +463,10 @@ fn run_deferred_data_wipe(root: &SystemRoot, system_config: &SystemConfig) -> Sy
 }
 
 /// Mounts the essential filesystems `/proc`, `/sys`, and `/run`.
-fn mount_essential_filesystems() -> SystemResult<()> {
+fn mount_essential_filesystems() -> CtrlResult<()> {
     if !is_mount_point("/proc") {
         if let Err(error) = run!(["/usr/bin/env", "mount", "-t", "proc", "proc", "/proc"]) {
-            let error = error.whatever::<SystemError>("error mounting /proc");
+            let error = error.whatever::<CtrlError>("error mounting /proc");
             warn!(error = ?error, "error mounting /proc");
         }
     } else {
@@ -476,7 +481,7 @@ fn mount_essential_filesystems() -> SystemResult<()> {
     }
     if !is_mount_point("/run") {
         if let Err(error) = run!(["/usr/bin/env", "mount", "-t", "tmpfs", "tmp", "/run"]) {
-            let error = error.whatever::<SystemError>("error mounting /run");
+            let error = error.whatever::<CtrlError>("error mounting /run");
             warn!(error = ?error, "error mounting /run");
         }
     } else {
@@ -490,7 +495,7 @@ fn setup_root_overlay(
     system: &System,
     config: &StateConfig,
     state_profile: &Path,
-) -> SystemResult<PathBuf> {
+) -> CtrlResult<PathBuf> {
     let overlay_config = config.overlay.clone().unwrap_or(OverlayConfig::Discard);
     let result = setup_root_overlay_once(system, state_profile, overlay_config.clone());
     match result {
@@ -529,7 +534,7 @@ fn setup_root_overlay_once(
     system: &System,
     state_profile: &Path,
     overlay_config: OverlayConfig,
-) -> SystemResult<PathBuf> {
+) -> CtrlResult<PathBuf> {
     let overlay_state = state_profile.join("overlay");
     let force_persist = state_profile.join(".rugix/force-persist-overlay").exists();
 
@@ -546,13 +551,10 @@ fn setup_root_overlay_once(
                     overlay_state.join("_unknown")
                 }
             };
-            const OVERLAY_DIR: &str = "/run/rugix/mounts/data/overlay";
-            const OVERLAY_ROOT_DIR: &str = "/run/rugix/mounts/data/overlay/root";
-            const OVERLAY_WORK_DIR: &str = "/run/rugix/mounts/data/overlay/work";
             (
-                OVERLAY_DIR,
-                OVERLAY_ROOT_DIR,
-                OVERLAY_WORK_DIR,
+                DATA_OVERLAY_DIR,
+                DATA_OVERLAY_ROOT_DIR,
+                DATA_OVERLAY_WORK_DIR,
                 hot_overlay_state,
             )
         }
@@ -627,7 +629,7 @@ fn setup_persistent_state(
     root_dir: &Path,
     state_profile: &Path,
     state_config: &StateConfig,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     let persist_dir = state_profile.join("persist");
     log_ignored_error(
         fs::create_dir_all(state_profile),
@@ -712,7 +714,7 @@ fn setup_persistent_state(
 }
 
 /// Validate a persisted state path after accepting one leading root separator.
-fn validated_state_path(path: &Path) -> SystemResult<ValidatedRelativePath> {
+fn validated_state_path(path: &Path) -> CtrlResult<ValidatedRelativePath> {
     let path = path_strip_root(path);
     let path = path
         .to_str()
@@ -720,7 +722,7 @@ fn validated_state_path(path: &Path) -> SystemResult<ValidatedRelativePath> {
     ValidatedRelativePath::new(path).whatever("invalid persistent state path")
 }
 
-fn validated_profile_name(name: &str) -> SystemResult<ValidatedRelativePath> {
+fn validated_profile_name(name: &str) -> CtrlResult<ValidatedRelativePath> {
     let name = ValidatedRelativePath::new(name).whatever("invalid state backup name")?;
     if !name.is_single_component() {
         bail!("state backup name must contain exactly one path component");
@@ -766,8 +768,8 @@ fn remove_file_if_exists(path: impl AsRef<Path>) -> io::Result<()> {
 }
 
 /// Makes sure `/etc/machine-id` has been restored/initialized.
-fn restore_machine_id(root_dir: &Path) -> SystemResult<()> {
-    let state_machine_id = state_dir().join("machine-id");
+fn restore_machine_id(root_dir: &Path) -> CtrlResult<()> {
+    let state_machine_id = Path::new(STATE_MOUNT_POINT).join("machine-id");
     let system_machine_id = root_dir.join("etc/machine-id");
     if !state_machine_id.exists() {
         let machine_id = format!("{}", uuid::Uuid::new_v4().simple());
@@ -791,7 +793,7 @@ fn exec_chroot_init(
     root_dir: &Path,
     requires_commit: bool,
     hook_options: &RunOptions,
-) -> SystemResult<()> {
+) -> CtrlResult<()> {
     if root_dir != Path::new("/") {
         restore_machine_id(root_dir)?;
         info!("Changing current working directory to overlay root directory.");
@@ -820,7 +822,7 @@ fn exec_chroot_init(
     Ok(())
 }
 
-fn exec_system_init() -> SystemResult<()> {
+fn exec_system_init() -> CtrlResult<()> {
     info!("Starting system init process.");
     let systemd_init = &CString::new("/sbin/init").unwrap();
     let Err(error) = nix::unistd::execv(systemd_init, &[systemd_init]);
@@ -828,7 +830,7 @@ fn exec_system_init() -> SystemResult<()> {
 }
 
 /// Reboot the system to the spare partitions if the deferred spare reboot flag is set.
-fn check_deferred_spare_reboot(system: &System) -> SystemResult<()> {
+fn check_deferred_spare_reboot(system: &System) -> CtrlResult<()> {
     if is_flag_set(DEFERRED_SPARE_REBOOT_FLAG) {
         info!("Executing deferred reboot to spare partitions.");
         let recorded_target = read_deferred_reboot_target()?;
@@ -863,7 +865,7 @@ fn select_deferred_target<'a>(
     recorded_target: Option<&'a str>,
     group_names: &[&'a str],
     legacy_spare: Option<&'a str>,
-) -> SystemResult<&'a str> {
+) -> CtrlResult<&'a str> {
     if let Some(target) = recorded_target {
         if group_names.contains(&target) {
             return Ok(target);
@@ -877,27 +879,6 @@ fn select_deferred_target<'a>(
         );
     }
     legacy_spare.ok_or_else(|| reportify::whatever!("unable to determine legacy spare target"))
-}
-
-#[cfg(test)]
-mod deferred_reboot_tests {
-    use super::select_deferred_target;
-
-    #[test]
-    fn recorded_and_legacy_deferred_targets_are_resolved_safely() {
-        let groups = ["a", "b"];
-        assert_eq!(
-            select_deferred_target(Some("b"), &groups, None).unwrap(),
-            "b"
-        );
-        assert_eq!(
-            select_deferred_target(None, &groups, Some("b")).unwrap(),
-            "b"
-        );
-        assert!(select_deferred_target(Some("missing"), &groups, None).is_err());
-        assert!(select_deferred_target(None, &["a", "b", "c"], Some("b")).is_err());
-        assert!(select_deferred_target(None, &["a"], None).is_err());
-    }
 }
 
 fn log_ignored_error<T, E>(result: Result<T, E>, context: &'static str) -> Option<T>
@@ -931,6 +912,7 @@ fn default_search_path(path: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::data_mount_error_policy;
+    use super::select_deferred_target;
     use super::validated_profile_name;
     use super::validated_state_path;
 
@@ -966,5 +948,21 @@ mod tests {
             data_mount_error_policy(Err("mount failed"), true),
             Err("mount failed")
         );
+    }
+
+    #[test]
+    fn recorded_and_legacy_deferred_targets_are_resolved_safely() {
+        let groups = ["a", "b"];
+        assert_eq!(
+            select_deferred_target(Some("b"), &groups, None).unwrap(),
+            "b"
+        );
+        assert_eq!(
+            select_deferred_target(None, &groups, Some("b")).unwrap(),
+            "b"
+        );
+        assert!(select_deferred_target(Some("missing"), &groups, None).is_err());
+        assert!(select_deferred_target(None, &["a", "b", "c"], Some("b")).is_err());
+        assert!(select_deferred_target(None, &["a"], None).is_err());
     }
 }

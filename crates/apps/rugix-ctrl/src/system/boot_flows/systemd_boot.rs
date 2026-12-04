@@ -12,12 +12,11 @@ use tracing::warn;
 use xscript::Run;
 use xscript::read_str;
 
+use super::BootFlow;
+use super::BootFlowResult;
 use crate::system::System;
 use crate::system::boot_groups::BootGroupIdx;
 use crate::system::boot_groups::BootGroups;
-
-use super::BootFlow;
-use super::BootFlowResult;
 
 /// The GUID for systemd's loader EFI variables.
 const LOADER_GUID: &str = "4a67b082-0a4c-41cf-b6c7-440b29bb8c4f";
@@ -166,9 +165,9 @@ mod tests {
     use super::SystemdBootFlow;
     use super::decode_loader_efi_var;
     use super::run_bootctl;
-    use crate::config::system::BootGroupConfig;
-    use crate::config::system::FileSlotConfig;
-    use crate::config::system::SlotConfig;
+    use crate::schema::system::BootGroupConfig;
+    use crate::schema::system::FileSlotConfig;
+    use crate::schema::system::SlotConfig;
     use crate::system::boot_groups::BootGroups;
     use crate::system::slots::SystemSlots;
 

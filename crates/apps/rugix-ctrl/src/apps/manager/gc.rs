@@ -8,13 +8,12 @@ use rugix_store::GcSummary;
 use tracing::info;
 use tracing::warn;
 
-use crate::apps::AppsResult;
-use crate::config::apps::AppState;
-
 use super::AppLock;
 use super::AppManager;
 use super::ResolvedGeneration;
 use super::state_deployments;
+use crate::apps::AppsResult;
+use crate::schema::apps::AppState;
 
 impl AppManager {
     /// Collect the garbage of the store, releasing stored files of generations that no

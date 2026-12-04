@@ -17,9 +17,6 @@ use si_crypto_hashes::HashDigest;
 use tracing::info;
 
 use crate::simulation::deltar::Instruction;
-use crate::simulation::utils::compress_bytes;
-
-mod utils;
 
 pub mod deltar;
 
@@ -210,7 +207,7 @@ pub fn run(cmd: &SimulationCmd) -> BundleResult<()> {
                 ));
                 let (plan, groups) = deltar::compute_plan(*group_size, chunker, archive_new)?;
                 let serialized_plan = deltar::serialize_plan(&plan)?;
-                let compressed_plan = utils::compress_bytes(&serialized_plan)?;
+                let compressed_plan = compress_bytes(&serialized_plan)?;
                 let mut local_blocks = HashSet::new();
                 let mut archive_old = tar::Archive::new(std::io::BufReader::new(
                     std::fs::File::open(old).whatever("unable to open old tar archive")?,
@@ -387,4 +384,9 @@ pub enum XdeltaCmd {
         /// New filesystem image (do NOT provide an update bundle).
         new: PathBuf,
     },
+}
+
+/// Compress the given bytes.
+pub(crate) fn compress_bytes(bytes: &[u8]) -> BundleResult<Vec<u8>> {
+    rugix_bundle::compression::compress(6, bytes).whatever("unable to compress simulation data")
 }

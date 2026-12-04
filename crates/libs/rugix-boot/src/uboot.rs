@@ -3,11 +3,11 @@
 use std::collections::HashMap;
 use std::io;
 use std::path::Path;
-use tracing::warn;
 
 use serde::Deserialize;
 use serde::Serialize;
 use thiserror::Error;
+use tracing::warn;
 
 /// A U-Boot environment.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]

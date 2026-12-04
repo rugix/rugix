@@ -3,38 +3,39 @@
 use reportify::ResultExt;
 use reportify::bail;
 use rugix_bundle::format;
+use rugix_bundle::format::PayloadDelivery;
 use rugix_bundle::format::decode::decode_slice;
 use rugix_bundle::reader::BundleReader;
 use si_crypto_hashes::HashAlgorithm;
 use si_crypto_hashes::HashDigest;
 use tracing::warn;
 
+use crate::bundle::source::BundleInput;
+use crate::bundle::source::InstallSource;
+use crate::bundle::source::with_bundle_source;
 use crate::components::bundle_component_declarations;
 use crate::components::component_output;
-use crate::config::bundle::BundleAppArchiveDeliveryOutput;
-use crate::config::bundle::BundleAppFileDeliveryOutput;
-use crate::config::bundle::BundleComponentOutput;
-use crate::config::bundle::BundleDeliveryOutput;
-use crate::config::bundle::BundleDeltaInputOutput;
-use crate::config::bundle::BundleDeltaOutput;
-use crate::config::bundle::BundleExecuteDeliveryOutput;
-use crate::config::bundle::BundleInspectOutput;
-use crate::config::bundle::BundleManifestOutput;
-use crate::config::bundle::BundlePayloadOutput;
-use crate::config::bundle::BundleSignatureOutput;
-use crate::config::bundle::BundleSlotDeliveryOutput;
-use crate::config::bundle::BundleUpdateTypeOutput;
-use crate::error::SystemResult;
-use crate::operations::install::BundleInput;
-use crate::operations::install::InstallSource;
-use crate::operations::install::with_bundle_source;
+use crate::error::CtrlResult;
+use crate::schema::bundle::BundleAppArchiveDeliveryOutput;
+use crate::schema::bundle::BundleAppFileDeliveryOutput;
+use crate::schema::bundle::BundleComponentOutput;
+use crate::schema::bundle::BundleDeliveryOutput;
+use crate::schema::bundle::BundleDeltaInputOutput;
+use crate::schema::bundle::BundleDeltaOutput;
+use crate::schema::bundle::BundleExecuteDeliveryOutput;
+use crate::schema::bundle::BundleInspectOutput;
+use crate::schema::bundle::BundleManifestOutput;
+use crate::schema::bundle::BundlePayloadOutput;
+use crate::schema::bundle::BundleSignatureOutput;
+use crate::schema::bundle::BundleSlotDeliveryOutput;
+use crate::schema::bundle::BundleUpdateTypeOutput;
 
 /// Inspect metadata without consulting device configuration or verifying signatures.
 #[tracing::instrument(level = "debug", skip_all)]
 pub(crate) fn inspect(
     source: InstallSource,
     input: BundleInput,
-) -> SystemResult<BundleInspectOutput> {
+) -> CtrlResult<BundleInspectOutput> {
     with_bundle_source(source, input, |source, _, options| {
         let reader = BundleReader::start_with_options(source, None, options)
             .whatever("unable to read bundle")?;
@@ -44,7 +45,7 @@ pub(crate) fn inspect(
 }
 
 /// Describe declared payloads using only the bundle header and signatures.
-fn inspect_reader(reader: &BundleReader) -> SystemResult<BundleInspectOutput> {
+fn inspect_reader(reader: &BundleReader) -> CtrlResult<BundleInspectOutput> {
     let manifest = reader.header().manifest.as_deref().and_then(|manifest| {
         manifest_output(manifest)
             .message("unable to inspect embedded bundle manifest")
@@ -108,7 +109,7 @@ fn inspect_reader(reader: &BundleReader) -> SystemResult<BundleInspectOutput> {
             )
             .with_delta(delta))
         })
-        .collect::<SystemResult<Vec<_>>>()?;
+        .collect::<CtrlResult<Vec<_>>>()?;
     Ok(BundleInspectOutput::new(
         header_hash.into(),
         algorithm.into(),
@@ -121,41 +122,36 @@ fn inspect_reader(reader: &BundleReader) -> SystemResult<BundleInspectOutput> {
 }
 
 /// Decode the embedded object without interpreting manifest fields or encoding settings.
-fn manifest_output(manifest: &str) -> SystemResult<BundleManifestOutput> {
+fn manifest_output(manifest: &str) -> CtrlResult<BundleManifestOutput> {
     sidex::formats::json::from_str(manifest).whatever("invalid manifest JSON object")
 }
 
 /// Attach the bundle's hash algorithm to a declared payload digest.
-fn payload_digest(algorithm: HashAlgorithm, bytes: &[u8]) -> SystemResult<HashDigest> {
+fn payload_digest(algorithm: HashAlgorithm, bytes: &[u8]) -> CtrlResult<HashDigest> {
     HashDigest::new(algorithm, bytes).whatever("invalid payload digest")
 }
 
 /// Require one delivery mechanism and convert it to the public inspection format.
-fn delivery_output(entry: &format::PayloadEntry) -> SystemResult<BundleDeliveryOutput> {
-    match (
-        &entry.type_slot,
-        &entry.type_execute,
-        &entry.type_app_file,
-        &entry.type_app_archive,
-    ) {
-        (Some(slot), None, None, None) => Ok(BundleDeliveryOutput::Slot(
-            BundleSlotDeliveryOutput::new(slot.slot.clone()),
-        )),
-        (None, Some(execute), None, None) => Ok(BundleDeliveryOutput::Execute(
-            BundleExecuteDeliveryOutput::new(
+fn delivery_output(entry: &format::PayloadEntry) -> CtrlResult<BundleDeliveryOutput> {
+    Ok(match entry.delivery() {
+        Some(PayloadDelivery::Slot(slot)) => {
+            BundleDeliveryOutput::Slot(BundleSlotDeliveryOutput::new(slot.slot.clone()))
+        }
+        Some(PayloadDelivery::Execute(execute)) => {
+            BundleDeliveryOutput::Execute(BundleExecuteDeliveryOutput::new(
                 execute.handler.iter().cloned().map(Into::into).collect(),
-            ),
-        )),
-        (None, None, Some(file), None) => Ok(BundleDeliveryOutput::AppFile(
+            ))
+        }
+        Some(PayloadDelivery::AppFile(file)) => BundleDeliveryOutput::AppFile(
             BundleAppFileDeliveryOutput::new(file.app.clone(), file.path.clone())
                 .with_mode(file.mode)
                 .with_store(file.store),
-        )),
-        (None, None, None, Some(archive)) => Ok(BundleDeliveryOutput::AppArchive(
+        ),
+        Some(PayloadDelivery::AppArchive(archive)) => BundleDeliveryOutput::AppArchive(
             BundleAppArchiveDeliveryOutput::new(archive.app.clone()),
-        )),
-        _ => bail!("payload must declare exactly one delivery mechanism"),
-    }
+        ),
+        None => bail!("payload must declare exactly one delivery mechanism"),
+    })
 }
 
 /// Preserve usable metadata and diagnostics even when a signature is malformed.

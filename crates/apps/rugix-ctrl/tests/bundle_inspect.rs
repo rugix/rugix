@@ -378,7 +378,7 @@ fn signature_diagnostics_do_not_require_valid_or_trusted_signatures() {
     let fixture = Fixture::new();
     let signer = signer(fixture.directory.path());
     let matching = signer
-        .sign(&rugix_bundle::signed_metadata(&fixture.path).unwrap())
+        .sign(&rugix_bundle::signature::signed_metadata(&fixture.path).unwrap())
         .unwrap();
     let other_root = fixture.directory.path().join("other");
     fs::create_dir(&other_root).unwrap();
@@ -394,7 +394,7 @@ fn signature_diagnostics_do_not_require_valid_or_trusted_signatures() {
     assert!(empty.payloads.is_empty());
     assert!(empty.components.is_none());
     let mismatch = signer
-        .sign(&rugix_bundle::signed_metadata(&other_path).unwrap())
+        .sign(&rugix_bundle::signature::signed_metadata(&other_path).unwrap())
         .unwrap();
     let mut input = fixture.path.clone();
     for (index, signature) in [matching, mismatch, b"malformed CMS".to_vec()]
@@ -405,7 +405,7 @@ fn signature_diagnostics_do_not_require_valid_or_trusted_signatures() {
             .directory
             .path()
             .join(format!("signed-{index}.rugixb"));
-        rugix_bundle::add_bundle_signature(&input, signature, &output).unwrap();
+        rugix_bundle::signature::add_signature(&input, signature, &output).unwrap();
         input = output;
     }
     let output = inspect(input.to_str().unwrap(), None);

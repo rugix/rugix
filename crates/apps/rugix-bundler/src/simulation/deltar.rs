@@ -19,7 +19,7 @@ use si_crypto_hashes::HashDigest;
 use rugix_chunker::Chunker;
 use rugix_chunker::ChunkerAlgorithm;
 
-use super::utils::compress_bytes;
+use super::compress_bytes;
 
 /// Deltar instruction.
 #[derive(Debug, Clone)]

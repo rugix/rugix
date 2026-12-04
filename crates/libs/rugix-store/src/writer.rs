@@ -122,7 +122,7 @@ impl ObjectWriter {
             self.algorithm,
             std::mem::take(&mut self.hashes),
             &self.sizes,
-        );
+        )?;
         let (id, encoded) = object.encode();
         let staged_object = self.staging.path().join("object");
         fs::write(&staged_object, &encoded).whatever("unable to stage object")?;
@@ -296,7 +296,7 @@ impl PayloadTarget for &mut ObjectWriter {
 
 /// Rename a file into place, creating its parent directory.
 ///
-/// Unlike [`rugix_fs::fsutils::atomic_write`], this does not synchronize anything.
+/// Unlike [`rugix_fs::durable::atomic_write`], this does not synchronize anything.
 /// Committing a writer synchronizes the store's filesystem once before and once after
 /// moving all its files into place, instead of once per file.
 fn move_into_place(from: &Path, to: &Path) -> io::Result<()> {

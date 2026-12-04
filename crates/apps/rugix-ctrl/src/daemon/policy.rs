@@ -2,14 +2,13 @@
 
 use reportify::bail;
 
-use crate::error::SystemResult;
-use crate::operations::install::BundleInstallOptions;
-use crate::operations::install::InstallTarget;
-use crate::operations::install::SystemRebootMode;
-
 use super::config::DaemonFeatureSettings;
 use super::config::DaemonSettings;
 use super::protocol::Request;
+use crate::error::CtrlResult;
+use crate::operations::install::BundleInstallOptions;
+use crate::operations::install::InstallTarget;
+use crate::operations::install::SystemRebootMode;
 
 #[derive(Debug, Clone)]
 pub(crate) struct AdmissionPolicy {
@@ -25,7 +24,7 @@ impl AdmissionPolicy {
         }
     }
 
-    pub(crate) fn authorize(&self, request: &Request) -> SystemResult<()> {
+    pub(crate) fn authorize(&self, request: &Request) -> CtrlResult<()> {
         match request {
             Request::QueryInfo => {}
             Request::InstallBundle(operation) => {
@@ -90,7 +89,7 @@ impl AdmissionPolicy {
         Ok(())
     }
 
-    fn authorize_install_options(&self, options: &BundleInstallOptions) -> SystemResult<()> {
+    fn authorize_install_options(&self, options: &BundleInstallOptions) -> CtrlResult<()> {
         let BundleInstallOptions {
             bundle_hash,
             root_cert,
@@ -119,7 +118,7 @@ impl AdmissionPolicy {
         Ok(())
     }
 
-    fn authorize_compatibility_override(&self, skip_compatibility_check: bool) -> SystemResult<()> {
+    fn authorize_compatibility_override(&self, skip_compatibility_check: bool) -> CtrlResult<()> {
         if skip_compatibility_check && !self.dangerously_insecure {
             bail!(
                 "daemon compatibility overrides are disabled; set `dangerously-insecure = true` in /etc/rugix/daemon.toml to enable them"
@@ -128,7 +127,7 @@ impl AdmissionPolicy {
         Ok(())
     }
 
-    fn require_app_lifecycle(&self) -> SystemResult<()> {
+    fn require_app_lifecycle(&self) -> CtrlResult<()> {
         self.require_feature(
             self.features.app_lifecycle,
             "app-lifecycle",
@@ -136,7 +135,7 @@ impl AdmissionPolicy {
         )
     }
 
-    fn require_feature(&self, enabled: bool, feature: &str, operation: &str) -> SystemResult<()> {
+    fn require_feature(&self, enabled: bool, feature: &str, operation: &str) -> CtrlResult<()> {
         if !enabled {
             bail!(
                 "daemon {operation} operations are disabled; set `features.{feature} = true` in /etc/rugix/daemon.toml to enable them"
@@ -154,6 +153,7 @@ mod tests {
     use si_crypto_hashes::HashDigest;
 
     use super::AdmissionPolicy;
+    use crate::bundle::source::InstallSource;
     use crate::daemon::config::DaemonFeatureSettings;
     use crate::daemon::config::DaemonSettings;
     use crate::daemon::protocol::Request;
@@ -164,7 +164,6 @@ mod tests {
     use crate::operations::apps::StartApp;
     use crate::operations::install::BundleInstallOptions;
     use crate::operations::install::InstallBundle;
-    use crate::operations::install::InstallSource;
     use crate::operations::install::InstallTarget;
     use crate::operations::install::SystemRebootMode;
     use crate::operations::state::FactoryReset;

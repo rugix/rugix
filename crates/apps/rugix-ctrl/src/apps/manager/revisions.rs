@@ -9,17 +9,16 @@ use reportify::ResultExt;
 use tracing::info;
 use tracing::warn;
 
-use crate::apps::AppsResult;
-use crate::apps::configuration;
-use crate::apps::manifest;
-use crate::config::apps::AppConfiguration;
-use crate::config::apps::AppConfigurationState;
-use crate::config::apps::AppState;
-
 use super::AppDeployment;
 use super::AppLock;
 use super::AppManager;
 use super::validate_app_name;
+use crate::apps::AppsResult;
+use crate::apps::configuration;
+use crate::apps::manifest;
+use crate::schema::apps::AppConfiguration;
+use crate::schema::apps::AppConfigurationState;
+use crate::schema::apps::AppState;
 
 impl AppManager {
     /// Read configuration state, defaulting to an empty state if absent.
@@ -44,17 +43,17 @@ impl AppManager {
     ) -> AppsResult<()> {
         let content = serde_json::to_vec_pretty(state)
             .whatever("unable to serialize app configuration state")?;
-        rugix_fs::fsutils::atomic_write(&self.configuration_state_path(app_name), &content)
+        rugix_fs::durable::atomic_write(&self.configuration_state_path(app_name), &content)
             .whatever("unable to write app configuration state")
     }
 
     /// Read the desired device-specific configuration revision.
-    pub(super) fn read_configuration_revision(&self, app_name: &str) -> AppsResult<Option<u64>> {
+    pub(crate) fn read_configuration_revision(&self, app_name: &str) -> AppsResult<Option<u64>> {
         Ok(self.read_configuration_state(app_name)?.revision)
     }
 
     /// Persist the desired device-specific configuration revision.
-    pub(super) fn write_configuration_revision(
+    pub(crate) fn write_configuration_revision(
         &self,
         app_name: &str,
         revision: Option<u64>,
@@ -174,7 +173,7 @@ impl AppManager {
             .whatever("unable to create app configurations directory")?;
         fs::set_permissions(&configurations_dir, fs::Permissions::from_mode(0o700))
             .whatever("unable to protect app configurations directory")?;
-        rugix_fs::fsutils::atomic_write(&self.configuration_path(app_name, revision), &content)
+        rugix_fs::durable::atomic_write(&self.configuration_path(app_name, revision), &content)
             .whatever("unable to write app configuration revision")?;
         Ok(revision)
     }
@@ -245,7 +244,7 @@ impl AppManager {
     }
 
     /// Load and validate the effective configuration for a deployment pair.
-    pub(super) fn resolve_configuration(
+    pub(crate) fn resolve_configuration(
         &self,
         app_name: &str,
         deployment: AppDeployment,

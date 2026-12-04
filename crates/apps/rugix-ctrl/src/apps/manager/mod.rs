@@ -8,12 +8,6 @@ use reportify::ResultExt;
 use rugix_store::Store;
 use tracing::warn;
 
-use crate::config::apps::AppDirectoryFormat;
-use crate::config::apps::AppGeneration;
-use crate::config::apps::AppState;
-use crate::config::apps::AppsConfig;
-use crate::config::output::AppLogRecord;
-
 use super::AppsResult;
 use super::config;
 use super::files::GenerationFiles;
@@ -23,6 +17,11 @@ use super::manifest;
 use super::orchestrators;
 use super::orchestrators::AppContext;
 use super::orchestrators::AppStatus;
+use crate::schema::apps::AppDirectoryFormat;
+use crate::schema::apps::AppGeneration;
+use crate::schema::apps::AppState;
+use crate::schema::apps::AppsConfig;
+use crate::schema::output::AppLogRecord;
 
 mod gc;
 mod generations;
@@ -167,7 +166,7 @@ impl AppManager {
             let format = AppDirectoryFormat::new(APP_DIRECTORY_FORMAT_VERSION);
             let content = serde_json::to_vec_pretty(&format)
                 .whatever("unable to serialize app directory format")?;
-            rugix_fs::fsutils::atomic_write(&self.directory_format_path(app_name), &content)
+            rugix_fs::durable::atomic_write(&self.directory_format_path(app_name), &content)
                 .whatever("unable to write app directory format")?;
         }
         Ok(())

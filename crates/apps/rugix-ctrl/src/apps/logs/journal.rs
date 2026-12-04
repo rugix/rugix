@@ -12,7 +12,7 @@ use sidex::types::Map;
 use sidex::types::Str;
 use sidex::types::Timestamp;
 
-use crate::config::output::AppLogSeverity;
+use crate::schema::output::AppLogSeverity;
 
 /// Journal field carrying the generation of an app's workload.
 ///
@@ -131,7 +131,7 @@ impl FieldValue {
 #[cfg(test)]
 mod tests {
     use super::parse_entry;
-    use crate::config::output::AppLogSeverity;
+    use crate::schema::output::AppLogSeverity;
 
     /// Verifies that entries map to records, including binary messages, repeated
     /// fields, and the generation, and that only fields of the app are kept.

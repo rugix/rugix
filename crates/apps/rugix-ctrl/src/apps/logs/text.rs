@@ -5,8 +5,8 @@ use std::io::Write;
 
 use sidex::types::JsonValue;
 
-use crate::config::output::AppLogRecord;
-use crate::config::output::AppLogSeverity;
+use crate::schema::output::AppLogRecord;
+use crate::schema::output::AppLogSeverity;
 
 /// Write a record as text, followed by a newline.
 ///
@@ -71,8 +71,8 @@ mod tests {
     use sidex::types::Str;
 
     use super::write_text;
-    use crate::config::output::AppLogRecord;
-    use crate::config::output::AppLogSeverity;
+    use crate::schema::output::AppLogRecord;
+    use crate::schema::output::AppLogSeverity;
 
     /// Verifies that records render as one line with quoted field values where
     /// necessary.

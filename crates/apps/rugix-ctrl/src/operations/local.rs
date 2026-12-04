@@ -2,13 +2,11 @@
 
 use reportify::ResultExt;
 
-use crate::apps::config::load_apps_config;
-use crate::apps::manager::AppManager;
-use crate::config::config::Config;
-use crate::error::SystemResult;
-
 use super::EventSink;
 use super::Operation;
+use crate::apps::manager::AppManager;
+use crate::error::CtrlResult;
+use crate::schema::config::Config;
 
 /// Dependencies available to host-side operation implementations.
 pub struct ExecutionContext<'a> {
@@ -25,12 +23,13 @@ impl ExecutionContext<'_> {
     /// Execute a function with the supplied or lazily loaded application manager.
     pub(crate) fn with_app_manager<T>(
         &self,
-        operation: impl FnOnce(&AppManager) -> SystemResult<T>,
-    ) -> SystemResult<T> {
+        operation: impl FnOnce(&AppManager) -> CtrlResult<T>,
+    ) -> CtrlResult<T> {
         match self.app_manager {
             Some(app_manager) => operation(app_manager),
             None => {
-                let app_manager = load_app_manager()?;
+                let app_manager =
+                    crate::apps::open_manager().whatever("unable to open app manager")?;
                 operation(&app_manager)
             }
         }
@@ -64,16 +63,7 @@ impl<'a> LocalExecutor<'a> {
         operation: O,
         input: O::Input,
         events: &mut dyn EventSink<O::Event>,
-    ) -> SystemResult<O::Output> {
+    ) -> CtrlResult<O::Output> {
         operation.execute(&self.context, input, events)
     }
-}
-
-fn load_app_manager() -> SystemResult<AppManager> {
-    let config = load_apps_config().whatever("unable to load apps config")?;
-    Ok(AppManager::new(
-        crate::apps::config::apps_dir(),
-        crate::store::open(),
-        config,
-    ))
 }
