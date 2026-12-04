@@ -1,107 +1,192 @@
 //! Utilities for printing JSON output to stdout.
 //!
-//! When stdout is a terminal, JSON is pretty-printed with ANSI colors.
-//!
-//! When stdout is piped, compact JSON is emitted.
+//! When stdout is a terminal, JSON is pretty-printed, with colors if the terminal
+//! supports them. Otherwise, compact JSON is emitted. Both list the fields of a value in
+//! the same order.
 
-use std::fmt::Write as _;
 use std::io::Write;
 use std::io::{self};
 
+use console::Term;
 use serde::Serialize;
+use serde_json::ser::Formatter;
+use serde_json::ser::PrettyFormatter;
 
 use crate::style::AnsiColor;
 use crate::style::Style;
 
 /// Write a serializable value as JSON to stdout.
 ///
-/// When `compact` is `false` and stdout is a terminal, the output is pretty-printed with
-/// syntax colors. Otherwise, compact JSON is emitted.
+/// When `compact` is `false` and stdout is a terminal, the output is pretty-printed.
+/// Otherwise, compact JSON is emitted.
 pub fn print_json(value: &impl Serialize, compact: bool) -> io::Result<()> {
     let mut stdout = io::stdout().lock();
-    if compact || crate::stdout_is_piped() {
-        serde_json::to_writer(&mut stdout, value).map_err(io::Error::other)?;
+    let term = Term::stdout();
+    let features = term.features();
+    let result = if compact || !features.is_attended() {
+        serde_json::to_writer(&mut stdout, value)
+    } else if features.colors_supported() {
+        let formatter = ColorFormatter::new();
+        value.serialize(&mut serde_json::Serializer::with_formatter(
+            &mut stdout,
+            formatter,
+        ))
     } else {
-        let json_value = serde_json::to_value(value).map_err(io::Error::other)?;
-        let colored = format_colored(&json_value, 0);
-        stdout.write_all(colored.as_bytes())?;
-    }
+        serde_json::to_writer_pretty(&mut stdout, value)
+    };
+    result.map_err(io::Error::other)?;
     stdout.write_all(b"\n")?;
-    Ok(())
+    stdout.flush()
 }
 
-/// Format a JSON value as a pretty-printed string with ANSI colors.
-fn format_colored(value: &serde_json::Value, indent: usize) -> String {
-    let mut out = String::new();
-    write_value(&mut out, value, indent);
-    out
+/// Style of object keys.
+const KEY_STYLE: Style = Style::new()
+    .fg_color(Some(anstyle::Color::Ansi(AnsiColor::Cyan)))
+    .bold();
+/// Style of string values.
+const STRING_STYLE: Style = Style::new().fg_color(Some(anstyle::Color::Ansi(AnsiColor::Green)));
+/// Style of numbers.
+const NUMBER_STYLE: Style = Style::new().fg_color(Some(anstyle::Color::Ansi(AnsiColor::Yellow)));
+/// Style of booleans.
+const BOOL_STYLE: Style = Style::new().fg_color(Some(anstyle::Color::Ansi(AnsiColor::Magenta)));
+/// Style of `null`.
+const NULL_STYLE: Style = Style::new()
+    .fg_color(Some(anstyle::Color::Ansi(AnsiColor::BrightBlack)))
+    .bold();
+
+/// Formatter that pretty-prints JSON with colors.
+struct ColorFormatter {
+    pretty: PrettyFormatter<'static>,
+    /// Whether the formatter is writing an object key.
+    in_key: bool,
 }
 
-fn write_value(out: &mut String, value: &serde_json::Value, indent: usize) {
-    match value {
-        serde_json::Value::Null => {
-            write_styled(out, "null", AnsiColor::BrightBlack, true);
-        }
-        serde_json::Value::Bool(b) => {
-            write_styled(out, &b.to_string(), AnsiColor::Magenta, false);
-        }
-        serde_json::Value::Number(n) => {
-            write_styled(out, &n.to_string(), AnsiColor::Yellow, false);
-        }
-        serde_json::Value::String(s) => {
-            let escaped = serde_json::to_string(s).unwrap();
-            write_styled(out, &escaped, AnsiColor::Green, false);
-        }
-        serde_json::Value::Array(arr) => {
-            if arr.is_empty() {
-                out.push_str("[]");
-                return;
-            }
-            out.push_str("[\n");
-            for (i, item) in arr.iter().enumerate() {
-                write_indent(out, indent + 1);
-                write_value(out, item, indent + 1);
-                if i + 1 < arr.len() {
-                    out.push(',');
-                }
-                out.push('\n');
-            }
-            write_indent(out, indent);
-            out.push(']');
-        }
-        serde_json::Value::Object(map) => {
-            if map.is_empty() {
-                out.push_str("{}");
-                return;
-            }
-            out.push_str("{\n");
-            for (i, (key, val)) in map.iter().enumerate() {
-                write_indent(out, indent + 1);
-                let escaped_key = serde_json::to_string(key).unwrap();
-                write_styled(out, &escaped_key, AnsiColor::Cyan, true);
-                out.push_str(": ");
-                write_value(out, val, indent + 1);
-                if i + 1 < map.len() {
-                    out.push(',');
-                }
-                out.push('\n');
-            }
-            write_indent(out, indent);
-            out.push('}');
+impl ColorFormatter {
+    fn new() -> Self {
+        Self {
+            pretty: PrettyFormatter::new(),
+            in_key: false,
         }
     }
 }
 
-fn write_indent(out: &mut String, level: usize) {
-    for _ in 0..level {
-        out.push_str("  ");
+/// Write the token that `write` writes with `style`.
+fn styled<W: ?Sized + Write>(
+    writer: &mut W,
+    style: Style,
+    write: impl FnOnce(&mut W) -> io::Result<()>,
+) -> io::Result<()> {
+    write!(writer, "{}", style.render())?;
+    write(writer)?;
+    write!(writer, "{}", style.render_reset())
+}
+
+/// Implement number methods of [`Formatter`] with [`NUMBER_STYLE`].
+macro_rules! styled_numbers {
+    ($($method:ident: $ty:ty),*) => {
+        $(
+            fn $method<W: ?Sized + Write>(&mut self, writer: &mut W, value: $ty) -> io::Result<()> {
+                styled(writer, NUMBER_STYLE, |writer| self.pretty.$method(writer, value))
+            }
+        )*
+    };
+}
+
+/// Delegate methods of [`Formatter`] to the [`PrettyFormatter`].
+macro_rules! pretty {
+    ($($method:ident $(($arg:ident: $ty:ty))?),*) => {
+        $(
+            fn $method<W: ?Sized + Write>(&mut self, writer: &mut W $(, $arg: $ty)?) -> io::Result<()> {
+                self.pretty.$method(writer $(, $arg)?)
+            }
+        )*
+    };
+}
+
+impl Formatter for ColorFormatter {
+    styled_numbers!(
+        write_i8: i8, write_i16: i16, write_i32: i32, write_i64: i64, write_i128: i128,
+        write_u8: u8, write_u16: u16, write_u32: u32, write_u64: u64, write_u128: u128,
+        write_f32: f32, write_f64: f64, write_number_str: &str
+    );
+
+    pretty!(
+        begin_array,
+        end_array,
+        begin_array_value(first: bool),
+        end_array_value,
+        begin_object,
+        end_object,
+        begin_object_value,
+        end_object_value
+    );
+
+    fn write_null<W: ?Sized + Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        styled(writer, NULL_STYLE, |writer| self.pretty.write_null(writer))
+    }
+
+    fn write_bool<W: ?Sized + Write>(&mut self, writer: &mut W, value: bool) -> io::Result<()> {
+        styled(writer, BOOL_STYLE, |writer| {
+            self.pretty.write_bool(writer, value)
+        })
+    }
+
+    fn begin_string<W: ?Sized + Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        let style = if self.in_key { KEY_STYLE } else { STRING_STYLE };
+        write!(writer, "{}", style.render())?;
+        self.pretty.begin_string(writer)
+    }
+
+    fn end_string<W: ?Sized + Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.pretty.end_string(writer)?;
+        write!(writer, "{}", anstyle::Reset.render())
+    }
+
+    fn begin_object_key<W: ?Sized + Write>(
+        &mut self,
+        writer: &mut W,
+        first: bool,
+    ) -> io::Result<()> {
+        self.in_key = true;
+        self.pretty.begin_object_key(writer, first)
+    }
+
+    fn end_object_key<W: ?Sized + Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.in_key = false;
+        self.pretty.end_object_key(writer)
     }
 }
 
-fn write_styled(out: &mut String, text: &str, color: AnsiColor, bold: bool) {
-    let mut style = Style::new().fg_color(Some(color.into()));
-    if bold {
-        style = style.bold();
+#[cfg(test)]
+mod tests {
+    use serde::Serialize;
+
+    use super::ColorFormatter;
+
+    #[derive(Serialize)]
+    struct Output {
+        zebra: u32,
+        apple: Option<&'static str>,
+        nested: Vec<bool>,
     }
-    let _ = write!(out, "{}{text}{}", style.render(), style.render_reset());
+
+    /// Verifies that colored output keeps the field order and matches the plain pretty
+    /// output once the styles are removed.
+    #[test]
+    fn colored_output_keeps_the_field_order() {
+        let value = Output {
+            zebra: 1,
+            apple: Some("a\"b"),
+            nested: vec![true, false],
+        };
+        let mut colored = Vec::new();
+        value
+            .serialize(&mut serde_json::Serializer::with_formatter(
+                &mut colored,
+                ColorFormatter::new(),
+            ))
+            .unwrap();
+        let plain = console::strip_ansi_codes(std::str::from_utf8(&colored).unwrap()).into_owned();
+        assert_eq!(plain, serde_json::to_string_pretty(&value).unwrap());
+    }
 }

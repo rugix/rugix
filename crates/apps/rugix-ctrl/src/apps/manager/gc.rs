@@ -26,7 +26,7 @@ impl AppManager {
     /// always kept.
     pub fn collect_store_garbage(&self) -> AppsResult<GcSummary> {
         self.store
-            .gc(|name| self.is_live_ref(name))
+            .gc(|name| self.is_live_ref(name.as_str()))
             .whatever("unable to collect store garbage")
     }
 

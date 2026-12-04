@@ -217,7 +217,7 @@ mod tests {
     use rugix_disk::gpt::Guid;
 
     use super::from_config;
-    use super::rugix::require_gpt_partition_uuid;
+    use super::rugix::gpt_partition_root;
     use super::rugix::rugix_boot_flow;
     use super::rugix::rugix_boot_partition;
     use super::rugix::rugix_group_from_boot_partition;
@@ -330,7 +330,7 @@ mod tests {
     fn missing_gpt_root_partition_metadata_returns_errors() {
         let mut table =
             PartitionTable::new(DiskId::Gpt(Guid::from_bytes([0; 16])), NumBlocks::new(1024));
-        assert!(require_gpt_partition_uuid(&table, 3).is_err());
+        assert!(gpt_partition_root(&table, 3).is_err());
         table.partitions.push(Partition {
             number: 1,
             start: NumBlocks::new(1),
@@ -341,6 +341,27 @@ mod tests {
             gpt_attrs: None,
             bootable: false,
         });
-        assert!(require_gpt_partition_uuid(&table, 0).is_err());
+        assert!(gpt_partition_root(&table, 0).is_err());
+    }
+
+    /// Verifies that the root of a GPT partition names it by its partition UUID.
+    #[test]
+    fn gpt_partition_roots_name_partition_uuids() {
+        let mut table =
+            PartitionTable::new(DiskId::Gpt(Guid::from_bytes([0; 16])), NumBlocks::new(1024));
+        table.partitions.push(Partition {
+            number: 1,
+            start: NumBlocks::new(1),
+            size: NumBlocks::new(1),
+            ty: PartitionType::Gpt(Guid::from_bytes([0; 16])),
+            name: None,
+            gpt_id: Some(Guid::from_bytes([0xab; 16])),
+            gpt_attrs: None,
+            bootable: false,
+        });
+        assert_eq!(
+            gpt_partition_root(&table, 0).unwrap(),
+            "PARTUUID=abababab-abab-abab-abab-abababababab"
+        );
     }
 }

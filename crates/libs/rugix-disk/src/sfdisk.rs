@@ -33,6 +33,9 @@ pub(crate) fn sfdisk_read(dev: &Path) -> Result<PartitionTable, Report<DiskError
     )
     .whatever("unable to parse partition table")?
     .partition_table;
+    if json_table.sector_size == 0 {
+        reportify::bail!("`sfdisk` reported a sector size of zero");
+    }
     let metadata = dev.metadata().whatever("unable to read device metadata")?;
     let size = if metadata.file_type().is_block_device() {
         NumBlocks::new(
@@ -49,7 +52,7 @@ pub(crate) fn sfdisk_read(dev: &Path) -> Result<PartitionTable, Report<DiskError
         SfdiskJsonLabel::Dos => DiskId::Mbr(
             json_table
                 .id
-                .get(2..)
+                .strip_prefix("0x")
                 .and_then(|id| u32::from_str_radix(id, 16).ok().map(mbr::MbrId::new))
                 .ok_or_else(|| {
                     whatever!(
@@ -211,19 +214,15 @@ fn write_sfdisk_quoted(output: &mut String, value: &str) {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[allow(dead_code)]
 struct SfdiskJson {
     #[serde(rename = "partitiontable")]
     partition_table: SfdiskJsonTable,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[allow(dead_code)]
 struct SfdiskJsonTable {
     label: SfdiskJsonLabel,
     id: String,
-    device: String,
-    unit: String,
     #[serde(rename = "sectorsize")]
     sector_size: u64,
     #[serde(rename = "firstlba")]
@@ -238,15 +237,13 @@ struct SfdiskJsonTable {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "lowercase")]
-#[allow(dead_code)]
 enum SfdiskJsonLabel {
     Dos,
     Gpt,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[allow(dead_code)]
-pub struct SfdiskJsonPartition {
+struct SfdiskJsonPartition {
     node: String,
     start: u64,
     size: u64,

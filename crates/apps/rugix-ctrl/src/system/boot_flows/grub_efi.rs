@@ -21,7 +21,7 @@ use super::BootFlow;
 use super::BootFlowResult;
 use super::rugix::RugixBootFlow;
 use super::rugix::RugixGroup;
-use super::rugix::require_gpt_partition_uuid;
+use super::rugix::gpt_partition_root;
 use super::rugix::rugix_boot_partition;
 use super::rugix::rugix_group;
 use super::rugix::rugix_group_from_boot_partition;
@@ -106,8 +106,8 @@ impl BootFlow for GrubEfi {
             RugixGroup::A => 3,
             RugixGroup::B => 4,
         };
-        let part_uuid = require_gpt_partition_uuid(table, partition_index)?;
-        patch_boot_env(temp_dir_spare, part_uuid, self.overwrite_init)
+        let root = gpt_partition_root(table, partition_index)?;
+        patch_boot_env(temp_dir_spare, root, self.overwrite_init)
             .whatever("failed to patch Grub environment")?;
         Ok(())
     }

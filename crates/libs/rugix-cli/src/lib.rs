@@ -15,6 +15,7 @@ use std::ops::Deref;
 use std::sync::Arc;
 use std::sync::LazyLock;
 use std::sync::Mutex;
+use std::sync::MutexGuard;
 use std::sync::Weak;
 use std::time::Duration;
 use std::time::Instant;
@@ -32,38 +33,19 @@ pub mod widgets;
 
 mod rate_limiter;
 
-/// Helper for initializing the CLI.
+/// Start redrawing the status area every 100 ms, which animates spinners.
 ///
-/// Logging is set up separately with `si-observability`, writing through
-/// [`StderrWriter`] so that log lines do not garble the status area.
-#[derive(Debug)]
-pub struct CliBuilder {
-    /// Start a background thread redrawing the status area periodically.
-    start_drawing_thread: bool,
-    /// Period for redrawing the status area.
-    drawing_period: Duration,
-}
-
-impl CliBuilder {
-    /// Create a new [`Initializer`] with default settings.
-    pub fn new() -> Self {
-        Self {
-            start_drawing_thread: true,
-            drawing_period: Duration::from_millis(100),
-        }
-    }
-
-    /// Initialize the CLI.
-    pub fn init(self) {
-        // Without a terminal, the status area is never drawn, so there is nothing to redraw.
-        if self.start_drawing_thread && TERMINAL.is_attended() {
-            std::thread::spawn(move || {
-                loop {
-                    std::thread::sleep(self.drawing_period);
-                    redraw();
-                }
-            });
-        }
+/// Without a terminal, the status area is never drawn, so this does nothing. Logging is
+/// set up separately with `si-observability`, writing through [`StderrWriter`] so that
+/// log lines do not garble the status area.
+pub fn init() {
+    if TERMINAL.is_attended() {
+        std::thread::spawn(|| {
+            loop {
+                std::thread::sleep(Duration::from_millis(100));
+                redraw();
+            }
+        });
     }
 }
 
@@ -100,14 +82,9 @@ pub fn is_attended() -> bool {
     TERMINAL.is_attended()
 }
 
-/// Check whether `stdout` is piped into another program.
-pub fn stdout_is_piped() -> bool {
-    !Term::stdout().features().is_attended()
-}
-
-/// Check whether the terminal supports unicode.
-pub fn supports_unicode() -> bool {
-    TERMINAL.supports_unicode()
+/// Check whether `stdout` is a terminal, rather than a pipe or a file.
+pub fn stdout_is_terminal() -> bool {
+    Term::stdout().features().is_attended()
 }
 
 /// Check whether the terminal supports colors.
@@ -125,7 +102,10 @@ pub fn show_status() {
     TERMINAL.show_status();
 }
 
-/// Temporarily hide the status area and any interactive elements.
+/// Hide the status area while `closure` runs, so that it can write to the terminal.
+///
+/// The closure may log and call `suspend` itself. The status area reappears once the
+/// outermost `suspend` returns.
 pub fn suspend<F: FnOnce() -> T, T>(closure: F) -> T {
     TERMINAL.suspend_status(closure)
 }
@@ -162,7 +142,7 @@ struct TerminalShared {
     term: Term,
     state: Mutex<TerminalState>,
     reference_instant: Instant,
-    status_segments: Mutex<Vec<StatusSegmentData>>,
+    status_segments: Mutex<Vec<Weak<dyn StatusSegment + Send + Sync>>>,
     rate_limiter: RateLimiter,
 }
 
@@ -170,6 +150,8 @@ struct TerminalShared {
 #[derive(Debug, Default)]
 struct TerminalState {
     status_hidden: bool,
+    /// Number of [`suspend`] calls in progress, which hide the status area.
+    suspended: usize,
     buffer: String,
     buffer_lines: VisualHeight,
     visible_lines: VisualHeight,
@@ -179,11 +161,6 @@ impl TerminalRef {
     /// Check whether the terminal is attended by a user.
     pub fn is_attended(&self) -> bool {
         self.shared.term.features().is_attended()
-    }
-
-    /// Check whether the terminal supports unicode.
-    pub fn supports_unicode(&self) -> bool {
-        true
     }
 
     /// Check whether the terminal supports colors.
@@ -197,39 +174,127 @@ impl TerminalRef {
         segment: S,
     ) -> StatusSegmentRef<S> {
         let segment = StatusSegmentRef::new(segment);
-        let data = StatusSegmentData {
-            buffer: String::new(),
-            segment: StatusSegmentRef::weak_ref(&segment),
-        };
-        self.shared.status_segments.lock().unwrap().push(data);
+        self.shared
+            .status_segments
+            .lock()
+            .unwrap()
+            .push(StatusSegmentRef::weak_ref(&segment));
         self.redraw();
         segment
     }
 
     /// Redraw everything.
     pub fn redraw(&self) {
-        let _ = self.shared.rate_limiter.rate_limited(|| {
+        if self.shared.rate_limiter.allow() {
             self.force_redraw();
-        });
+        }
     }
 
     /// Force-redraw everything.
     pub fn force_redraw(&self) {
-        self.redraw_with_state(&mut self.shared.state.lock().unwrap());
+        if !self.is_attended() {
+            // Only draw the status segments if the terminal is attended.
+            return;
+        }
+        // Segments are drawn without holding the terminal state, so that they may log.
+        let (buffer, buffer_lines) = self.draw_segments();
+        let mut state = self.state();
+        state.buffer = buffer;
+        state.buffer_lines = buffer_lines;
+        self.show_with_state(&mut state);
     }
 
     /// Hide the status area.
     pub fn hide_status(&self) {
-        let mut state = self.shared.state.lock().unwrap();
+        let mut state = self.state();
         self.clear_with_state(&mut state);
         state.status_hidden = true;
     }
 
     /// Show the status area.
     pub fn show_status(&self) {
-        let mut state = self.shared.state.lock().unwrap();
+        let mut state = self.state();
         state.status_hidden = false;
         self.show_with_state(&mut state);
+    }
+
+    /// Hide the status area while `closure` runs.
+    pub fn suspend_status<F: FnOnce() -> U, U>(&self, closure: F) -> U {
+        /// Shows the status area again when the outermost suspension ends, also if the
+        /// closure panics.
+        struct Resume<'t>(&'t TerminalRef);
+
+        impl Drop for Resume<'_> {
+            fn drop(&mut self) {
+                let mut state = self.0.state();
+                state.suspended -= 1;
+                self.0.show_with_state(&mut state);
+            }
+        }
+
+        {
+            let mut state = self.state();
+            if state.suspended == 0 {
+                self.clear_with_state(&mut state);
+            }
+            state.suspended += 1;
+        }
+        let _resume = Resume(self);
+        // The closure runs without holding the terminal state, so that it may log.
+        closure()
+    }
+
+    /// Lock the terminal state.
+    fn state(&self) -> MutexGuard<'_, TerminalState> {
+        self.shared.state.lock().unwrap()
+    }
+
+    /// Draw the status segments, returning the drawn status area and its height.
+    fn draw_segments(&self) -> (String, VisualHeight) {
+        let segments = {
+            let mut segments = self.shared.status_segments.lock().unwrap();
+            segments.retain(|segment| segment.strong_count() > 0);
+            segments
+                .iter()
+                .filter_map(Weak::upgrade)
+                .collect::<Vec<_>>()
+        };
+        let (available_height, available_width) = self.shared.term.size();
+        let mut available_height = VisualHeight(u64::from(available_height));
+        let available_width = VisualWidth(u64::from(available_width));
+        let time = self.shared.reference_instant.elapsed();
+        let supports_colors = self.supports_colors();
+        let mut buffer = String::new();
+        let mut status = DrawCtx::new(
+            &mut buffer,
+            time,
+            available_width,
+            available_height,
+            supports_colors,
+        );
+        let mut segment_buffer = String::new();
+        for segment in segments {
+            segment_buffer.clear();
+            let mut ctx = DrawCtx::new(
+                &mut segment_buffer,
+                time,
+                available_width,
+                available_height,
+                supports_colors,
+            );
+            segment.draw(&mut ctx);
+            let used_height = ctx.measure_used_height();
+            if used_height <= available_height {
+                status.start_line();
+                status.write_str(&segment_buffer);
+                if supports_colors {
+                    status.reset_style();
+                }
+                available_height -= used_height;
+            }
+        }
+        let lines = status.measure_used_height();
+        (buffer, lines)
     }
 
     /// Clear status area and any interactive elements.
@@ -242,90 +307,15 @@ impl TerminalRef {
         state.visible_lines = VisualHeight::ZERO;
     }
 
-    /// Redraw status area and any interactive elements.
-    fn redraw_with_state(&self, state: &mut TerminalState) {
-        if !self.is_attended() {
-            // Only draw the status segments if the terminal is attended.
-            return;
-        }
-
-        let (available_height, available_width) = self.shared.term.size();
-        let mut available_height = VisualHeight(u64::from(available_height));
-        let available_width = VisualWidth(u64::from(available_width));
-
-        let time = self.shared.reference_instant.elapsed();
-
-        state.buffer.clear();
-        state.buffer_lines = VisualHeight::ZERO;
-
-        let mut global_ctx = DrawCtx {
-            buffer: &mut state.buffer,
-            time,
-            available_width,
-            available_height,
-            _wie: self.supports_unicode(),
-            supports_colors: self.supports_colors(),
-            current_style: Style::new(),
-        };
-
-        self.shared
-            .status_segments
-            .lock()
-            .unwrap()
-            .retain_mut(|data| {
-                let Some(segment) = data.segment.upgrade() else {
-                    return false;
-                };
-                data.buffer.clear();
-                let mut ctx = DrawCtx {
-                    buffer: &mut data.buffer,
-                    time,
-                    available_width,
-                    available_height,
-                    _wie: global_ctx._wie,
-                    supports_colors: global_ctx.supports_colors,
-                    current_style: Style::new(),
-                };
-                segment.draw(&mut ctx);
-                let used_height = ctx.measure_used_height();
-                if used_height <= available_height {
-                    global_ctx.start_line();
-                    global_ctx.write_str(&data.buffer);
-                    if global_ctx.supports_colors {
-                        global_ctx.reset_style();
-                    }
-                    available_height -= used_height;
-                }
-                true
-            });
-        state.buffer_lines = global_ctx.measure_used_height();
-        self.show_with_state(state);
-    }
-
-    /// Show the status area.
-    pub fn show_with_state(&self, state: &mut TerminalState) {
-        if !state.status_hidden {
+    /// Show the status area unless it is hidden or suspended.
+    fn show_with_state(&self, state: &mut TerminalState) {
+        if !state.status_hidden && state.suspended == 0 {
             self.clear_with_state(state);
             let _ = self.shared.term.write_str(&state.buffer);
             let _ = self.shared.term.flush();
             state.visible_lines = state.buffer_lines;
         }
     }
-
-    /// Temporarily hide the status area and any interactive elements.
-    pub fn suspend_status<F: FnOnce() -> U, U>(&self, closure: F) -> U {
-        let mut state = self.shared.state.lock().unwrap();
-        self.clear_with_state(&mut state);
-        let output = closure();
-        self.show_with_state(&mut state);
-        output
-    }
-}
-
-#[derive(Debug)]
-struct StatusSegmentData {
-    buffer: String,
-    segment: Weak<dyn StatusSegment + Send + Sync>,
 }
 
 /// Smart pointer to a status segment.
@@ -381,12 +371,6 @@ pub trait StatusSegment: 'static {
     fn draw(&self, ctx: &mut DrawCtx);
 }
 
-impl fmt::Debug for dyn StatusSegment {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("Drawable").finish_non_exhaustive()
-    }
-}
-
 impl StatusSegment for &'static str {
     fn draw(&self, ctx: &mut DrawCtx) {
         ctx.write_str(self);
@@ -405,6 +389,8 @@ impl<S: StatusSegment> StatusSegment for Styled<S> {
     }
 }
 
+/// Implement arithmetic for a dimension. Addition, subtraction, and multiplication
+/// saturate, while division panics on zero like integer division.
 macro_rules! impl_dimension_traits {
     ($type:ty) => {
         impl From<u64> for $type {
@@ -493,13 +479,13 @@ macro_rules! impl_dimension_traits {
             type Output = $type;
 
             fn mul(self, rhs: u64) -> Self::Output {
-                Self(self.0 * rhs)
+                Self(self.0.saturating_mul(rhs))
             }
         }
 
         impl std::ops::MulAssign<u64> for $type {
             fn mul_assign(&mut self, rhs: u64) {
-                self.0 *= rhs;
+                self.0 = self.0.saturating_mul(rhs);
             }
         }
 
@@ -521,13 +507,13 @@ macro_rules! impl_dimension_traits {
             type Output = $type;
 
             fn add(self, rhs: u64) -> Self::Output {
-                Self(self.0 + rhs)
+                Self(self.0.saturating_add(rhs))
             }
         }
 
         impl std::ops::AddAssign<u64> for $type {
             fn add_assign(&mut self, rhs: u64) {
-                self.0 += rhs;
+                self.0 = self.0.saturating_add(rhs);
             }
         }
 
@@ -572,7 +558,7 @@ impl VisualHeight {
         self.0
     }
 
-    /// Converts a [`usize`] hight into [`VisualHeight`].
+    /// Converts a [`usize`] height into [`VisualHeight`].
     ///
     /// Panics if the height does not fit into [`u64`].
     pub fn from_usize(height: usize) -> Self {
@@ -586,11 +572,15 @@ impl VisualHeight {
 
     /// Measure the height of a string when displayed on a terminal with the given width.
     ///
-    /// This function takes line wrapping into account.
+    /// This function takes line wrapping into account. A line filling the whole width
+    /// takes one line, as terminals wrap only when the next character is written. A
+    /// width of zero means that lines do not wrap.
     pub fn measure(s: &str, width: VisualWidth) -> Self {
         let mut height = 0;
         for line in s.split('\n') {
-            height += ((VisualWidth::measure(line) - 1) / width).into_u64();
+            if !width.is_zero() {
+                height += ((VisualWidth::measure(line) - 1) / width).into_u64();
+            }
             height += 1;
         }
         Self(height)
@@ -614,7 +604,7 @@ impl VisualWidth {
         self.0
     }
 
-    /// Converts a [`usize`] hight into [`VisualWidth`].
+    /// Converts a [`usize`] width into [`VisualWidth`].
     ///
     /// Panics if the width does not fit into [`u64`].
     pub fn from_usize(width: usize) -> Self {
@@ -640,12 +630,17 @@ impl VisualWidth {
     }
 
     /// Measure the width of the last line of a string when displayed on a terminal
-    /// screen.
+    /// screen with the given line width.
+    ///
+    /// A line filling the whole width measures zero, as the next character starts a new
+    /// line. A line width of zero means that lines do not wrap.
     pub fn measure_last_line(s: &str, line_width: VisualWidth) -> VisualWidth {
-        if let Some(last_line) = s.split('\n').next_back() {
-            VisualWidth::measure(last_line) % line_width
+        let last_line = s.rsplit('\n').next().unwrap_or_default();
+        let width = VisualWidth::measure(last_line);
+        if line_width.is_zero() {
+            width
         } else {
-            VisualWidth::ZERO
+            width % line_width
         }
     }
 }
@@ -683,9 +678,28 @@ pub struct DrawCtx<'ctx> {
     time: Duration,
     available_width: VisualWidth,
     available_height: VisualHeight,
-    _wie: bool,
     supports_colors: bool,
     current_style: Style,
+}
+
+impl<'ctx> DrawCtx<'ctx> {
+    /// Create a context drawing into `buffer`.
+    fn new(
+        buffer: &'ctx mut String,
+        time: Duration,
+        available_width: VisualWidth,
+        available_height: VisualHeight,
+        supports_colors: bool,
+    ) -> Self {
+        Self {
+            buffer,
+            time,
+            available_width,
+            available_height,
+            supports_colors,
+            current_style: Style::new(),
+        }
+    }
 }
 
 impl DrawCtx<'_> {
@@ -704,12 +718,6 @@ impl DrawCtx<'_> {
     /// Lines of the buffer.
     pub fn lines(&self) -> impl Iterator<Item = &str> {
         self.buffer().split('\n')
-    }
-
-    /// Check whether the terminal supports unicode.
-    #[inline(always)]
-    pub fn supports_unicode(&self) -> bool {
-        self._wie
     }
 
     /// Check whether the terminal supports colors.
@@ -878,8 +886,64 @@ impl fmt::Write for DrawCtx<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+    use std::time::Duration;
+
+    use crate::DrawCtx;
+    use crate::StderrWriter;
     use crate::VisualHeight;
     use crate::VisualWidth;
+    use crate::widgets::ProgressBar;
+    use crate::widgets::Text;
+    use crate::widgets::Widget;
+
+    /// Draw `widget` into a plain context of the given width.
+    fn draw(widget: impl Widget, width: u64) -> String {
+        let mut buffer = String::new();
+        let mut ctx = DrawCtx::new(
+            &mut buffer,
+            Duration::ZERO,
+            VisualWidth(width),
+            VisualHeight(10),
+            false,
+        );
+        widget.draw(&mut ctx);
+        buffer
+    }
+
+    /// Verifies that progress bars handle empty, partial, complete, overflowing, and
+    /// huge positions without panicking.
+    #[test]
+    fn progress_bars_handle_every_position() {
+        assert_eq!(draw(&ProgressBar::new(0, 10), 17), "  0.0%           ");
+        assert_eq!(draw(&ProgressBar::new(5, 10), 17), " 50.0% █████     ");
+        assert_eq!(draw(&ProgressBar::new(10, 10), 17), "100.0% ██████████");
+        assert_eq!(draw(&ProgressBar::new(20, 10), 17), "100.0% ██████████");
+        assert_eq!(draw(&ProgressBar::new(0, 0), 17), "100.0% ██████████");
+        assert_eq!(
+            draw(&ProgressBar::new(u64::MAX / 2, u64::MAX), 17),
+            " 49.9% █████     "
+        );
+    }
+
+    /// Verifies that text keeps tabs as spaces and truncates by display width.
+    #[test]
+    fn text_truncates_by_display_width() {
+        let text = |line| Text::new([line]).truncated("~");
+        assert_eq!(draw(text("a\tb"), 6), "a b   ");
+        assert_eq!(draw(text("日本語"), 6), "日本~ ");
+    }
+
+    /// Verifies that writing and suspending within a suspended section works, as
+    /// logging does.
+    #[test]
+    fn suspend_is_reentrant() {
+        let value = crate::suspend(|| {
+            StderrWriter::new().write_all(b"").unwrap();
+            crate::suspend(|| 42)
+        });
+        assert_eq!(value, 42);
+    }
 
     #[test]
     fn test_measure_visual_height() {

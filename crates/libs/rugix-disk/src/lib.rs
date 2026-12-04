@@ -13,13 +13,9 @@ use std::path::Path;
 
 use rand::RngExt;
 use reportify::Report;
-use reportify::ResultExt;
 use reportify::bail;
 use serde::Deserialize;
 use serde::Serialize;
-use thiserror::Error;
-use xscript::Run;
-use xscript::read_str;
 
 use byte_calc::NumBlocks;
 use byte_calc::NumBytes;
@@ -27,7 +23,6 @@ use byte_calc::NumBytes;
 use self::gpt::GUID_STRING_LENGTH;
 use self::gpt::Guid;
 use crate::ascii_numbers::Case;
-use crate::ascii_numbers::parse_ascii_decimal_digit;
 
 #[cfg(target_os = "linux")]
 pub mod blkdev;
@@ -160,6 +155,7 @@ impl PartitionTable {
     /// The first usable block.
     pub fn first_usable_block(&self) -> NumBlocks {
         match self.disk_id {
+            // MBR disks keep the same blocks free as GPT disks with the default table.
             DiskId::Mbr(_) => gpt::GPT_TABLE_BLOCKS + NumBlocks::new(1),
             DiskId::Gpt(_) => self
                 .gpt_first_usable
@@ -173,10 +169,12 @@ impl PartitionTable {
     /// the header's recorded end, which may be stale after an image is enlarged.
     pub fn last_usable_block(&self) -> NumBlocks {
         match self.disk_id {
-            DiskId::Mbr(_) => {
-                (self.disk_size - NumBlocks::new(1)).min(NumBlocks::new(u32::MAX.into()))
-            }
-            DiskId::Gpt(_) => self.disk_size - self.gpt_table_blocks() - NumBlocks::new(1),
+            DiskId::Mbr(_) => (self.disk_size.saturating_sub(NumBlocks::new(1)))
+                .min(NumBlocks::new(u32::MAX.into())),
+            DiskId::Gpt(_) => self
+                .disk_size
+                .saturating_sub(self.gpt_table_blocks())
+                .saturating_sub(NumBlocks::new(1)),
         }
     }
 
@@ -205,12 +203,15 @@ impl PartitionTable {
     ///
     /// This function checks the following criteria:
     /// - Partitions are sorted based on their number and starting block.
-    /// - Partitions do not overlap except for the extended MBR partition.
-    /// - Partitions are within the usable range of the disk.
+    /// - Partitions do not overlap except for the extended MBR partition, which contains
+    ///   the logical partitions with consecutive numbers starting at 5.
+    /// - Partitions are within the usable range of the disk, and logical partitions
+    ///   within the extended partition.
     pub fn validate(&self) -> Result<(), Report<DiskError>> {
-        let mut last_usable = self.last_usable_block();
+        // Exclusive end of the range the next partition must lie in.
+        let mut end = self.last_usable_block() + NumBlocks::new(1);
         let mut next_free = self.first_usable_block();
-        let mut next_number = 1;
+        let mut next_number = 1u16;
         let mut in_extended = false;
         for partition in &self.partitions {
             if in_extended {
@@ -223,37 +224,34 @@ impl PartitionTable {
                     partition.start
                 )
             }
-            if partition.number < next_number {
+            let number = u16::from(partition.number);
+            if number < next_number {
+                bail!("invalid partition number ({number} < {next_number})");
+            }
+            if in_extended && number != next_number {
+                // Logical partitions must be consecutively numbered.
+                bail!("invalid number of logical partition ({number} != {next_number})")
+            }
+            let Some(partition_end) = partition.start.checked_add(partition.size) else {
+                bail!("partition {number} ends beyond the largest block number");
+            };
+            if partition_end > end {
                 bail!(
-                    "invalid partition number ({} < {next_number})",
-                    partition.number
+                    "partition {number} extends beyond the usable range ({partition_end} > {end})"
                 );
             }
-            if in_extended && partition.number != next_number {
-                // Extended partitions must be consecutively numbered.
-                bail!(
-                    "invalid number of extended partition ({} != {next_number})",
-                    partition.number
-                )
-            }
             if partition.ty.is_extended() {
-                if partition.number > 4 {
-                    bail!(
-                        "invalid number of extended partition ({})",
-                        partition.number
-                    )
+                if number > 4 {
+                    bail!("invalid number of extended partition ({number})")
                 }
                 next_number = 5;
                 next_free = partition.start + NumBlocks::new(63);
-                last_usable = partition.start + partition.size;
+                end = partition_end;
                 in_extended = true;
             } else {
-                next_number = partition.number + 1;
-                next_free = partition.start + partition.size;
+                next_number = number + 1;
+                next_free = partition_end;
             }
-        }
-        if next_free - NumBlocks::new(1) > last_usable {
-            bail!("partitions extend beyond usable range ({next_free} > {last_usable})");
         }
         Ok(())
     }
@@ -378,56 +376,6 @@ impl std::fmt::Debug for PartitionType {
     }
 }
 
-/// Read the disk ID of the provided image or device.
-pub fn get_disk_id(path: impl AsRef<Path>) -> Result<String, Report<DiskError>> {
-    fn _disk_id(path: &Path) -> Result<String, Report<DiskError>> {
-        let disk_id = read_str!(["sfdisk", "--disk-id", path])
-            .whatever("unable to retrieve disk id")
-            .field_debug("disk", path)?;
-        if let Some(dos_id) = disk_id.strip_prefix("0x") {
-            Ok(dos_id.to_owned())
-        } else {
-            Ok(disk_id)
-        }
-    }
-    _disk_id(path.as_ref())
-}
-
-/// Convert a size string to bytes.
-pub(crate) const fn parse_size(size: &str) -> Result<NumBytes, InvalidSize> {
-    let size = size.as_bytes();
-    if size.is_empty() {
-        return Ok(NumBytes::new(0));
-    }
-    let mut last = size.len() - 1;
-    let factor: u64 = match size[last] {
-        b'K' => 1 << 10,
-        b'M' => 1 << 20,
-        b'G' => 1 << 30,
-        b'T' => 1 << 40,
-        _ => 1,
-    };
-    if factor != 1 {
-        last -= 1;
-    }
-    while last > 0 && size[last] == b' ' {
-        last -= 1;
-    }
-    let mut pos = 0;
-    let mut value = 0;
-    while pos <= last {
-        if size[pos] != b'_' {
-            value *= 10;
-            value += match parse_ascii_decimal_digit(size[pos], pos) {
-                Ok(digit) => digit as u64,
-                Err(_) => return Err(InvalidSize { pos }),
-            };
-        }
-        pos += 1;
-    }
-    Ok(NumBytes::new(value * factor))
-}
-
 /// Type of a partition table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -460,14 +408,10 @@ impl std::fmt::Display for PartitionTableType {
     }
 }
 
-/// Error indicating an invalid size.
-#[derive(Debug, Clone, Error)]
-#[error("invalid character at position {pos}")]
-pub struct InvalidSize {
-    pos: usize,
-}
-
-/// Deserialize a size in the format accepted by [`parse_size`].
+/// Deserialize an optional size, such as `512M` for 512 MiB.
+///
+/// Accepts the sizes that [`NumBytes::parse_str`] accepts. Units without `i`, such as
+/// `M`, are binary.
 pub fn deserialize_size<'de, D>(deserializer: D) -> Result<Option<NumBytes>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -475,7 +419,7 @@ where
     let Some(string) = Option::<String>::deserialize(deserializer)? else {
         return Ok(None);
     };
-    parse_size(&string).map(Some).map_err(|_| {
+    NumBytes::parse_str(&string).map(Some).map_err(|_| {
         <D::Error as serde::de::Error>::invalid_value(
             serde::de::Unexpected::Str(&string),
             &"a size",
@@ -487,9 +431,79 @@ where
 mod tests {
     use super::*;
 
+    /// Verifies that sizes in partition schemas keep their binary units.
     #[test]
-    fn test_parse_size() {
-        assert_eq!(parse_size("512M").unwrap(), NumBytes::new(512 * (1 << 20)));
+    fn schema_sizes_are_binary() {
+        #[derive(Deserialize)]
+        struct Size {
+            #[serde(deserialize_with = "deserialize_size")]
+            size: Option<NumBytes>,
+        }
+        for (input, expected) in [
+            ("512M", 512 << 20),
+            ("4K", 4096),
+            ("2G", 2 << 30),
+            ("100", 100),
+        ] {
+            let size: Size = serde_json::from_str(&format!(r#"{{"size": "{input}"}}"#)).unwrap();
+            assert_eq!(size.size, Some(NumBytes::new(expected)), "{input}");
+        }
+        assert!(serde_json::from_str::<Size>(r#"{"size": "M"}"#).is_err());
+    }
+
+    fn partition(number: u8, start: u64, size: u64, ty: PartitionType) -> Partition {
+        Partition {
+            number,
+            start: NumBlocks::new(start),
+            size: NumBlocks::new(size),
+            ty,
+            name: None,
+            gpt_id: None,
+            gpt_attrs: None,
+            bootable: false,
+        }
+    }
+
+    fn mbr_table(partitions: Vec<Partition>) -> PartitionTable {
+        let mut table =
+            PartitionTable::new(DiskId::Mbr(mbr::MbrId::new(1)), NumBlocks::new(10_000));
+        table.partitions = partitions;
+        table
+    }
+
+    /// Verifies that logical partitions must lie within an extended partition that lies
+    /// within the disk.
+    #[test]
+    fn partitions_must_lie_within_their_container() {
+        let linux = PartitionType::Mbr(0x83);
+        let extended = PartitionType::Mbr(0x05);
+        let valid = mbr_table(vec![
+            partition(1, 2048, 1000, linux),
+            partition(2, 4096, 4000, extended),
+            partition(5, 4160, 100, linux),
+            partition(6, 4261, 3835, linux),
+        ]);
+        valid.validate().unwrap();
+
+        let beyond_disk = mbr_table(vec![partition(2, 4096, 10_000, extended)]);
+        assert!(beyond_disk.validate().is_err());
+
+        let beyond_extended = mbr_table(vec![
+            partition(2, 4096, 4000, extended),
+            partition(5, 4160, 3937, linux),
+        ]);
+        assert!(beyond_extended.validate().is_err());
+    }
+
+    /// Verifies that the highest partition number is accepted without overflowing.
+    #[test]
+    fn partition_number_255_is_valid() {
+        let mut table = PartitionTable::new(
+            DiskId::Gpt(Guid::from_random_bytes([0; 16])),
+            NumBlocks::new(10_000),
+        );
+        table.partitions = vec![partition(255, 2048, 100, PartitionType::Mbr(0x83))];
+        table.validate().unwrap();
     }
 
     #[test]

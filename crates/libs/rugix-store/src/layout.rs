@@ -137,21 +137,20 @@ impl Layout {
     pub(crate) fn chunks(&self) -> StoreResult<Vec<ChunkFile>> {
         let mut chunks = Vec::new();
         for (algorithm, name, path) in hashed_files(&self.root.join("chunks"))? {
-            let (hex, compression) = match name.split_once('.') {
-                Some((hex, extension)) => match CompressionFormat::from_str(extension) {
-                    Ok(compression) => (hex, Some(compression)),
-                    Err(_) => {
+            let hex = match name.split_once('.') {
+                Some((hex, extension)) => {
+                    if CompressionFormat::from_str(extension).is_err() {
                         warn!(path = ?path, "ignoring chunk with unknown compression");
                         continue;
                     }
-                },
-                None => (name.as_str(), None),
+                    hex
+                }
+                None => name.as_str(),
             };
             match decode_hash(algorithm, hex) {
                 Some(hash) => chunks.push(ChunkFile {
                     algorithm,
                     hash,
-                    compression,
                     path,
                 }),
                 None => warn!(path = ?path, "ignoring chunk with invalid name"),
@@ -176,7 +175,18 @@ impl Layout {
     }
 
     /// List the refs at or below `prefix`, or all refs, ordered by name.
-    pub(crate) fn refs(&self, prefix: Option<&RefName>) -> StoreResult<Vec<(String, ObjectId)>> {
+    ///
+    /// Fails if a ref is invalid. See [`Layout::found_refs`].
+    pub(crate) fn refs(&self, prefix: Option<&RefName>) -> StoreResult<Vec<(RefName, ObjectId)>> {
+        self.found_refs(prefix)?
+            .into_iter()
+            .map(|(_, found)| found)
+            .collect()
+    }
+
+    /// List the files at or below `prefix`, or all files, in the refs directory, ordered
+    /// by name, together with the ref each holds if it is valid.
+    pub(crate) fn found_refs(&self, prefix: Option<&RefName>) -> StoreResult<Vec<FoundRef>> {
         let (path, name) = match prefix {
             Some(prefix) => (self.ref_path(prefix), prefix.as_str().to_owned()),
             None => (self.refs_dir(), String::new()),
@@ -248,11 +258,13 @@ impl Layout {
 pub(crate) const CHUNK_COMPRESSIONS: [Option<CompressionFormat>; 2] =
     [Some(CompressionFormat::Xz), None];
 
+/// Name of a file in the refs directory and the ref it holds if it is valid.
+pub(crate) type FoundRef = (String, StoreResult<(RefName, ObjectId)>);
+
 /// Committed chunk file.
 pub(crate) struct ChunkFile {
     pub(crate) algorithm: HashAlgorithm,
     pub(crate) hash: Vec<u8>,
-    pub(crate) compression: Option<CompressionFormat>,
     pub(crate) path: PathBuf,
 }
 
@@ -326,7 +338,7 @@ fn decode_hash(algorithm: HashAlgorithm, hex: &str) -> Option<Vec<u8>> {
 /// Collect the refs at or below `path`, which is the ref `name`.
 ///
 /// Refs removed concurrently are skipped.
-fn collect_refs(path: &Path, name: String, refs: &mut Vec<(String, ObjectId)>) -> StoreResult<()> {
+fn collect_refs(path: &Path, name: String, refs: &mut Vec<FoundRef>) -> StoreResult<()> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
@@ -340,8 +352,11 @@ fn collect_refs(path: &Path, name: String, refs: &mut Vec<(String, ObjectId)>) -
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(error).whatever("unable to read ref"),
         };
-        let object = parse_ref(&content).whatever_with(|_| format!("invalid ref {name}"))?;
-        refs.push((name, object));
+        let found = RefName::new(name.clone())
+            .whatever("invalid ref name")
+            .and_then(|ref_name| Ok((ref_name, parse_ref(&content)?)))
+            .whatever_with(|_| format!("invalid ref {name}"));
+        refs.push((name, found));
         return Ok(());
     }
     let mut entries = read_dir_if_exists(path)?;

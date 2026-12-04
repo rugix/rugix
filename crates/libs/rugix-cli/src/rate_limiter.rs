@@ -1,18 +1,15 @@
 //! Utilities for rate-limiting.
 
-use std::error::Error;
-use std::fmt;
 use std::sync::Mutex;
-use std::sync::TryLockError;
 use std::time::Duration;
 use std::time::Instant;
 
-/// Rate limiter.
+/// Rate limiter allowing an action at most once per period.
 #[derive(Debug)]
 pub(crate) struct RateLimiter {
-    /// Instant of the last invocation.
-    last_invocation: Mutex<Option<Instant>>,
-    /// Minimal time between invocations.
+    /// Instant of the last allowed action.
+    last: Mutex<Option<Instant>>,
+    /// Minimal time between actions.
     min_period: Duration,
 }
 
@@ -20,60 +17,34 @@ impl RateLimiter {
     /// Create a new [`RateLimiter`] with the given minimal period.
     pub(crate) fn new(min_period: Duration) -> Self {
         Self {
-            last_invocation: Mutex::default(),
+            last: Mutex::default(),
             min_period,
         }
     }
 
-    /// Rate-limit the invocation of the given closure.
-    pub(crate) fn rate_limited<F: FnOnce() -> R, R>(
-        &self,
-        closure: F,
-    ) -> Result<R, RateLimitedError> {
-        let mut last_invocation = match self.last_invocation.try_lock() {
-            Ok(guard) => guard,
-            Err(TryLockError::Poisoned(error)) => {
-                /*
-                    We ignore a poisoned lock. The stored state is still valid as the last
-                    invocation instant is only updated after the closure is called. Maybe
-                    this time, the closure succeeds?
-                */
-                error.into_inner()
-            }
-            Err(TryLockError::WouldBlock) => return Err(RateLimitedError::ConcurrentInvocation),
-        };
-        let passed = last_invocation
-            .map(|instant| instant.elapsed())
-            .unwrap_or(Duration::MAX);
-        if passed < self.min_period {
-            return Err(RateLimitedError::TooFast { passed });
+    /// Whether the action may happen now, which then counts as its last occurrence.
+    pub(crate) fn allow(&self) -> bool {
+        let mut last = self.last.lock().unwrap();
+        if last.is_some_and(|last| last.elapsed() < self.min_period) {
+            return false;
         }
-        let return_value = closure();
-        *last_invocation = Some(Instant::now());
-        Ok(return_value)
+        *last = Some(Instant::now());
+        true
     }
 }
 
-/// Rate has been limited.
-#[derive(Debug)]
-pub(crate) enum RateLimitedError {
-    /// Rate-limited due to an ongoing, concurrent invocation.
-    ConcurrentInvocation,
-    /// Rate-limited due to exceeding the maximal rate.
-    TooFast {
-        /// Time passed since the last invocation.
-        #[expect(dead_code, reason = "not currently used")]
-        passed: Duration,
-    },
-}
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
 
-impl fmt::Display for RateLimitedError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            RateLimitedError::ConcurrentInvocation => "concurrent invocation",
-            RateLimitedError::TooFast { .. } => "maximal rate has been exceeded",
-        })
+    use super::RateLimiter;
+
+    /// Verifies that actions within the period are refused.
+    #[test]
+    fn actions_within_the_period_are_refused() {
+        let limiter = RateLimiter::new(Duration::from_secs(3600));
+        assert!(limiter.allow());
+        assert!(!limiter.allow());
+        assert!(RateLimiter::new(Duration::ZERO).allow());
     }
 }
-
-impl Error for RateLimitedError {}

@@ -4,15 +4,11 @@ use std::collections::HashMap;
 use std::io;
 use std::path::Path;
 
-use serde::Deserialize;
-use serde::Serialize;
 use thiserror::Error;
-use tracing::warn;
 
 /// A U-Boot environment.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct UBootEnv {
-    #[serde(flatten)]
     environ: HashMap<String, String>,
 }
 
@@ -44,10 +40,7 @@ impl UBootEnv {
             .filter(|entry| !entry.is_empty())
             .map(|entry| {
                 std::str::from_utf8(entry)
-                    .map_err(|err| {
-                        warn!(?entry, "invalid UTF-8 in U-Boot environment entry");
-                        UBootEnvLoadError::InvalidUtf8(err)
-                    })
+                    .map_err(UBootEnvLoadError::InvalidUtf8)
                     .and_then(|entry| entry.split_once('=').ok_or(UBootEnvLoadError::InvalidEntry))
                     .map(|(key, value)| (key.to_owned(), value.to_owned()))
             })
@@ -71,10 +64,18 @@ impl UBootEnv {
         self.environ.remove(key)
     }
 
-    /// Encode the environment in U-Boot's binary representation.
-    pub fn to_bytes(&self) -> Vec<u8> {
+    /// Encode the environment in U-Boot's binary representation, ordered by key.
+    ///
+    /// Fails for keys containing `=` or NUL and values containing NUL, which the
+    /// representation cannot hold.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, UnrepresentableEntry> {
+        let mut entries = self.environ.iter().collect::<Vec<_>>();
+        entries.sort();
         let mut data = vec![0, 0, 0, 0];
-        for (idx, (key, value)) in self.environ.iter().enumerate() {
+        for (idx, (key, value)) in entries.into_iter().enumerate() {
+            if key.is_empty() || key.contains(['=', '\0']) || value.contains('\0') {
+                return Err(UnrepresentableEntry { key: key.clone() });
+            }
             if idx > 0 {
                 data.push(0);
             }
@@ -85,13 +86,29 @@ impl UBootEnv {
         data.push(0);
         let checksum = crc32(&data[4..]);
         data[..4].copy_from_slice(&checksum);
-        data
+        Ok(data)
     }
 
     /// Save the environment to a file.
+    ///
+    /// Writes `path` in place. To replace an environment that a bootloader reads, save
+    /// it to a temporary file, synchronize it, and rename it.
     pub fn save(&self, path: impl AsRef<Path>) -> Result<(), io::Error> {
-        std::fs::write(path, self.to_bytes())
+        let bytes = self
+            .to_bytes()
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        std::fs::write(path, bytes)
     }
+}
+
+/// Entry of a U-Boot environment that its binary representation cannot hold.
+#[derive(Debug, Error)]
+#[error(
+    "U-Boot environment cannot hold entry {key:?}: keys must be non-empty without `=`, and neither keys nor values may contain NUL"
+)]
+pub struct UnrepresentableEntry {
+    /// Key of the entry.
+    pub key: String,
 }
 
 /// Error loading an U-Boot environment.
@@ -105,7 +122,7 @@ pub enum UBootEnvLoadError {
     #[error("invalid size of environment file ({0} bytes)")]
     InvalidSize(usize),
     /// The checksum of the environment does not match its content.
-    #[error("invalid CRC32 checksum (found: {found:?}, expected: {expected:?}")]
+    #[error("CRC32 checksum {found:02x?} does not match the content's checksum {expected:02x?}")]
     InvalidChecksum {
         /// Checksum stored in the environment.
         found: [u8; 4],
@@ -133,5 +150,29 @@ mod tests {
     fn test_decode_env() {
         UBootEnv::from_bytes(include_bytes!("../assets/bootpart.a.env")).unwrap();
         UBootEnv::from_bytes(include_bytes!("../assets/bootpart.b.env")).unwrap();
+    }
+
+    /// Verifies that environments round-trip and reject entries they cannot hold.
+    #[test]
+    fn environments_round_trip_and_reject_unrepresentable_entries() {
+        let mut env = UBootEnv::new();
+        env.set("bootargs", "root=/dev/mmcblk0p5 panic=60");
+        env.set("bootpart", "2");
+        let bytes = env.to_bytes().unwrap();
+        assert_eq!(UBootEnv::from_bytes(&bytes).unwrap(), env);
+        assert_eq!(env.to_bytes().unwrap(), bytes, "encoding is deterministic");
+
+        let mut corrupted = bytes.clone();
+        *corrupted.last_mut().unwrap() ^= 1;
+        assert!(matches!(
+            UBootEnv::from_bytes(&corrupted),
+            Err(UBootEnvLoadError::InvalidChecksum { .. })
+        ));
+
+        for (key, value) in [("a=b", "x"), ("a\0b", "x"), ("a", "x\0y"), ("", "x")] {
+            let mut env = UBootEnv::new();
+            env.set(key, value);
+            assert!(env.to_bytes().is_err(), "{key:?}={value:?}");
+        }
     }
 }

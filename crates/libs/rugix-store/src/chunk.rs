@@ -1,16 +1,18 @@
 //! Compression, decompression, and verification of chunk content.
 
-use std::fs;
+use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
 use byte_calc::NumBytes;
+use reportify::Report;
 use reportify::ResultExt;
 use reportify::bail;
 use rugix_bundle::compression;
 use rugix_bundle::compression::CompressionFormat;
 use si_crypto_hashes::HashAlgorithm;
 
+use crate::StoreError;
 use crate::StoreResult;
 
 /// XZ preset for chunks compressed by the store.
@@ -46,14 +48,40 @@ pub(crate) fn read(
     if u64::from(size) > limit.get() {
         bail!("chunk {path:?} of {size} bytes exceeds the {limit} limit");
     }
-    let size = size as usize;
-    let mut file =
-        fs::File::open(path).whatever_with(|_| format!("unable to open chunk {path:?}"))?;
+    let file = File::open(path).whatever_with(|_| format!("unable to open chunk {path:?}"))?;
+    check(file, path, compression, algorithm, hash, size)?
+}
+
+/// Read an open chunk file of at most `size` bytes and check its content.
+///
+/// Fails if the file cannot be read. Returns the content, or the reason why it is not
+/// the chunk.
+pub(crate) fn check(
+    mut file: File,
+    path: &Path,
+    compression: Option<CompressionFormat>,
+    algorithm: HashAlgorithm,
+    hash: &[u8],
+    size: u32,
+) -> StoreResult<Result<Vec<u8>, Report<StoreError>>> {
     let mut stored = Vec::new();
     (&mut file)
-        .take(size as u64 + 1)
+        .take(u64::from(size) + 1)
         .read_to_end(&mut stored)
         .whatever_with(|_| format!("unable to read chunk {path:?}"))?;
+    Ok(decode(stored, path, compression, algorithm, hash, size))
+}
+
+/// Decompress the stored bytes of a chunk and check them against its size and hash.
+fn decode(
+    stored: Vec<u8>,
+    path: &Path,
+    compression: Option<CompressionFormat>,
+    algorithm: HashAlgorithm,
+    hash: &[u8],
+    size: u32,
+) -> StoreResult<Vec<u8>> {
+    let size = size as usize;
     if stored.len() > size {
         bail!("chunk {path:?} is larger than its declared size");
     }

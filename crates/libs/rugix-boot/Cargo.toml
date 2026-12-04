@@ -15,7 +15,6 @@ hex.workspace = true
 nix.workspace = true
 reportify.workspace = true
 rugix-fs.workspace = true
-serde.workspace = true
 sha1.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

@@ -5,8 +5,8 @@ use reportify::Report;
 use reportify::ResultExt;
 use reportify::bail;
 use rugix_boot::rpi::patch_boot;
+use rugix_disk::DiskId;
 use rugix_disk::PartitionTable;
-use rugix_disk::get_disk_id;
 use rugix_fs::mount::Mounted;
 use tempfile::tempdir;
 use xscript::Run;
@@ -109,7 +109,8 @@ pub(crate) fn rugix_should_set_spare(
     Ok(requested != default)
 }
 
-pub(crate) fn require_gpt_partition_uuid(
+/// Root device of a GPT partition for the kernel command line, `PARTUUID=<uuid>`.
+pub(crate) fn gpt_partition_root(
     table: &PartitionTable,
     partition_index: usize,
 ) -> BootFlowResult<String> {
@@ -124,9 +125,10 @@ pub(crate) fn require_gpt_partition_uuid(
             partition.number
         ))
     })?;
-    Ok(partition_id
-        .to_hex_str(rugix_disk::gpt::Case::Lower)
-        .to_string())
+    Ok(format!(
+        "PARTUUID={}",
+        partition_id.to_hex_str(rugix_disk::gpt::Case::Lower)
+    ))
 }
 
 pub(crate) fn tryboot_uboot_post_install(
@@ -164,8 +166,8 @@ pub(crate) fn tryboot_uboot_post_install(
     let Some(table) = &root.table else {
         bail!("no partition table");
     };
-    let root = if table.is_mbr() {
-        let disk_id = get_disk_id(&root.device).whatever("unable to get root device disk id")?;
+    let root = if let DiskId::Mbr(disk_id) = table.disk_id {
+        let disk_id = format!("{:08x}", disk_id.into_raw());
         match group {
             RugixGroup::A => format!("PARTUUID={disk_id}-05"),
             RugixGroup::B => format!("PARTUUID={disk_id}-06"),
@@ -178,8 +180,7 @@ pub(crate) fn tryboot_uboot_post_install(
             RugixGroup::A => 3,
             RugixGroup::B => 4,
         };
-        let part_uuid = require_gpt_partition_uuid(&table, partition_index)?;
-        format!("PARTUUID={}", part_uuid)
+        gpt_partition_root(&table, partition_index)?
     };
     xscript::run!(["mount", "-o", "remount,rw", temp_dir_spare])
         .whatever("unable to make boot partition writable")?;

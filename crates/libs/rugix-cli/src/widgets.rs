@@ -60,14 +60,13 @@ pub struct ProgressBar {
 }
 
 impl ProgressBar {
-    /// Symbols for rendering a Unicode progress bar.
-    const UNICODE_SYMBOLS: &[char] = &['█', '█', '▉', '▊', '▋', '▌', '▍', '▎', '▏', ' '];
-    /// Symbols for rendering an ASCII progress bar.
-    const ASCII_SYMBOLS: &[char] = &['=', '>', ' '];
+    /// Symbols for rendering the progress bar.
+    const SYMBOLS: &[char] = &['█', '█', '▉', '▊', '▋', '▌', '▍', '▎', '▏', ' '];
 
-    /// Create a new progress bar.
+    /// Create a progress bar at `position` of `length`.
+    ///
+    /// Positions beyond the length show as complete, as does a length of zero.
     pub fn new(position: u64, length: u64) -> Self {
-        assert!(length > 0, "length must be greater than zero");
         Self {
             position,
             length,
@@ -102,9 +101,17 @@ impl Widget for &ProgressBar {
         if let Some(width_limit) = self.width_limit {
             width = width.min(width_limit);
         }
+        let (position, length) = if self.length == 0 {
+            (1, 1)
+        } else {
+            (
+                u128::from(self.position.min(self.length)),
+                u128::from(self.length),
+            )
+        };
         ctx.with_optional_style(self.percentage_style, |ctx| {
             if self.show_percentage && width >= 7 {
-                let per_mille = (1000 * self.position / self.length).min(1000);
+                let per_mille = 1000 * position / length;
                 let percentage = per_mille / 10;
                 let fraction = per_mille % 10;
                 write!(ctx, "{percentage:>3}.{fraction}% ");
@@ -115,15 +122,11 @@ impl Widget for &ProgressBar {
             // Do not draw the progress bar if less than 2 cells are remaining.
             return;
         }
-        let symbols = if ctx.supports_unicode() {
-            ProgressBar::UNICODE_SYMBOLS
-        } else {
-            width -= 2;
-            ctx.write_char('[');
-            ProgressBar::ASCII_SYMBOLS
-        };
+        let symbols = ProgressBar::SYMBOLS;
         let variants = (symbols.len() - 1) as u64;
-        let mut remaining = width * self.position * variants / self.length;
+        // Filled eighths of a cell, at most `width * variants`, which fits into `u64`.
+        let filled = u128::from(width.into_u64()) * position * u128::from(variants) / length;
+        let mut remaining = VisualWidth(filled as u64);
         for pos in width.iter() {
             match remaining.cmp(&variants.into()) {
                 Ordering::Greater => ctx.write_char(symbols[0]),
@@ -140,9 +143,6 @@ impl Widget for &ProgressBar {
             }
             remaining -= variants;
         }
-        if !ctx.supports_unicode() {
-            ctx.write_char(']');
-        }
     }
 }
 
@@ -154,10 +154,8 @@ impl ProgressSpinner {
     /// Period of the spinner in milliseconds.
     const PERIOD_MS: u128 = 1_000;
 
-    /// Symbols for rendering a Unicode spinner.
-    const UNICODE_SYMBOLS: &[char] = &['◐', '◓', '◑', '◒'];
-    /// Symbols for rendering an ASCII spinner.
-    const ASCII_SYMBOLS: &[char] = &['|', '/', '-', '\\'];
+    /// Symbols for rendering the spinner.
+    const SYMBOLS: &[char] = &['◐', '◓', '◑', '◒'];
 
     /// Create a new spinner.
     pub fn new() -> Self {
@@ -168,11 +166,7 @@ impl ProgressSpinner {
 impl Widget for &ProgressSpinner {
     fn draw(self, ctx: &mut DrawCtx) {
         let position = (ctx.time().as_millis() % ProgressSpinner::PERIOD_MS) as u64;
-        let symbols = if ctx.supports_unicode() {
-            ProgressSpinner::UNICODE_SYMBOLS
-        } else {
-            ProgressSpinner::ASCII_SYMBOLS
-        };
+        let symbols = ProgressSpinner::SYMBOLS;
         let symbol_idx = position * (symbols.len() as u64) / (ProgressSpinner::PERIOD_MS as u64);
         ctx.write_char(symbols[symbol_idx as usize]);
     }
@@ -203,13 +197,7 @@ impl Widget for &Rule {
         if let Some(width_limit) = self.width_limit {
             width = width.min(width_limit);
         }
-        for _ in width.iter() {
-            if ctx.supports_unicode() {
-                ctx.write_char('━');
-            } else {
-                ctx.write_char('-');
-            }
-        }
+        ctx.write_repeated('━', width);
     }
 }
 
@@ -288,8 +276,15 @@ where
             - VisualWidth::measure(self.suffix)
             - VisualWidth::measure(self.truncated);
         for (idx, line) in self.lines.into_iter().enumerate() {
-            // Strip any formatting from the provided line.
-            let line = console::strip_ansi_codes(line.as_ref().trim_end());
+            // Strip any formatting and control characters from the provided line.
+            let line = console::strip_ansi_codes(line.as_ref().trim_end())
+                .chars()
+                .filter_map(|c| match c {
+                    '\t' => Some(' '),
+                    c if c.is_control() => None,
+                    c => Some(c),
+                })
+                .collect::<String>();
             let line_width = VisualWidth::measure(&line);
             if idx > 0 {
                 // Terminate the previous line with a newline.
@@ -298,14 +293,15 @@ where
             ctx.with_optional_style(self.prefix_style, |ctx| {
                 ctx.write_str(self.prefix);
             });
-            for c in line.chars().take(max_line_width.into_u64() as usize) {
-                if c.is_control() {
-                    continue;
-                } else if c == '\t' {
-                    ctx.write_char(' ');
-                } else {
-                    ctx.write_char(c);
+            let mut written = VisualWidth::ZERO;
+            let mut buffer = [0; 4];
+            for c in line.chars() {
+                let c_width = VisualWidth::measure(c.encode_utf8(&mut buffer));
+                if written + c_width > max_line_width {
+                    break;
                 }
+                ctx.write_char(c);
+                written += c_width;
             }
             if line_width > max_line_width {
                 ctx.with_optional_style(self.truncated_style, |ctx| {
@@ -349,7 +345,7 @@ impl<H> Heading<H> {
 
 impl<H: Display> Widget for Heading<H> {
     fn draw(self, ctx: &mut DrawCtx) {
-        let decoration_char = if ctx.supports_unicode() { '━' } else { '-' };
+        let decoration_char = '━';
         ctx.with_optional_style(self.decoration_style, |ctx| {
             ctx.write_repeated(decoration_char, 2.into());
         });
