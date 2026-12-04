@@ -33,6 +33,7 @@ use der::Any;
 use der::Decode;
 use der::Encode;
 use der::Tag;
+use der::asn1::GeneralizedTime;
 use der::asn1::OctetString;
 use der::asn1::SetOfVec;
 use der::asn1::UtcTime;
@@ -43,6 +44,9 @@ use x509_cert::attr::Attribute;
 use std::time::SystemTime;
 use zeroize::Zeroizing;
 
+use crate::ID_ED25519;
+use crate::ID_RSASSA_PSS;
+use crate::ID_SIGNING_TIME;
 use crate::PkiError;
 use crate::PkiResult;
 use crate::RsaPssParams;
@@ -51,7 +55,7 @@ use crate::compute_digest;
 use crate::ml_dsa::MlDsaParameterSet;
 use crate::pem;
 
-/// A CMS signer that can create CMS `SignedData`` structures.
+/// A CMS signer that can create CMS `SignedData` structures.
 pub struct CmsSigner {
     signing_key: SigningKey,
     signer_cert: Certificate,
@@ -67,13 +71,21 @@ impl CmsSigner {
     /// PKCS#8-encoded.
     ///
     /// Use [`CmsSignerBuilder`] to add intermediate certificates and customize the RSA
-    /// signature mode.
+    /// signature mode. Fails as [`CmsSignerBuilder::build`] does.
     pub fn new(signer_cert_pem: &[u8], private_key_pem: &[u8]) -> PkiResult<Self> {
         CmsSignerBuilder::new(signer_cert_pem, private_key_pem)?.build()
     }
 
     /// Construct a [`CmsSigner`] from a [`CmsSignerBuilder`].
     fn from_builder(builder: CmsSignerBuilder) -> PkiResult<Self> {
+        let signer_cert = Certificate::from_der(&builder.signer_cert_der)
+            .map_err(|e| PkiError::CertificateParse(e.to_string()))?;
+        crate::verify::validate_end_entity_key_usage(&signer_cert)?;
+        Self::from_builder_unchecked(builder)
+    }
+
+    /// Construct a [`CmsSigner`] without checking the usage of its certificate.
+    pub(crate) fn from_builder_unchecked(builder: CmsSignerBuilder) -> PkiResult<Self> {
         let signer_cert = Certificate::from_der(&builder.signer_cert_der)
             .map_err(|e| PkiError::CertificateParse(e.to_string()))?;
 
@@ -402,17 +414,8 @@ impl CmsSigner {
     }
 }
 
-/// OID for RSA-PSS signature algorithm (1.2.840.113549.1.1.10).
-const ID_RSASSA_PSS: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.10");
-
 /// OID for MGF1 (1.2.840.113549.1.1.8).
 const ID_MGF1: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.8");
-
-/// OID for Ed25519 (1.3.101.112).
-const ID_ED25519: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.101.112");
-
-/// OID for signing-time attribute (1.2.840.113549.1.9.5) — RFC 5652 Section 11.3.
-const ID_SIGNING_TIME: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.5");
 
 /// RSA signature mode for RSA keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -505,6 +508,10 @@ impl CmsSignerBuilder {
     }
 
     /// Build the CMS signer.
+    ///
+    /// Fails if verification would reject the certificate as a signer. A signer
+    /// certificate must be an end-entity certificate, not a CA, that allows digital
+    /// signatures and, if it restricts its extended key usage, code signing.
     pub fn build(self) -> PkiResult<CmsSigner> {
         CmsSigner::from_builder(self)
     }
@@ -620,16 +627,17 @@ fn build_signed_attributes(
         values: digest_values,
     };
 
-    // RFC 5652 Section 11.3: signing-time attribute.
-    let utc_time = UtcTime::from_system_time(signing_time)
-        .map_err(|e| PkiError::SigningFailed(format!("failed to convert signing time: {}", e)))?;
-    let time_any =
-        Any::from_der(&utc_time.to_der().map_err(|e| {
-            PkiError::SigningFailed(format!("failed to encode signing time: {}", e))
-        })?)
-        .map_err(|e| {
-            PkiError::SigningFailed(format!("failed to create signing-time Any: {}", e))
-        })?;
+    // RFC 5652 Section 11.3: signing-time attribute, encoded as UTCTime from 1950 to
+    // 2049 and as GeneralizedTime otherwise.
+    let time_der = match UtcTime::from_system_time(signing_time) {
+        Ok(utc_time) => utc_time.to_der(),
+        Err(_) => GeneralizedTime::from_system_time(signing_time)
+            .and_then(|generalized_time| generalized_time.to_der()),
+    }
+    .map_err(|e| PkiError::SigningFailed(format!("failed to encode signing time: {}", e)))?;
+    let time_any = Any::from_der(&time_der).map_err(|e| {
+        PkiError::SigningFailed(format!("failed to create signing-time Any: {}", e))
+    })?;
 
     let mut time_values = SetOfVec::new();
     time_values.insert(time_any).map_err(|e| {

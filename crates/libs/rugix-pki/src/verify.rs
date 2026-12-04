@@ -44,6 +44,9 @@ use x509_cert::ext::pkix::KeyUsage as X509KeyUsage;
 
 use std::time::SystemTime;
 
+use crate::ID_ED25519;
+use crate::ID_RSASSA_PSS;
+use crate::ID_SIGNING_TIME;
 use crate::KeyAlgorithm;
 use crate::PkiError;
 use crate::PkiResult;
@@ -51,15 +54,6 @@ use crate::RsaPssParams;
 use crate::compute_digest;
 use crate::ml_dsa::MlDsaParameterSet;
 use crate::pem;
-
-/// OID for RSA-PSS signature algorithm (1.2.840.113549.1.1.10)
-const ID_RSASSA_PSS: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.10");
-
-/// OID for Ed25519 (1.3.101.112) - RFC 8410
-const ID_ED25519: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.101.112");
-
-/// OID for signing-time attribute (1.2.840.113549.1.9.5) — RFC 5652 Section 11.3.
-const ID_SIGNING_TIME: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.5");
 
 /// A CMS verifier that validates signatures against a trusted root certificate.
 pub struct CmsVerifier {
@@ -167,6 +161,14 @@ fn verify_signed_data(
     signed_data: &SignedData,
     policy: VerificationPolicy<'_>,
 ) -> PkiResult<VerificationResult> {
+    // Rugix signs `id-data` only, so signatures over other content types are not
+    // reused for its purposes.
+    if signed_data.encap_content_info.econtent_type != ID_DATA {
+        return Err(PkiError::InvalidCms(format!(
+            "unsupported content type {}",
+            signed_data.encap_content_info.econtent_type
+        )));
+    }
     let econtent = signed_data
         .encap_content_info
         .econtent
@@ -196,6 +198,10 @@ fn verify_signed_data(
     )))
 }
 
+/// Verify one signer info with any embedded certificate it identifies.
+///
+/// Several certificates can match, for example, certificates of the same key issued
+/// by an old and a new CA during a rotation.
 fn verify_signer(
     policy: VerificationPolicy<'_>,
     signed_data: &SignedData,
@@ -203,8 +209,43 @@ fn verify_signer(
     embedded_certs: &[Certificate],
     signer_info: &cms::signed_data::SignerInfo,
 ) -> PkiResult<VerificationResult> {
-    let signer_cert = find_signer_certificate(embedded_certs, &signer_info.sid)?;
+    let mut errors = Vec::new();
+    for signer_cert in signer_certificates(embedded_certs, &signer_info.sid)? {
+        match verify_signer_certificate(
+            policy,
+            signed_data,
+            content,
+            embedded_certs,
+            signer_info,
+            signer_cert,
+        ) {
+            Ok(result) => return Ok(result),
+            Err(error) => errors.push(error),
+        }
+    }
+    if errors.len() == 1 {
+        return Err(errors.remove(0));
+    }
+    Err(PkiError::SignatureVerification(format!(
+        "none of {} matching signer certificates verified: {}",
+        errors.len(),
+        errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ")
+    )))
+}
 
+/// Verify one signer info with the given signer certificate.
+fn verify_signer_certificate(
+    policy: VerificationPolicy<'_>,
+    signed_data: &SignedData,
+    content: &[u8],
+    embedded_certs: &[Certificate],
+    signer_info: &cms::signed_data::SignerInfo,
+    signer_cert: &Certificate,
+) -> PkiResult<VerificationResult> {
     let signer_cert_der = signer_cert
         .to_der()
         .map_err(|e| PkiError::DerParse(e.to_string()))?;
@@ -244,14 +285,6 @@ fn verify_signer(
         // attribute value MUST match SignedData encapContentInfo eContentType.
         verify_content_type_attribute(signed_attrs, signed_data.encap_content_info.econtent_type)
             .map_err(PkiError::InvalidCms)?;
-    } else {
-        // RFC 5652 Section 5.3: signed attributes MUST be present if
-        // eContentType is anything other than id-data.
-        if signed_data.encap_content_info.econtent_type != ID_DATA {
-            return Err(PkiError::InvalidCms(
-                "signed attributes are required when eContentType is not id-data".to_owned(),
-            ));
-        }
     }
 
     verify_cms_signature(content, signer_info, signer_cert)?;
@@ -328,39 +361,48 @@ pub(crate) fn extract_certificates(signed_data: &SignedData) -> PkiResult<Vec<Ce
     Ok(certificates)
 }
 
-/// Find the signer certificate from the embedded certificates.
+/// Find the first embedded certificate that the signer identifier names.
 pub(crate) fn find_signer_certificate<'a>(
     certificates: &'a [Certificate],
     signer_id: &SignerIdentifier,
 ) -> PkiResult<&'a Certificate> {
-    match signer_id {
-        SignerIdentifier::IssuerAndSerialNumber(issuer_and_serial) => {
-            for cert in certificates {
-                if cert.tbs_certificate.issuer == issuer_and_serial.issuer
+    Ok(signer_certificates(certificates, signer_id)?[0])
+}
+
+/// Find all embedded certificates that the signer identifier names, failing if there
+/// is none.
+fn signer_certificates<'a>(
+    certificates: &'a [Certificate],
+    signer_id: &SignerIdentifier,
+) -> PkiResult<Vec<&'a Certificate>> {
+    let mut matching = Vec::new();
+    for cert in certificates {
+        let matches = match signer_id {
+            SignerIdentifier::IssuerAndSerialNumber(issuer_and_serial) => {
+                cert.tbs_certificate.issuer == issuer_and_serial.issuer
                     && cert.tbs_certificate.serial_number == issuer_and_serial.serial_number
-                {
-                    return Ok(cert);
-                }
             }
-            Err(PkiError::ChainValidation(
-                "signer certificate not found in embedded certificates".into(),
-            ))
-        }
-        SignerIdentifier::SubjectKeyIdentifier(ski) => {
-            for cert in certificates {
-                let cert_ski = cert
-                    .tbs_certificate
-                    .get::<x509_cert::ext::pkix::SubjectKeyIdentifier>()
-                    .map_err(|error| PkiError::CertificateParse(error.to_string()))?;
-                if cert_ski.is_some_and(|(_, cert_ski)| cert_ski.0 == ski.0) {
-                    return Ok(cert);
-                }
-            }
-            Err(PkiError::ChainValidation(
-                "signer certificate matching SubjectKeyIdentifier not found".into(),
-            ))
+            SignerIdentifier::SubjectKeyIdentifier(ski) => cert
+                .tbs_certificate
+                .get::<x509_cert::ext::pkix::SubjectKeyIdentifier>()
+                .map_err(|error| PkiError::CertificateParse(error.to_string()))?
+                .is_some_and(|(_, cert_ski)| cert_ski.0 == ski.0),
+        };
+        if matches {
+            matching.push(cert);
         }
     }
+    if matching.is_empty() {
+        return Err(PkiError::ChainValidation(match signer_id {
+            SignerIdentifier::IssuerAndSerialNumber(_) => {
+                "signer certificate not found in embedded certificates".into()
+            }
+            SignerIdentifier::SubjectKeyIdentifier(_) => {
+                "signer certificate matching SubjectKeyIdentifier not found".into()
+            }
+        }));
+    }
+    Ok(matching)
 }
 
 /// Build the certificate chain from signer to root.
@@ -462,7 +504,7 @@ fn is_ca_certificate(cert: &Certificate) -> PkiResult<bool> {
 }
 
 /// Validate that the end-entity certificate is valid for digital signatures.
-fn validate_end_entity_key_usage(cert: &Certificate) -> PkiResult<()> {
+pub(crate) fn validate_end_entity_key_usage(cert: &Certificate) -> PkiResult<()> {
     if is_ca_certificate(cert)? {
         return Err(PkiError::ChainValidation(
             "signer certificate must not be a CA".into(),
@@ -817,6 +859,9 @@ fn verify_signature_with_algorithm_params(
                 sig_alg_oid
             ));
         }
+        if spki.algorithm.parameters.is_some() {
+            return Err("Ed25519 key parameters must be absent".into());
+        }
         let key = UnparsedPublicKey::new(&ED25519, public_key);
         key.verify(data, signature)
             .map_err(|e| format!("Ed25519 verification failed: {}", e))
@@ -826,6 +871,9 @@ fn verify_signature_with_algorithm_params(
                 "algorithm mismatch: {} key with {} signature",
                 key_alg, sig_alg_oid
             ));
+        }
+        if spki.algorithm.parameters.is_some() {
+            return Err("ML-DSA key parameters must be absent".into());
         }
         let key = UnparsedPublicKey::new(parameter_set.verification_algorithm(), public_key);
         key.verify(data, signature)
@@ -921,6 +969,52 @@ fn validate_null_or_absent(params: Option<&der::Any>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Verifies that both verification modes reject a signature by a CA certificate or a
+    /// certificate restricted to other usages, which signers refuse to create.
+    #[test]
+    fn ineligible_signer_certificates_are_rejected() {
+        use rcgen::BasicConstraints;
+        use rcgen::CertificateParams;
+        use rcgen::ExtendedKeyUsagePurpose;
+        use rcgen::IsCa;
+        use rcgen::KeyPair;
+        use rcgen::KeyUsagePurpose;
+
+        let root_key = KeyPair::generate().unwrap();
+        let mut root = CertificateParams::new(vec!["Root".into()]).unwrap();
+        root.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        root.key_usages = vec![KeyUsagePurpose::KeyCertSign];
+        let root = root.self_signed(&root_key).unwrap();
+        for (ca, eku) in [
+            (true, ExtendedKeyUsagePurpose::CodeSigning),
+            (false, ExtendedKeyUsagePurpose::ServerAuth),
+        ] {
+            let key = KeyPair::generate().unwrap();
+            let mut params = CertificateParams::new(vec!["Signer".into()]).unwrap();
+            params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+            if ca {
+                params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+                params.key_usages.push(KeyUsagePurpose::KeyCertSign);
+            }
+            params.extended_key_usages = vec![eku];
+            let cert = params.signed_by(&key, &root, &root_key).unwrap();
+            let builder =
+                crate::CmsSignerBuilder::new(cert.pem().as_bytes(), key.serialize_pem().as_bytes())
+                    .unwrap();
+            let cms = crate::CmsSigner::from_builder_unchecked(builder)
+                .unwrap()
+                .sign(b"metadata")
+                .unwrap();
+            assert!(verify_cms_with_certificate(&cms, cert.pem().as_bytes()).is_err());
+            assert!(
+                CmsVerifier::new(root.pem().as_bytes())
+                    .unwrap()
+                    .verify(&cms)
+                    .is_err()
+            );
+        }
+    }
 
     /// PSS accepts both hash encodings but rejects missing, malformed, or unsupported
     /// fields.

@@ -173,6 +173,18 @@ pub enum SignatureAlgorithm {
     MlDsa87,
 }
 
+/// OID of RSA-PSS signatures (RFC 4055).
+pub(crate) const ID_RSASSA_PSS: const_oid::ObjectIdentifier =
+    const_oid::ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.10");
+
+/// OID of Ed25519 keys and signatures (RFC 8410).
+pub(crate) const ID_ED25519: const_oid::ObjectIdentifier =
+    const_oid::ObjectIdentifier::new_unwrap("1.3.101.112");
+
+/// OID of the signing-time attribute (RFC 5652 Section 11.3).
+pub(crate) const ID_SIGNING_TIME: const_oid::ObjectIdentifier =
+    const_oid::ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.5");
+
 /// RSA-PSS parameters as defined in RFC 4055.
 #[derive(Clone, Debug, Eq, PartialEq, der::Sequence)]
 pub(crate) struct RsaPssParams {
