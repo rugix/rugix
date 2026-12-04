@@ -1,6 +1,7 @@
 //! Update slots and the devices or files that back them.
 
 use std::ops::Index;
+use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -32,8 +33,10 @@ impl SystemSlots {
     where
         I: Iterator<Item = (&'i str, &'i SlotConfig)>,
     {
+        let entries = iter.collect::<Vec<_>>();
+        validate_names("slot", entries.iter().map(|(name, _)| *name))?;
         let mut slots = Vec::new();
-        for (name, config) in iter {
+        for (name, config) in entries {
             let kind = match config {
                 SlotConfig::Block(block_slot_config) => {
                     let optional = block_slot_config.optional.unwrap_or(false);
@@ -331,4 +334,46 @@ const fn default_slot_config(partition: u32, immutable: bool) -> SlotConfig {
         immutable: Some(immutable),
         optional: None,
     })
+}
+
+/// Fail unless every slot or boot-group name names a directory of its own among those
+/// that Rugix Ctrl keeps per slot or boot group.
+///
+/// Names must be relative paths without `.` and `..` components, so that no name leads
+/// out of these directories. No name may lie within another, as `a/b` lies within `a`,
+/// so that removing the directory of one name never removes that of another.
+pub(crate) fn validate_names<'n>(
+    kind: &str,
+    names: impl IntoIterator<Item = &'n str>,
+) -> CtrlResult<()> {
+    let names = names.into_iter().collect::<Vec<_>>();
+    for name in &names {
+        if rugix_fs::path::ValidatedRelativePath::new(*name).is_err() {
+            bail!(
+                "invalid {kind} name {name:?}, names must be relative paths without `.` and `..`"
+            );
+        }
+    }
+    for outer in &names {
+        for inner in &names {
+            if outer != inner && Path::new(inner).starts_with(outer) {
+                bail!("invalid {kind} name {inner:?}, it lies within {kind} {outer:?}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_names;
+
+    #[test]
+    fn names_must_be_disjoint_relative_paths() {
+        assert!(validate_names("slot", ["system-a", "system/a", "system/b"]).is_ok());
+        for name in ["", ".", "..", "../outside", "/absolute", "a/../b", "a/./b"] {
+            assert!(validate_names("slot", [name]).is_err(), "{name:?}");
+        }
+        assert!(validate_names("slot", ["spare", "spare/active"]).is_err());
+    }
 }

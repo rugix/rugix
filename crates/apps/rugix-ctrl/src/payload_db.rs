@@ -10,7 +10,6 @@ use byte_calc::NumBytes;
 use hashbrown::DefaultHashBuilder;
 use hashbrown::HashTable;
 use reportify::ResultExt;
-use reportify::whatever;
 use rugix_bundle::block_encoding::block_index::BlockIndex;
 use rugix_bundle::block_encoding::block_index::BlockIndexConfig;
 use rugix_bundle::block_encoding::block_index::compute_block_index;
@@ -177,11 +176,24 @@ impl StoredBlockProvider for BlockProvider {
     }
 }
 
+/// Erase the recorded state of a slot durably, before its content changes.
 pub fn erase(slot_name: &str) -> CtrlResult<()> {
-    std::fs::remove_dir_all(db_dir().join(slot_name)).or_else(|error| match error.kind() {
-        std::io::ErrorKind::NotFound => Ok(()),
-        _ => Err(whatever!("unable to erase slot metadata")),
-    })
+    let slot_dir = db_dir().join(slot_name);
+    match std::fs::remove_dir_all(&slot_dir) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error).whatever("unable to erase slot metadata"),
+    }
+    // Synchronizing even if the state is already gone completes an earlier erasure whose
+    // synchronization failed.
+    let parent = slot_dir.parent().expect("slot names are relative paths");
+    match std::fs::File::open(parent) {
+        Ok(directory) => directory
+            .sync_all()
+            .whatever("unable to synchronize slot metadata directory"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error).whatever("unable to open slot metadata directory"),
+    }
 }
 
 /// Store a block index included with an installed payload.
@@ -272,15 +284,14 @@ pub fn add_app_file_index(
         .join(format!(
             "{chunker_algorithm}_{hash_algorithm:#}.rugix-block-index"
         ));
-    std::fs::create_dir_all(path.parent().unwrap()).ok();
     let index_config = BlockIndexConfig {
         hash_algorithm: *hash_algorithm,
         chunker: chunker_algorithm.clone(),
     };
     let block_index =
         compute_block_index(index_config, data_file).whatever("unable to compute block index")?;
-    std::fs::write(path, &block_index.encode()).whatever("unable to write block index")?;
-    Ok(())
+    rugix_fs::durable::atomic_write(&path, &block_index.encode())
+        .whatever("unable to write block index")
 }
 
 /// Get stored block indices for an app-file payload in a generation directory.

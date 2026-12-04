@@ -46,6 +46,15 @@ pub struct AppLock {
     _flock: nix::fcntl::Flock<fs::File>,
 }
 
+/// Exclusive lock on changing the active generations, across all apps.
+///
+/// Held together with an app's [`AppLock`] from the final compatibility check through
+/// the activation, deactivation, rollback, or removal, so that a concurrent change of
+/// another app cannot invalidate the check. Released when this guard is dropped.
+pub struct ActivationLock {
+    _flock: nix::fcntl::Flock<fs::File>,
+}
+
 impl AppLock {
     /// Name of the locked app.
     pub fn app(&self) -> &str {
@@ -121,6 +130,26 @@ impl AppManager {
             generation,
             self.generation_dir_unchecked(app_name, generation),
         )
+    }
+
+    /// Acquire the exclusive lock on changing the active generations, across all apps.
+    ///
+    /// Requires the lock of the app to change, so that both locks are always taken in
+    /// the same order. See [`ActivationLock`].
+    pub fn lock_activation(&self, _app: &AppLock) -> AppsResult<ActivationLock> {
+        fs::create_dir_all(&self.locks_dir).whatever("unable to create app lock directory")?;
+        // App names cannot start with a dot, so this name never collides with an app's.
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(self.locks_dir.join(".activation"))
+            .whatever("unable to open activation lock file")?;
+        let flock = nix::fcntl::Flock::lock(file, nix::fcntl::FlockArg::LockExclusive)
+            .map_err(|(_file, errno)| errno)
+            .whatever("unable to acquire activation lock")?;
+        Ok(ActivationLock { _flock: flock })
     }
 
     /// Acquire an exclusive advisory lock for the given app.

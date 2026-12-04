@@ -280,9 +280,14 @@ impl HttpSession {
     }
 
     fn backoff(&self, retries: u32) -> BundleResult<()> {
-        let seconds = (self.retry.initial_backoff.as_secs_f64() * 2.0_f64.powf(f64::from(retries)))
-            .min(self.retry.max_backoff.as_secs_f64());
-        self.cancellation.wait(Duration::from_secs_f64(seconds))
+        let factor = 2_u32.checked_pow(retries).unwrap_or(u32::MAX);
+        let delay = self
+            .retry
+            .initial_backoff
+            .checked_mul(factor)
+            .unwrap_or(Duration::MAX)
+            .min(self.retry.max_backoff);
+        self.cancellation.wait(delay)
     }
 }
 

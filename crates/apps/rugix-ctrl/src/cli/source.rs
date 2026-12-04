@@ -21,7 +21,7 @@ pub(crate) fn resolve_cli_bundle_source(
     http: &HttpOptions,
     file_error_context: &'static str,
 ) -> CtrlResult<(InstallSource, BundleInput)> {
-    if bundle.starts_with("http") {
+    if bundle.starts_with("http://") || bundle.starts_with("https://") {
         Ok((
             InstallSource::Http {
                 url: bundle.to_owned(),

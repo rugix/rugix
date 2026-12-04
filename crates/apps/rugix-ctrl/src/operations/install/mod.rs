@@ -117,6 +117,15 @@ impl Operation for InstallBundle {
                         bail!("selected boot group {} is active", boot_group.name());
                     }
                 }
+                // Fail before the update runs, not after.
+                if boot_group.is_none()
+                    && let Some(mode) = reboot
+                    && !matches!(mode, SystemRebootMode::No)
+                {
+                    bail!(
+                        "{mode:?} reboot requires a target boot group, select it with `--boot-group`"
+                    );
+                }
                 install_bundle(
                     context.config(),
                     source,

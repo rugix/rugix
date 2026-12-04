@@ -462,7 +462,8 @@ impl PayloadReader<'_> {
     /// Block-encoded payloads are verified before each write. Local block candidates
     /// are read through `provider`; rejected candidates fall back to bundle bytes.
     /// Progress is reported after writes. The target is finalized after complete
-    /// payload-hash verification, followed by closing-framing validation.
+    /// payload-hash verification and closing-framing validation, so that it sees the end
+    /// of a payload only if the payload is valid.
     ///
     /// Payloads without block encoding are streamed with whole-payload verification
     /// before finalization. Any failure aborts consumption; earlier writes can remain.
@@ -529,11 +530,13 @@ impl PayloadReader<'_> {
         if payload_hash.as_bytes() != self.reader.header.payload_index[self.idx].file_hash.raw {
             return Err(BundleError::Integrity.report("payload hash mismatch"));
         }
-        target.finalize()?;
+        // The target sees the end of the payload only after its closing framing and, for
+        // the last payload, that of the bundle are valid.
         skip_until_end(&mut self.reader.cursor, tags::PAYLOAD)?;
         if self.reader.next_payload >= self.reader.header.payload_index.len() {
             self.reader.finish_payloads()?;
         }
+        target.finalize()?;
         self.reader.mid_payload = false;
         Ok(DecodedPayloadInfo {
             hash: payload_hash,

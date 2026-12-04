@@ -142,6 +142,42 @@
   `rugix-bundler signatures sign BUNDLE CERT KEY out.rugixb`. Previously, it
   wrote the bundle but then failed with "unable to open bundle output directory".
 
+- Rugix Ctrl kills the update handler of an `execute` delivery or custom slot when its
+  payload fails, and closes its input only after the payload and the bundle are
+  verified to be complete. Previously, a handler saw a clean end of input after a
+  failed payload and could act on truncated data.
+
+- Hooks and update handlers write their standard output to Rugix Ctrl's stderr, so
+  that it no longer mixes with JSON events on stdout.
+
+- App payloads can only write health nodes to `.rugix` in the generation directory,
+  which Rugix Ctrl uses itself, and no longer write through symbolic links of earlier
+  payloads. Rugix Ctrl stages app archives there. It checks component compatibility
+  under a lock across all apps until the active generation changes, so that
+  concurrent app operations cannot bypass the check. `rugix-ctrl apps recover` skips
+  generations that would add component problems, such as a resource that another app
+  claimed meanwhile.
+
+- Rugix Ctrl rejects slot and boot group names that are not relative paths, such as
+  `..`, or that lie within another name, such as `spare/active` next to `spare`. It
+  fails on a `/etc/rugix/state.toml` it cannot read and on a `/etc/rugix/state/*.toml`
+  it cannot read or parse, instead of ignoring it, which could discard a persistent
+  overlay. Other files in `/etc/rugix/state` still apply if they hold a valid
+  configuration, but are deprecated.
+
+- Hooks and stage directories may be symbolic links, as documented. Previously, Rugix
+  Ctrl skipped them.
+
+- Rugix Ctrl rejects a `--reboot` mode other than `no` for an update without a target
+  boot group before it installs the update. Previously, it installed the update and
+  then failed.
+
+- Removing payloads from the payload database and creating file slots are durable
+  once Rugix Ctrl reports success.
+
+- Local bundle paths starting with `http`, such as `httpd.rugixb`, are no longer
+  taken for URLs. Large HTTP retry backoffs no longer abort Rugix Ctrl.
+
 ## Version 1.5.1
 
 Rugix 1.5.1 adds post-quantum ML-DSA signatures for update bundles and a setting

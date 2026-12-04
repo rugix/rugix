@@ -17,6 +17,7 @@ use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
 use rugix_bundle::format;
+use rugix_bundle::format::BundleComponents;
 use rugix_bundle::reader::BundleReader;
 use rugix_bundle::reader::PayloadReader;
 use rugix_bundle::reader::StoredBlockProvider;
@@ -66,7 +67,13 @@ pub(crate) fn install_payloads(
         .whatever("unable to lock app")?;
 
     run_compatibility_check(options, BundleKind::App, events, |events| {
-        check_app_bundle_compatibility(config, app_manager, &bundle_reader, &app_name, events)
+        check_app_bundle_compatibility(
+            config,
+            app_manager,
+            bundle_components.as_ref(),
+            &app_name,
+            events,
+        )
     })?;
 
     let (generation, generation_dir) = app_manager
@@ -109,7 +116,11 @@ pub(crate) fn install_payloads(
                 "extracting app archive payload {}",
                 payload.idx()
             );
-            let temporary_archive = tempfile::NamedTempFile::new()
+            // The generation's directory has room for the archive, unlike `/tmp` on many
+            // devices.
+            let staging_dir = new_generation.dir.join(".rugix");
+            fs::create_dir_all(&staging_dir).whatever("unable to create .rugix directory")?;
+            let temporary_archive = tempfile::NamedTempFile::new_in(&staging_dir)
                 .whatever("unable to create temporary file for archive")?;
             let temporary_file = temporary_archive
                 .as_file()
@@ -134,7 +145,7 @@ pub(crate) fn install_payloads(
                 .whatever("unable to decode app archive payload")?;
             let archive_file = File::open(temporary_archive.path())
                 .whatever("unable to reopen archive for extraction")?;
-            validate_app_archive(archive_file)?;
+            validate_app_archive(archive_file, &generation_dir)?;
             let archive_file = File::open(temporary_archive.path())
                 .whatever("unable to reopen validated archive for extraction")?;
             tar::Archive::new(archive_file)
@@ -178,6 +189,21 @@ pub(crate) fn install_payloads(
         return Ok(());
     }
 
+    // Other apps may have changed since the first check. Checking again under the
+    // activation lock keeps concurrent app operations from activating conflicting
+    // components.
+    let _activation = app_manager
+        .lock_activation(&lock)
+        .whatever("unable to lock app activation")?;
+    if !options.skip_compatibility_check {
+        check_app_bundle_compatibility(
+            config,
+            app_manager,
+            bundle_components.as_ref(),
+            &app_name,
+            events,
+        )?;
+    }
     // Resolving configuration before activation means a document that does not satisfy
     // the new generation's schema fails the installation without stopping a running
     // workload. The generation is finalized first, so a rejected document leaves a
@@ -479,11 +505,10 @@ fn apply_xdelta<W: Write + Send>(
 fn check_app_bundle_compatibility(
     config: &Config,
     app_manager: &AppManager,
-    bundle_reader: &BundleReader,
+    bundle_components: Option<&BundleComponents>,
     app_name: &str,
     events: &mut dyn EventSink<BundleInstallEvent>,
 ) -> CtrlResult<()> {
-    let bundle_components = bundle_reader.header().components.as_ref();
     enforce_bundle_component_policy(config, bundle_components.is_some(), "app")?;
     if bundle_components.is_none() {
         debug!(
@@ -553,7 +578,10 @@ fn validate_app_deliveries<'a>(deliveries: &[Option<AppDelivery<'a>>]) -> CtrlRe
         rugix_bundle::manifest::validate_app_name(app)
             .whatever("invalid app name in bundle payload")?;
         if let Some(path) = path {
-            ValidatedRelativePath::new(path).whatever("invalid app-file path in bundle payload")?;
+            let path = ValidatedRelativePath::new(path)
+                .whatever("invalid app-file path in bundle payload")?;
+            rugix_bundle::manifest::validate_app_generation_path(&path, false)
+                .whatever("invalid app-file path in bundle payload")?;
         }
         match installed_app {
             Some(installed) if installed != app => bail!(
@@ -566,7 +594,10 @@ fn validate_app_deliveries<'a>(deliveries: &[Option<AppDelivery<'a>>]) -> CtrlRe
     Ok(installed_app.expect("a bundle with payloads always names an app"))
 }
 
-fn validate_app_archive(file: File) -> CtrlResult<()> {
+/// Validate the entries of an app archive before extracting it into `generation_dir`.
+///
+/// Links of earlier payloads must not redirect entries, for example, into `.rugix`.
+fn validate_app_archive(file: File, generation_dir: &Path) -> CtrlResult<()> {
     let mut archive = tar::Archive::new(file);
     let mut paths = Vec::new();
     let mut link_paths = HashSet::new();
@@ -581,6 +612,13 @@ fn validate_app_archive(file: File) -> CtrlResult<()> {
             .to_str()
             .ok_or_else(|| whatever!("app archive path is not UTF-8"))?;
         let path = ValidatedRelativePath::new(path).whatever("invalid path in app archive")?;
+        rugix_bundle::manifest::validate_app_generation_path(
+            &path,
+            entry.header().entry_type().is_dir(),
+        )
+        .whatever("invalid path in app archive")?;
+        ensure_no_symlink_components(generation_dir, &path)
+            .whatever("app archive path contains a symbolic link")?;
         if !unique_paths.insert(path.as_str().to_owned()) {
             bail!("duplicate path in app archive: {path}");
         }
@@ -802,16 +840,30 @@ mod tests {
             file
         }
 
-        let safe = archive_with(|builder| {
-            let mut header = tar::Header::new_gnu();
-            header.set_size(4);
-            header.set_mode(0o644);
-            header.set_cksum();
-            builder
-                .append_data(&mut header, "directory/file", b"safe".as_slice())
-                .unwrap();
-        });
-        assert!(validate_app_archive(File::open(safe.path()).unwrap()).is_ok());
+        fn file_archive(path: &str) -> tempfile::NamedTempFile {
+            archive_with(|builder| {
+                let mut header = tar::Header::new_gnu();
+                header.set_size(4);
+                header.set_mode(0o644);
+                header.set_cksum();
+                builder
+                    .append_data(&mut header, path, b"data".as_slice())
+                    .unwrap();
+            })
+        }
+
+        let generation = tempfile::tempdir().unwrap();
+        let validate = |archive: &tempfile::NamedTempFile| {
+            validate_app_archive(File::open(archive.path()).unwrap(), generation.path())
+        };
+
+        assert!(validate(&file_archive("directory/file")).is_ok());
+        assert!(validate(&file_archive(".rugix/health/nodes/example.json")).is_ok());
+        assert!(validate(&file_archive(".rugix/complete")).is_err());
+
+        // A link of an earlier payload must not redirect a later one into `.rugix`.
+        std::os::unix::fs::symlink(".rugix", generation.path().join("earlier")).unwrap();
+        assert!(validate(&file_archive("earlier/complete")).is_err());
 
         let escaping_link = archive_with(|builder| {
             let mut header = tar::Header::new_gnu();
@@ -823,7 +875,7 @@ mod tests {
                 .append_link(&mut header, "redirect", "../outside")
                 .unwrap();
         });
-        assert!(validate_app_archive(File::open(escaping_link.path()).unwrap()).is_err());
+        assert!(validate(&escaping_link).is_err());
 
         let redirected_write = archive_with(|builder| {
             let mut link = tar::Header::new_gnu();
@@ -843,6 +895,6 @@ mod tests {
                 .append_data(&mut file, "redirect/file", b"data".as_slice())
                 .unwrap();
         });
-        assert!(validate_app_archive(File::open(redirected_write.path()).unwrap()).is_err());
+        assert!(validate(&redirected_write).is_err());
     }
 }
