@@ -83,7 +83,7 @@ pub fn compute_block_index(
 
 /// Id of a block in a [`BlockIndex`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct BlockId {
+pub(crate) struct BlockId {
     /// Raw block number.
     pub(crate) raw: usize,
 }
@@ -246,7 +246,7 @@ impl BlockIndex {
     }
 
     /// Convert the index into a raw hash vector.
-    pub fn into_hashes_vec(self) -> Vec<u8> {
+    pub(crate) fn into_hashes_vec(self) -> Vec<u8> {
         self.hashes
     }
 
@@ -256,24 +256,24 @@ impl BlockIndex {
     }
 
     /// Retrieve the raw hash of the given block.
-    pub fn block_hash(&self, block: BlockId) -> &[u8] {
+    pub(crate) fn block_hash(&self, block: BlockId) -> &[u8] {
         let start = block.raw * self.config.hash_algorithm.hash_size();
         let end = (block.raw + 1) * self.config.hash_algorithm.hash_size();
         &self.hashes[start..end]
     }
 
     /// Retrieve the offset of the given block.
-    pub fn block_offset(&self, block: BlockId) -> NumBytes {
+    pub(crate) fn block_offset(&self, block: BlockId) -> NumBytes {
         self.offsets[block.raw]
     }
 
     /// Retrieve the size of the given block.
-    pub fn block_size(&self, block: BlockId) -> NumBytes {
+    pub(crate) fn block_size(&self, block: BlockId) -> NumBytes {
         self.sizes[block.raw]
     }
 
     /// Retrieve the entry for the given block.
-    pub fn entry(&self, block: BlockId) -> BlockIndexEntry<'_> {
+    pub(crate) fn entry(&self, block: BlockId) -> BlockIndexEntry<'_> {
         BlockIndexEntry {
             hash: self.block_hash(block),
             offset: self.block_offset(block),
@@ -282,7 +282,7 @@ impl BlockIndex {
     }
 
     /// Iterate over the block ids.
-    pub fn iter(&self) -> impl Iterator<Item = BlockId> {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = BlockId> {
         (0..self.offsets.len()).map(|idx| BlockId { raw: idx })
     }
 
