@@ -10,13 +10,8 @@ use rugix_fs::durable::atomic_write;
 use super::BootFlow;
 use super::BootFlowResult;
 use super::rugix::RugixBootFlow;
-use super::rugix::RugixGroup;
-use super::rugix::rugix_group;
-use super::rugix::rugix_group_from_boot_partition;
-use super::rugix::rugix_should_set_spare;
-use super::rugix::tryboot_uboot_post_install;
-use crate::system::System;
-use crate::system::boot_groups::BootGroupIdx;
+use super::rugix::Side;
+use crate::system::boot_groups::BootGroup;
 
 /// The autoboot configuration for system `A`.
 const AUTOBOOT_A: &str = "[all]
@@ -50,47 +45,14 @@ pub(crate) struct RpiTryboot {
 }
 
 impl BootFlow for RpiTryboot {
-    fn cancel_try_next(&self, system: &crate::system::System) -> super::BootFlowResult<()> {
-        let default = self.get_default(system)?;
-        self.set_try_next(system, default)
+    fn name(&self) -> &str {
+        "rpi-tryboot"
     }
 
-    fn set_try_next(&self, system: &System, entry: BootGroupIdx) -> BootFlowResult<()> {
-        if rugix_should_set_spare(&self.inner, self.get_default(system)?, entry)? {
-            set_spare_flag().whatever("unable to set tryboot flag")?;
-        } else {
-            clear_spare_flag().whatever("unable to clear tryboot flag")?;
-        }
-        Ok(())
-    }
-
-    fn commit(&self, system: &System) -> BootFlowResult<()> {
-        let active = system
-            .require_active_boot_entry()
-            .whatever("unable to commit Raspberry Pi tryboot flow")?;
-        let config_partition = system
-            .require_config_partition()
-            .whatever("unable to get config partition")?;
-        config_partition
-            .ensure_writable(|| {
-                let autoboot = match rugix_group(&self.inner, active)? {
-                    RugixGroup::A => AUTOBOOT_A,
-                    RugixGroup::B => AUTOBOOT_B,
-                };
-                atomic_write(
-                    &config_partition.path().join("autoboot.txt"),
-                    autoboot.as_bytes(),
-                )
-                .whatever("unable to replace autoboot file")
-            })
-            .whatever("unable to make config partition mountable")?
-    }
-
-    fn get_default(&self, system: &System) -> BootFlowResult<BootGroupIdx> {
+    fn default_boot_group(&self) -> BootFlowResult<BootGroup> {
         let autoboot_txt = std::fs::read_to_string(
-            system
-                .require_config_partition()
-                .whatever("unable to get config partition")?
+            self.inner
+                .require_config_partition()?
                 .path()
                 .join("autoboot.txt"),
         )
@@ -109,18 +71,47 @@ impl BootFlow for RpiTryboot {
                     .map(|(key, value)| (key.trim(), value.trim()))
                 && matches!(partition, "2" | "3")
             {
-                return rugix_group_from_boot_partition(&self.inner, partition);
+                return self.inner.group_from_boot_partition(partition);
             }
         }
         bail!("unable to determine partition set from `autoboot.txt`");
     }
 
-    fn post_install(&self, system: &System, entry: BootGroupIdx) -> BootFlowResult<()> {
-        tryboot_uboot_post_install(&self.inner, system, entry, self.overwrite_init)
+    fn set_try_next(&self, group: &BootGroup) -> BootFlowResult<()> {
+        if self
+            .inner
+            .should_set_spare(&self.default_boot_group()?, group)?
+        {
+            set_spare_flag().whatever("unable to set tryboot flag")?;
+        } else {
+            clear_spare_flag().whatever("unable to clear tryboot flag")?;
+        }
+        Ok(())
     }
 
-    fn name(&self) -> &str {
-        "rpi-tryboot"
+    fn cancel_try_next(&self) -> BootFlowResult<()> {
+        self.set_try_next(&self.default_boot_group()?)
+    }
+
+    fn commit(&self, active: &BootGroup) -> BootFlowResult<()> {
+        let config_partition = self.inner.require_config_partition()?;
+        let autoboot = match self.inner.side(active)? {
+            Side::A => AUTOBOOT_A,
+            Side::B => AUTOBOOT_B,
+        };
+        config_partition
+            .ensure_writable(|| {
+                atomic_write(
+                    &config_partition.path().join("autoboot.txt"),
+                    autoboot.as_bytes(),
+                )
+                .whatever("unable to replace autoboot file")
+            })
+            .whatever("unable to make config partition mountable")?
+    }
+
+    fn post_install(&self, group: &BootGroup) -> BootFlowResult<()> {
+        self.inner.patch_rpi_boot(group, self.overwrite_init)
     }
 }
 

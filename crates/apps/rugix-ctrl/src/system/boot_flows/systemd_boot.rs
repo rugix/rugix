@@ -14,9 +14,7 @@ use xscript::read_str;
 
 use super::BootFlow;
 use super::BootFlowResult;
-use crate::system::System;
-use crate::system::boot_groups::BootGroupIdx;
-use crate::system::boot_groups::BootGroups;
+use crate::system::boot_groups::BootGroup;
 
 /// The GUID for systemd's loader EFI variables.
 const LOADER_GUID: &str = "4a67b082-0a4c-41cf-b6c7-440b29bb8c4f";
@@ -24,22 +22,25 @@ const LOADER_GUID: &str = "4a67b082-0a4c-41cf-b6c7-440b29bb8c4f";
 /// Systemd-boot boot flow implementation.
 #[derive(Debug)]
 pub struct SystemdBootFlow {
-    /// Mapping from boot group indices to systemd-boot entry IDs.
-    entries: Vec<(BootGroupIdx, String)>,
+    /// Mapping from boot groups to systemd-boot entry IDs.
+    entries: Vec<(BootGroup, String)>,
 }
 
 impl SystemdBootFlow {
     pub fn new(
-        system: &super::super::boot_groups::BootGroups,
+        boot_groups: &[BootGroup],
         entries_config: &sidex::types::Map<sidex::types::Str, sidex::types::Str>,
     ) -> BootFlowResult<Self> {
-        if entries_config.len() != system.iter().count() {
+        if entries_config.len() != boot_groups.len() {
             bail!("systemd-boot requires exactly one entry for every boot group");
         }
         let mut entries = Vec::new();
         let mut entry_ids = hashbrown::HashSet::new();
         for (group_name, entry_id) in entries_config {
-            let Some((idx, _)) = system.find_by_name(group_name) else {
+            let Some(group) = boot_groups
+                .iter()
+                .find(|group| group.name() == &**group_name)
+            else {
                 bail!("unknown boot group {group_name:?} in systemd-boot entries config");
             };
             if entry_id.trim().is_empty() {
@@ -48,7 +49,7 @@ impl SystemdBootFlow {
             if !entry_ids.insert(entry_id) {
                 bail!("duplicate systemd-boot entry ID {entry_id:?}");
             }
-            entries.push((idx, entry_id.to_string()));
+            entries.push((group.clone(), entry_id.to_string()));
         }
         if entries.len() < 2 {
             bail!("systemd-boot boot flow requires at least 2 entries");
@@ -56,22 +57,22 @@ impl SystemdBootFlow {
         Ok(Self { entries })
     }
 
-    fn entry_id_for_group(&self, group: BootGroupIdx) -> BootFlowResult<&str> {
-        for (idx, entry_id) in &self.entries {
-            if *idx == group {
-                return Ok(entry_id);
-            }
+    fn entry_id_for_group(&self, group: &BootGroup) -> BootFlowResult<&str> {
+        match self
+            .entries
+            .iter()
+            .find(|(candidate, _)| candidate == group)
+        {
+            Some((_, entry_id)) => Ok(entry_id),
+            None => bail!("no systemd-boot entry configured for boot group"),
         }
-        bail!("no systemd-boot entry configured for boot group");
     }
 
-    fn group_for_entry_id(&self, entry_id: &str) -> Option<BootGroupIdx> {
-        for (idx, id) in &self.entries {
-            if id == entry_id {
-                return Some(*idx);
-            }
-        }
-        None
+    fn group_for_entry_id(&self, entry_id: &str) -> Option<&BootGroup> {
+        self.entries
+            .iter()
+            .find(|(_, id)| id == entry_id)
+            .map(|(group, _)| group)
     }
 }
 
@@ -107,19 +108,14 @@ fn read_loader_efi_var(name: &str) -> Option<String> {
 }
 
 impl BootFlow for SystemdBootFlow {
-    fn cancel_try_next(&self, system: &crate::system::System) -> super::BootFlowResult<()> {
-        let default = self.get_default(system)?;
-        self.set_try_next(system, default)
-    }
-
     fn name(&self) -> &str {
         "systemd-boot"
     }
 
-    fn get_default(&self, _system: &System) -> BootFlowResult<BootGroupIdx> {
+    fn default_boot_group(&self) -> BootFlowResult<BootGroup> {
         if let Some(entry_id) = read_loader_efi_var("LoaderEntryDefault") {
             if let Some(group) = self.group_for_entry_id(&entry_id) {
-                return Ok(group);
+                return Ok(group.clone());
             }
             warn!(
                 entry_id,
@@ -127,10 +123,10 @@ impl BootFlow for SystemdBootFlow {
             );
         }
         // Fall back to the first configured entry.
-        Ok(self.entries[0].0)
+        Ok(self.entries[0].0.clone())
     }
 
-    fn set_try_next(&self, _system: &System, group: BootGroupIdx) -> BootFlowResult<()> {
+    fn set_try_next(&self, group: &BootGroup) -> BootFlowResult<()> {
         let entry_id = self.entry_id_for_group(group)?;
         run_bootctl("set-oneshot", entry_id, |action, entry_id| {
             read_str!(["bootctl", action, entry_id])
@@ -139,10 +135,11 @@ impl BootFlow for SystemdBootFlow {
         })
     }
 
-    fn commit(&self, system: &System) -> BootFlowResult<()> {
-        let active = system
-            .require_active_boot_entry()
-            .whatever("unable to commit systemd-boot flow")?;
+    fn cancel_try_next(&self) -> BootFlowResult<()> {
+        self.set_try_next(&self.default_boot_group()?)
+    }
+
+    fn commit(&self, active: &BootGroup) -> BootFlowResult<()> {
         let entry_id = self.entry_id_for_group(active)?;
         run_bootctl("set-default", entry_id, |action, entry_id| {
             read_str!(["bootctl", action, entry_id])
@@ -151,13 +148,13 @@ impl BootFlow for SystemdBootFlow {
         })
     }
 
-    fn get_active(&self, _boot_entries: &BootGroups) -> BootFlowResult<Option<BootGroupIdx>> {
+    fn active_boot_group(&self) -> BootFlowResult<Option<BootGroup>> {
         // LoaderEntrySelected is set by systemd-boot at boot time and is
         // immutable for the lifetime of the session — it always reflects
         // what was actually booted, regardless of subsequent set_try_next
         // or commit calls.
         if let Some(entry_id) = read_loader_efi_var("LoaderEntrySelected") {
-            return Ok(self.group_for_entry_id(&entry_id));
+            return Ok(self.group_for_entry_id(&entry_id).cloned());
         }
         Ok(None)
     }
@@ -170,49 +167,34 @@ mod tests {
     use super::SystemdBootFlow;
     use super::decode_loader_efi_var;
     use super::run_bootctl;
-    use crate::schema::system::BootGroupConfig;
-    use crate::schema::system::FileSlotConfig;
-    use crate::schema::system::SlotConfig;
-    use crate::system::boot_groups::BootGroups;
-    use crate::system::slots::SystemSlots;
+    use crate::system::System;
+    use crate::system::test_system;
 
-    fn groups() -> (SystemSlots, BootGroups) {
-        let slot_config = ["a", "b"]
-            .into_iter()
-            .map(|name| {
-                (
-                    format!("system-{name}"),
-                    SlotConfig::File(FileSlotConfig {
-                        path: format!("/tmp/system-{name}").into(),
-                        immutable: Some(true),
-                    }),
-                )
-            })
-            .map(|(key, value)| (sidex::types::Str::from(key), value))
-            .collect::<sidex::types::Map<_, _>>();
-        let slots = SystemSlots::from_config(None, Some(&slot_config)).unwrap();
-        let group_config = ["a", "b"]
-            .into_iter()
-            .map(|name| {
-                (
-                    name.to_owned(),
-                    BootGroupConfig {
-                        slots: [("system".to_owned(), format!("system-{name}"))]
-                            .into_iter()
-                            .map(|(key, value)| (key.into(), value.into()))
-                            .collect(),
-                    },
-                )
-            })
-            .map(|(key, value)| (sidex::types::Str::from(key), value))
-            .collect::<sidex::types::Map<_, _>>();
-        let groups = BootGroups::from_config(&slots, Some(&group_config)).unwrap();
-        (slots, groups)
+    fn system() -> System {
+        test_system(
+            r#"
+                [slots.system-a]
+                type = "file"
+                path = "/tmp/system-a"
+
+                [slots.system-b]
+                type = "file"
+                path = "/tmp/system-b"
+
+                [boot-groups.a]
+                slots = { system = "system-a" }
+
+                [boot-groups.b]
+                slots = { system = "system-b" }
+            "#,
+            None,
+        )
     }
 
     #[test]
     fn entry_mapping_is_complete_unique_and_nonempty() {
-        let (_, groups) = groups();
+        let system = system();
+        let groups = system.boot_groups();
         let valid = [
             ("a".to_owned(), "rugix-a.conf".to_owned()),
             ("b".to_owned(), "rugix-b.conf".to_owned()),
@@ -220,13 +202,13 @@ mod tests {
         .into_iter()
         .map(|(key, value)| (key.into(), value.into()))
         .collect();
-        assert!(SystemdBootFlow::new(&groups, &valid).is_ok());
+        assert!(SystemdBootFlow::new(groups, &valid).is_ok());
 
         let missing = [("a".to_owned(), "rugix-a.conf".to_owned())]
             .into_iter()
             .map(|(key, value)| (key.into(), value.into()))
             .collect();
-        assert!(SystemdBootFlow::new(&groups, &missing).is_err());
+        assert!(SystemdBootFlow::new(groups, &missing).is_err());
         let duplicate = [
             ("a".to_owned(), "same.conf".to_owned()),
             ("b".to_owned(), "same.conf".to_owned()),
@@ -234,7 +216,7 @@ mod tests {
         .into_iter()
         .map(|(key, value)| (key.into(), value.into()))
         .collect();
-        assert!(SystemdBootFlow::new(&groups, &duplicate).is_err());
+        assert!(SystemdBootFlow::new(groups, &duplicate).is_err());
         let empty = [
             ("a".to_owned(), "rugix-a.conf".to_owned()),
             ("b".to_owned(), "".to_owned()),
@@ -242,12 +224,13 @@ mod tests {
         .into_iter()
         .map(|(key, value)| (key.into(), value.into()))
         .collect();
-        assert!(SystemdBootFlow::new(&groups, &empty).is_err());
+        assert!(SystemdBootFlow::new(groups, &empty).is_err());
     }
 
     #[test]
     fn mapping_and_commands_cover_stable_trial_commit_rollback_and_invalid_states() {
-        let (_, groups) = groups();
+        let system = system();
+        let groups = system.boot_groups();
         let config = [
             ("a".to_owned(), "rugix-a.conf".to_owned()),
             ("b".to_owned(), "rugix-b.conf".to_owned()),
@@ -255,9 +238,9 @@ mod tests {
         .into_iter()
         .map(|(key, value)| (key.into(), value.into()))
         .collect();
-        let flow = SystemdBootFlow::new(&groups, &config).unwrap();
-        let a = groups.find_by_name("a").unwrap().0;
-        let b = groups.find_by_name("b").unwrap().0;
+        let flow = SystemdBootFlow::new(groups, &config).unwrap();
+        let a = system.boot_group("a").unwrap();
+        let b = system.boot_group("b").unwrap();
 
         assert_eq!(flow.group_for_entry_id("rugix-a.conf"), Some(a));
         assert_eq!(flow.group_for_entry_id("rugix-b.conf"), Some(b));

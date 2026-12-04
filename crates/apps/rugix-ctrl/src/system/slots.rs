@@ -1,9 +1,10 @@
 //! Update slots and the devices or files that back them.
 
-use std::ops::Index;
+use std::hash::Hash;
+use std::hash::Hasher;
 use std::path::Path;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::Arc;
 
 use reportify::bail;
 use reportify::whatever;
@@ -15,168 +16,144 @@ use crate::error::CtrlResult;
 use crate::schema::system::BlockSlotConfig;
 use crate::schema::system::SlotConfig;
 
-/// Unique index of a slot of a system.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct SlotIdx {
-    /// Index into the slot vector.
-    idx: usize,
-}
-
-/// Slots of a system.
-pub struct SystemSlots {
-    /// Slots of the system.
-    slots: Vec<Slot>,
-}
-
-impl SystemSlots {
-    fn from_iter<'i, I>(root: Option<&SystemRoot>, iter: I) -> CtrlResult<Self>
-    where
-        I: Iterator<Item = (&'i str, &'i SlotConfig)>,
-    {
-        let entries = iter.collect::<Vec<_>>();
-        validate_names("slot", entries.iter().map(|(name, _)| *name))?;
-        let mut slots = Vec::new();
-        for (name, config) in entries {
-            let kind = match config {
-                SlotConfig::Block(block_slot_config) => {
-                    let optional = block_slot_config.optional.unwrap_or(false);
-                    // Human-readable identifier for diagnostics when the slot is absent.
-                    let intended = if let Some(device) = &block_slot_config.device {
-                        device.to_string()
-                    } else if let Some(partition) = &block_slot_config.partition {
-                        format!("partition {partition} of the root device")
-                    } else {
-                        bail!("invalid configuration: no device and partition for {name}");
-                    };
-                    let resolution = resolve_block_slot(root, block_slot_config);
-                    let device = match resolution {
-                        Ok(device) => Some(device),
-                        Err(reason) if optional => {
-                            warn!(
-                                "slot {name:?} is marked optional and could not be \
-                                 resolved ({intended}): {reason}"
-                            );
-                            None
-                        }
-                        Err(reason) => {
-                            bail!("unable to resolve slot {name:?} ({intended}): {reason}")
-                        }
-                    };
-                    SlotKind::Block(BlockSlot {
-                        device,
-                        intended_path: intended,
-                    })
-                }
-                SlotConfig::File(file_slot_config) => SlotKind::File {
-                    path: file_slot_config.path.clone().into(),
-                },
-                SlotConfig::Custom(custom_slot_config) => SlotKind::Custom {
-                    handler: custom_slot_config
-                        .handler
-                        .clone()
-                        .into_iter()
-                        .map(Into::into)
-                        .collect::<Vec<_>>(),
-                },
+/// Resolve the slots of a system from its configuration, or the default slots of its
+/// root device if the configuration declares none.
+pub fn slots_from_config(
+    root: Option<&SystemRoot>,
+    config: Option<&sidex::types::Map<sidex::types::Str, SlotConfig>>,
+) -> CtrlResult<Vec<Slot>> {
+    match config {
+        Some(config) => slots_from_iter(
+            root,
+            config.iter().map(|(name, config)| (name.as_str(), config)),
+        ),
+        None => {
+            let Some(root) = root else {
+                bail!("no system root")
             };
-            slots.push(Slot::new(name.to_owned(), kind, config.clone()));
+            let Some(table) = &root.table else {
+                bail!("unable to determine slots: no table");
+            };
+            let default_slots = if table.is_mbr() {
+                DEFAULT_MBR_SLOTS
+            } else {
+                DEFAULT_GPT_SLOTS
+            };
+            slots_from_iter(
+                Some(root),
+                default_slots.iter().map(|(name, config)| (*name, config)),
+            )
         }
-        Ok(Self { slots })
     }
+}
 
-    pub fn from_config(
-        root: Option<&SystemRoot>,
-        config: Option<&sidex::types::Map<sidex::types::Str, SlotConfig>>,
-    ) -> CtrlResult<Self> {
-        match config {
-            Some(config) => Self::from_iter(
-                root,
-                config.iter().map(|(name, config)| (name.as_str(), config)),
-            ),
-            None => {
-                let Some(root) = root else {
-                    bail!("no system root")
-                };
-                let Some(table) = &root.table else {
-                    bail!("unable to determine slots: no table");
-                };
-                let default_slots = if table.is_mbr() {
-                    DEFAULT_MBR_SLOTS
+fn slots_from_iter<'i>(
+    root: Option<&SystemRoot>,
+    iter: impl Iterator<Item = (&'i str, &'i SlotConfig)>,
+) -> CtrlResult<Vec<Slot>> {
+    let entries = iter.collect::<Vec<_>>();
+    validate_names("slot", entries.iter().map(|(name, _)| *name))?;
+    let mut slots = Vec::new();
+    for (name, config) in entries {
+        let kind = match config {
+            SlotConfig::Block(block_slot_config) => {
+                let optional = block_slot_config.optional.unwrap_or(false);
+                // Human-readable identifier for diagnostics when the slot is absent.
+                let intended = if let Some(device) = &block_slot_config.device {
+                    device.to_string()
+                } else if let Some(partition) = &block_slot_config.partition {
+                    format!("partition {partition} of the root device")
                 } else {
-                    DEFAULT_GPT_SLOTS
+                    bail!("invalid configuration: no device and partition for {name}");
                 };
-                Self::from_iter(
-                    Some(root),
-                    default_slots.iter().map(|(name, config)| (*name, config)),
-                )
+                let resolution = resolve_block_slot(root, block_slot_config);
+                let device = match resolution {
+                    Ok(device) => Some(device),
+                    Err(reason) if optional => {
+                        warn!(
+                            "slot {name:?} is marked optional and could not be \
+                                 resolved ({intended}): {reason}"
+                        );
+                        None
+                    }
+                    Err(reason) => {
+                        bail!("unable to resolve slot {name:?} ({intended}): {reason}")
+                    }
+                };
+                SlotKind::Block(BlockSlot {
+                    device,
+                    intended_path: intended,
+                })
             }
-        }
+            SlotConfig::File(file_slot_config) => SlotKind::File {
+                path: file_slot_config.path.clone().into(),
+            },
+            SlotConfig::Custom(custom_slot_config) => SlotKind::Custom {
+                handler: custom_slot_config
+                    .handler
+                    .clone()
+                    .into_iter()
+                    .map(Into::into)
+                    .collect::<Vec<_>>(),
+            },
+        };
+        let immutable = match config {
+            SlotConfig::Block(config) => config.immutable.unwrap_or(false),
+            SlotConfig::File(config) => config.immutable.unwrap_or(false),
+            SlotConfig::Custom(_) => false,
+        };
+        slots.push(Slot(Arc::new(SlotData {
+            name: name.to_owned(),
+            kind,
+            immutable,
+        })));
     }
-
-    /// Find a slot by its name.
-    pub fn find_by_name(&self, name: &str) -> Option<(SlotIdx, &Slot)> {
-        // There are only a few slots, so we can get away with linear search.
-        self.iter().find(|(_, slot)| slot.name == name)
-    }
-
-    /// Iterator of the slots.
-    pub fn iter(&self) -> impl Iterator<Item = (SlotIdx, &Slot)> {
-        self.slots
-            .iter()
-            .enumerate()
-            .map(|(idx, slot)| (SlotIdx { idx }, slot))
-    }
+    Ok(slots)
 }
 
-impl Index<SlotIdx> for SystemSlots {
-    type Output = Slot;
-
-    fn index(&self, index: SlotIdx) -> &Self::Output {
-        &self.slots[index.idx]
-    }
-}
+/// Slot of a system.
+///
+/// A slot is a handle that clones share, so that boot groups and boot flows can hold
+/// the slots they refer to. Slots are equal if their names are, which are unique within
+/// a system.
+#[derive(Debug, Clone)]
+pub struct Slot(Arc<SlotData>);
 
 #[derive(Debug)]
-pub struct Slot {
+struct SlotData {
     name: String,
     kind: SlotKind,
-    config: SlotConfig,
-    active: Mutex<bool>,
+    immutable: bool,
+}
+
+impl PartialEq for Slot {
+    fn eq(&self, other: &Self) -> bool {
+        self.name() == other.name()
+    }
+}
+
+impl Eq for Slot {}
+
+impl Hash for Slot {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.name().hash(state);
+    }
 }
 
 impl Slot {
-    /// Create a new slot.
-    fn new(name: String, kind: SlotKind, config: SlotConfig) -> Self {
-        Self {
-            name,
-            kind,
-            config,
-            active: Mutex::new(false),
-        }
-    }
-
     /// Name of the slot.
     pub fn name(&self) -> &str {
-        &self.name
+        &self.0.name
     }
 
     /// Kind of the slot.
     pub fn kind(&self) -> &SlotKind {
-        &self.kind
-    }
-
-    /// Indicates whether the slot is active.
-    pub fn active(&self) -> bool {
-        *self.active.lock().unwrap()
+        &self.0.kind
     }
 
     /// Indicates whether the slot is immutable.
     pub fn is_immutable(&self) -> bool {
-        match &self.config {
-            SlotConfig::Block(config) => config.immutable.unwrap_or(false),
-            SlotConfig::File(config) => config.immutable.unwrap_or(false),
-            SlotConfig::Custom(_) => false,
-        }
+        self.0.immutable
     }
 
     /// Indicates whether the slot is available (i.e., its underlying
@@ -186,7 +163,7 @@ impl Slot {
     /// are marked optional and whose device is missing at init time are
     /// reported as unavailable.
     pub fn is_available(&self) -> bool {
-        match &self.kind {
+        match self.kind() {
             SlotKind::Block(block) => block.device.is_some(),
             SlotKind::File { .. } | SlotKind::Custom { .. } => true,
         }
@@ -196,22 +173,22 @@ impl Slot {
     /// device. Used at write sites (update / install), where an absent
     /// target must be a hard error.
     pub fn require_available_block(&self) -> CtrlResult<&BlockDevice> {
-        match &self.kind {
+        match self.kind() {
             SlotKind::Block(block) => block.device.as_ref().ok_or_else(|| {
                 whatever!(
                     "slot {:?} is not available: {} is not present",
-                    self.name,
+                    self.name(),
                     block.intended_path
                 )
             }),
-            _ => bail!("slot {:?} is not a block slot", self.name),
+            _ => bail!("slot {:?} is not a block slot", self.name()),
         }
     }
 
     /// Storage behind the slot, which several slots can share, or `None` for a custom
     /// slot.
     pub fn storage(&self) -> Option<SlotStorage> {
-        match &self.kind {
+        match self.kind() {
             SlotKind::Block(block) => block.device.as_ref().map(|device| {
                 std::fs::metadata(device.path())
                     .map(|metadata| storage_of(&metadata))
@@ -223,20 +200,6 @@ impl Slot {
             }),
             SlotKind::Custom { .. } => None,
         }
-    }
-
-    /// Mark the slot as active. No-op (with a warning) if the slot is
-    /// not currently available — absent slots cannot be the running
-    /// system.
-    pub fn mark_active(&self) {
-        if !self.is_available() {
-            warn!(
-                "refusing to mark slot {:?} active: slot is not available",
-                self.name
-            );
-            return;
-        }
-        *self.active.lock().unwrap() = true;
     }
 }
 

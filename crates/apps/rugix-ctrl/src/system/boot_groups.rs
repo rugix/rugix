@@ -1,128 +1,117 @@
 //! Boot groups, the sets of slots that boot together.
 
-use std::ops::Index;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::{self};
+use std::hash::Hash;
+use std::hash::Hasher;
+use std::sync::Arc;
 
 use indexmap::IndexMap;
 use reportify::bail;
 
-use super::slots::SlotIdx;
-use super::slots::SystemSlots;
+use super::slots::Slot;
+use super::slots::validate_names;
 use crate::error::CtrlResult;
 use crate::schema::system::BootGroupConfig;
 
-/// Unique index of a boot group of a system.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct BootGroupIdx {
-    /// Index into the boot group vector.
-    idx: usize,
-}
-
-#[derive(Debug)]
-pub struct BootGroups {
-    groups: Vec<BootGroup>,
-}
-
-impl BootGroups {
-    pub fn from_config(
-        slots: &SystemSlots,
-        config: Option<&sidex::types::Map<sidex::types::Str, BootGroupConfig>>,
-    ) -> CtrlResult<Self> {
-        let mut groups = Vec::new();
-        match config {
-            Some(config) => {
-                crate::system::slots::validate_names(
-                    "boot group",
-                    config.iter().map(|(group_name, _)| &**group_name),
-                )?;
-                for (group_name, group_config) in config.iter() {
-                    let mut map = IndexMap::new();
-                    for (alias, name) in &group_config.slots {
-                        let Some((idx, _)) = slots.find_by_name(name) else {
-                            bail!("slot {name} does not exist");
-                        };
-                        map.insert(alias.to_owned(), idx);
-                    }
-                    groups.push(BootGroup {
-                        name: group_name.to_owned().into(),
-                        slots: map
-                            .into_iter()
-                            .map(|(key, value)| (key.into(), value))
-                            .collect::<IndexMap<_, _>>(),
-                        active: AtomicBool::new(false),
-                    })
-                }
-            }
-            None => {
-                // Create Rugix default boot groups.
-                for (group_name, group_slots) in [
-                    ("a", [("boot", "boot-a"), ("system", "system-a")]),
-                    ("b", [("boot", "boot-b"), ("system", "system-b")]),
-                ] {
-                    let mut map = IndexMap::new();
-                    for (alias, name) in group_slots {
-                        let Some((idx, _)) = slots.find_by_name(name) else {
-                            bail!("slot {name} does not exist");
-                        };
-                        map.insert(alias.to_owned(), idx);
-                    }
-                    groups.push(BootGroup {
-                        name: group_name.to_owned(),
-                        slots: map,
-                        active: AtomicBool::new(false),
-                    })
-                }
-            }
+/// Resolve the boot groups of a system from its configuration, or Rugix's default
+/// groups `a` and `b` if the configuration declares none.
+pub fn boot_groups_from_config(
+    slots: &[Slot],
+    config: Option<&sidex::types::Map<sidex::types::Str, BootGroupConfig>>,
+) -> CtrlResult<Vec<BootGroup>> {
+    match config {
+        Some(config) => {
+            validate_names("boot group", config.iter().map(|(name, _)| &**name))?;
+            config
+                .iter()
+                .map(|(name, group_config)| {
+                    new_boot_group(
+                        slots,
+                        name,
+                        group_config
+                            .slots
+                            .iter()
+                            .map(|(alias, slot)| (alias.as_str(), slot.as_str())),
+                    )
+                })
+                .collect()
         }
-        Ok(Self { groups })
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = (BootGroupIdx, &BootGroup)> {
-        self.groups
-            .iter()
-            .enumerate()
-            .map(|(idx, group)| (BootGroupIdx { idx }, group))
-    }
-
-    pub fn find_by_name(&self, name: &str) -> Option<(BootGroupIdx, &BootGroup)> {
-        self.iter().find(|(_, group)| group.name == name)
+        None => [
+            ("a", [("boot", "boot-a"), ("system", "system-a")]),
+            ("b", [("boot", "boot-b"), ("system", "system-b")]),
+        ]
+        .into_iter()
+        .map(|(name, aliases)| new_boot_group(slots, name, aliases))
+        .collect(),
     }
 }
 
-impl Index<BootGroupIdx> for BootGroups {
-    type Output = BootGroup;
-
-    fn index(&self, index: BootGroupIdx) -> &Self::Output {
-        &self.groups[index.idx]
+/// Boot group with the given name and slots, each given by its alias and name.
+fn new_boot_group<'a>(
+    slots: &[Slot],
+    name: &str,
+    aliases: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> CtrlResult<BootGroup> {
+    let mut group_slots = IndexMap::new();
+    for (alias, slot_name) in aliases {
+        let Some(slot) = slots.iter().find(|slot| slot.name() == slot_name) else {
+            bail!("slot {slot_name} does not exist");
+        };
+        group_slots.insert(alias.to_owned(), slot.clone());
     }
+    Ok(BootGroup(Arc::new(BootGroupData {
+        name: name.to_owned(),
+        slots: group_slots,
+    })))
 }
+
+/// Set of slots that boot together, each under an alias such as `boot` or `system`.
+///
+/// A boot group is a handle that clones share. Boot groups are equal if their names
+/// are, which are unique within a system.
+#[derive(Debug, Clone)]
+pub struct BootGroup(Arc<BootGroupData>);
 
 #[derive(Debug)]
-pub struct BootGroup {
+struct BootGroupData {
     name: String,
-    slots: IndexMap<String, SlotIdx>,
-    active: AtomicBool,
+    slots: IndexMap<String, Slot>,
+}
+
+impl PartialEq for BootGroup {
+    fn eq(&self, other: &Self) -> bool {
+        self.name() == other.name()
+    }
+}
+
+impl Eq for BootGroup {}
+
+impl Hash for BootGroup {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.name().hash(state);
+    }
 }
 
 impl BootGroup {
+    /// Name of the boot group.
     pub fn name(&self) -> &str {
-        &self.name
+        &self.0.name
     }
 
-    pub fn slots(&self) -> impl Iterator<Item = (&str, SlotIdx)> {
-        self.slots.iter().map(|(name, idx)| (name.as_str(), *idx))
+    /// Slot with the given alias.
+    pub fn slot(&self, alias: &str) -> Option<&Slot> {
+        self.0.slots.get(alias)
     }
 
-    pub fn active(&self) -> bool {
-        self.active.load(atomic::Ordering::Acquire)
+    /// Slots of the boot group with their aliases.
+    pub fn slots(&self) -> impl Iterator<Item = (&str, &Slot)> {
+        self.0
+            .slots
+            .iter()
+            .map(|(alias, slot)| (alias.as_str(), slot))
     }
 
-    pub fn mark_active(&self) {
-        self.active.store(true, atomic::Ordering::Release);
-    }
-
-    pub fn get_slot(&self, name: &str) -> Option<SlotIdx> {
-        self.slots.get(name).cloned()
+    /// Whether the boot group contains the slot.
+    pub fn contains(&self, slot: &Slot) -> bool {
+        self.0.slots.values().any(|candidate| candidate == slot)
     }
 }

@@ -40,7 +40,6 @@ use crate::schema::config::SignatureKeyAlgorithm;
 use crate::schema::output::ComponentsCheckOutput;
 use crate::system::System;
 use crate::system::boot_groups::BootGroup;
-use crate::system::boot_groups::BootGroupIdx;
 use crate::system::deferred_reboot::set_deferred_reboot_target;
 use crate::system::process::lock_update;
 
@@ -197,7 +196,7 @@ enum TargetInstallOutput {
 /// System that an update is installed to, with its target boot group, if any.
 struct SystemTarget {
     system: System,
-    boot_group: Option<BootGroupIdx>,
+    boot_group: Option<BootGroup>,
 }
 
 impl SystemTarget {
@@ -207,25 +206,25 @@ impl SystemTarget {
         if system.needs_commit()? {
             bail!("system needs to be committed before installing an update");
         }
+        let active = system.active_boot_group();
         let boot_group = match boot_group {
             Some(group_name) => {
-                let Some((idx, _)) = system.boot_entries().find_by_name(group_name) else {
+                let Some(group) = system.boot_group(group_name) else {
                     bail!("unable to find boot group {group_name}");
                 };
-                Some(idx)
+                Some(group.clone())
             }
-            None if system.boot_entries().iter().count() > 2 => None,
+            None if system.boot_groups().len() > 2 => None,
             None => system
-                .boot_entries()
+                .boot_groups()
                 .iter()
-                .find(|(_, entry)| !entry.active())
-                .map(|(idx, _)| idx),
+                .find(|group| Some(*group) != active)
+                .cloned(),
         };
-        if let Some(idx) = boot_group {
-            let group = &system.boot_entries()[idx];
-            if group.active() {
-                bail!("selected boot group {} is active", group.name());
-            }
+        if let Some(group) = &boot_group
+            && Some(group) == active
+        {
+            bail!("selected boot group {} is active", group.name());
         }
         if boot_group.is_none()
             && let Some(mode) = reboot
@@ -236,9 +235,8 @@ impl SystemTarget {
         Ok(Self { system, boot_group })
     }
 
-    fn boot_group(&self) -> Option<(BootGroupIdx, &BootGroup)> {
-        self.boot_group
-            .map(|idx| (idx, &self.system.boot_entries()[idx]))
+    fn boot_group(&self) -> Option<&BootGroup> {
+        self.boot_group.as_ref()
     }
 }
 
@@ -292,14 +290,14 @@ fn install_bundle(
                 // Only a client with a verified bundle can hold the update lock.
                 let update_lock = lock_update()?;
                 let target = SystemTarget::resolve(boot_group.as_deref(), *reboot)?;
-                if let Some((_, group)) = target.boot_group() {
+                if let Some(group) = target.boot_group() {
                     info!("installing update to boot group {:?}", group.name());
                 }
                 let default_reboot = system::install_payloads(
                     &target.system,
                     config,
                     bundle_reader,
-                    target.boot_group().as_ref(),
+                    target.boot_group(),
                     &options,
                     *keep_overlay,
                     events,
@@ -335,33 +333,32 @@ fn install_bundle(
             }
             match reboot.unwrap_or(default_reboot) {
                 SystemRebootMode::Yes => {
-                    let (entry_idx, boot_group) = require_update_target(boot_group, "reboot")?;
+                    let boot_group = require_update_target(boot_group, "reboot")?;
                     info!(
                         "instructing boot flow to try booting into {:?}",
                         boot_group.name()
                     );
                     system
                         .boot_flow()
-                        .set_try_next(system, entry_idx)
+                        .set_try_next(boot_group)
                         .whatever("unable to set next boot group")?;
                     info!("rebooting");
                     system.reboot()?;
                 }
                 SystemRebootMode::No => {}
                 SystemRebootMode::Set => {
-                    let (entry_idx, boot_group) =
-                        require_update_target(boot_group, "boot selection")?;
+                    let boot_group = require_update_target(boot_group, "boot selection")?;
                     info!(
                         "instructing boot flow to try booting into {:?}",
                         boot_group.name()
                     );
                     system
                         .boot_flow()
-                        .set_try_next(system, entry_idx)
+                        .set_try_next(boot_group)
                         .whatever("unable to set next boot group")?;
                 }
                 SystemRebootMode::Deferred => {
-                    let (_, target) = require_update_target(boot_group, "deferred reboot")?;
+                    let target = require_update_target(boot_group, "deferred reboot")?;
                     set_deferred_reboot_target(target.name())?;
                 }
             }

@@ -1,7 +1,6 @@
 //! RAUC-compatible boot flows.
 
 use hashbrown::HashMap;
-use reportify::ResultExt;
 use reportify::bail;
 use sidex::types::Str;
 
@@ -11,51 +10,56 @@ use crate::schema::system::RaucBootFlowConfig;
 use crate::system::boot_flows::BootFlow;
 use crate::system::boot_flows::BootFlowCapabilities;
 use crate::system::boot_flows::BootFlowResult;
-use crate::system::boot_groups::BootGroupIdx;
-use crate::system::boot_groups::BootGroups;
+use crate::system::boot_groups::BootGroup;
 
-#[derive(Debug, Clone)]
-struct RaucBootGroup {
-    idx: BootGroupIdx,
-    name: String,
-}
-
+/// The boot groups of a RAUC boot flow, each with the name RAUC knows it by.
 #[derive(Debug)]
 struct RaucBootFlow {
-    groups: HashMap<BootGroupIdx, RaucBootGroup>,
+    groups: Vec<(BootGroup, String)>,
+}
+
+impl RaucBootFlow {
+    /// RAUC name of the given boot group.
+    fn rauc_name(&self, group: &BootGroup) -> BootFlowResult<&str> {
+        match self.groups.iter().find(|(candidate, _)| candidate == group) {
+            Some((_, name)) => Ok(name),
+            None => bail!("invalid boot group"),
+        }
+    }
+
+    /// Boot group with the given RAUC name.
+    fn boot_group(&self, rauc_name: &str) -> Option<&BootGroup> {
+        self.groups
+            .iter()
+            .find(|(_, name)| name == rauc_name)
+            .map(|(group, _)| group)
+    }
+
+    fn rauc_names(&self) -> Vec<&str> {
+        self.groups.iter().map(|(_, name)| name.as_str()).collect()
+    }
 }
 
 fn rauc_boot_flow(
-    boot_entries: &BootGroups,
+    boot_groups: &[BootGroup],
     config: &RaucBootFlowConfig,
 ) -> BootFlowResult<RaucBootFlow> {
-    let boot_entries = boot_entries.iter().collect::<Vec<_>>();
-    if boot_entries.len() < 2 {
+    if boot_groups.len() < 2 {
         bail!("at least two boot groups are required");
     }
-
     let group_names = match &config.group_names {
         Some(group_names) => group_names.clone(),
-        None => boot_entries
+        None => boot_groups
             .iter()
-            .map(|(_, group)| Str::from(group.name().to_uppercase()))
+            .map(|group| Str::from(group.name().to_uppercase()))
             .collect(),
     };
-    validate_group_names(&group_names, boot_entries.len())?;
-
-    let groups = boot_entries
+    validate_group_names(&group_names, boot_groups.len())?;
+    let groups = boot_groups
         .iter()
-        .enumerate()
-        .map(|(no, (idx, _))| {
-            (
-                *idx,
-                RaucBootGroup {
-                    idx: *idx,
-                    name: group_names[no].clone().into(),
-                },
-            )
-        })
-        .collect::<HashMap<_, _>>();
+        .cloned()
+        .zip(group_names.into_iter().map(String::from))
+        .collect();
     Ok(RaucBootFlow { groups })
 }
 
@@ -128,8 +132,8 @@ pub struct RaucUboot {
 }
 
 impl RaucUboot {
-    pub fn new(boot_entries: &BootGroups, config: &RaucBootFlowConfig) -> BootFlowResult<Self> {
-        let inner = rauc_boot_flow(boot_entries, config)?;
+    pub fn new(boot_groups: &[BootGroup], config: &RaucBootFlowConfig) -> BootFlowResult<Self> {
+        let inner = rauc_boot_flow(boot_groups, config)?;
         Ok(Self { inner })
     }
 }
@@ -145,105 +149,58 @@ impl BootFlow for RaucUboot {
         }
     }
 
-    fn set_try_next(
-        &self,
-        system: &crate::system::System,
-        group: BootGroupIdx,
-    ) -> super::BootFlowResult<()> {
-        if group != self.get_default(system)? {
+    fn default_boot_group(&self) -> BootFlowResult<BootGroup> {
+        let boot_env = load_vars()?;
+        let boot_order = boot_order(&boot_env)?;
+        uboot_default_group(boot_order, &boot_env, &self.inner.rauc_names())
+            .and_then(|name| self.inner.boot_group(name))
+            .cloned()
+            .ok_or_else(|| reportify::whatever!("unable to determine the default boot group"))
+    }
+
+    fn set_try_next(&self, group: &BootGroup) -> BootFlowResult<()> {
+        if *group != self.default_boot_group()? {
+            let rauc_name = self.inner.rauc_name(group)?;
             let boot_env = load_vars()?;
-            let Some(rauc_group) = self.inner.groups.get(&group) else {
-                bail!("invalid boot group");
-            };
-            let Some(boot_order) = boot_env.get("BOOT_ORDER").map(|v| v.trim()) else {
-                bail!("unable to determine the boot order");
-            };
+            let boot_order = boot_env_order(&boot_env)?;
             let mut env = HashMap::new();
             // Allow booting into the selected slot once.
-            env.insert(format!("BOOT_{}_LEFT", rauc_group.name), "1".to_owned());
+            env.insert(format!("BOOT_{rauc_name}_LEFT"), "1".to_owned());
             env.insert(
                 "BOOT_ORDER".to_owned(),
-                prioritize_boot_group(boot_order, &rauc_group.name),
+                prioritize_boot_group(boot_order, rauc_name),
             );
             set_vars(&env)?;
         }
         Ok(())
     }
 
-    fn get_default(&self, _: &crate::system::System) -> super::BootFlowResult<BootGroupIdx> {
+    fn commit(&self, active: &BootGroup) -> BootFlowResult<()> {
+        let rauc_name = self.inner.rauc_name(active)?;
         let boot_env = load_vars()?;
-        let Some(boot_order) = boot_env
-            .get("BOOT_ORDER")
-            .map(|v| v.trim())
-            .map(|v| v.split_whitespace().collect::<Vec<_>>())
-        else {
-            bail!("unable to determine the boot order");
-        };
-        let configured_names = self
-            .inner
-            .groups
-            .values()
-            .map(|group| group.name.as_str())
-            .collect::<Vec<_>>();
-        if let Some(group) = uboot_default_group(boot_order, &boot_env, &configured_names)
-            && let Some(group) = self
-                .inner
-                .groups
-                .values()
-                .find(|candidate| candidate.name == group)
-        {
-            return Ok(group.idx);
-        }
-        bail!("unable to determine the default boot group");
-    }
-
-    fn commit(&self, system: &crate::system::System) -> super::BootFlowResult<()> {
-        let boot_env = load_vars()?;
-        let group = system
-            .require_active_boot_entry()
-            .whatever("unable to commit RAUC U-Boot flow")?;
-        let Some(rauc_group) = self.inner.groups.get(&group) else {
-            bail!("invalid boot group");
-        };
-        let Some(boot_order) = boot_env.get("BOOT_ORDER").map(|v| v.trim()) else {
-            bail!("unable to determine the boot order");
-        };
+        let boot_order = boot_env_order(&boot_env)?;
         let mut env = HashMap::new();
-        // Allow booting into the selected slot once.
-        env.insert(format!("BOOT_{}_LEFT", rauc_group.name), "3".to_owned());
+        env.insert(format!("BOOT_{rauc_name}_LEFT"), "3".to_owned());
         env.insert(
             "BOOT_ORDER".to_owned(),
-            prioritize_boot_group(boot_order, &rauc_group.name),
+            prioritize_boot_group(boot_order, rauc_name),
         );
-        set_vars(&env)?;
-        Ok(())
+        set_vars(&env)
     }
 
-    fn mark_good(&self, _: &crate::system::System, group: BootGroupIdx) -> BootFlowResult<()> {
+    fn mark_good(&self, group: &BootGroup) -> BootFlowResult<()> {
+        let rauc_name = self.inner.rauc_name(group)?;
         let mut env = HashMap::new();
-        let Some(rauc_group) = self.inner.groups.get(&group) else {
-            bail!("invalid boot group");
-        };
-        env.insert(format!("BOOT_{}_LEFT", rauc_group.name), "3".to_owned());
-        set_vars(&env)?;
-        Ok(())
+        env.insert(format!("BOOT_{rauc_name}_LEFT"), "3".to_owned());
+        set_vars(&env)
     }
 
-    fn mark_bad(&self, system: &crate::system::System, group: BootGroupIdx) -> BootFlowResult<()> {
+    fn mark_bad(&self, group: &BootGroup, active: Option<&BootGroup>) -> BootFlowResult<()> {
+        require_inactive(group, active)?;
+        let rauc_name = self.inner.rauc_name(group)?;
         let mut env = HashMap::new();
-        if group
-            == system
-                .require_active_boot_entry()
-                .whatever("unable to mark RAUC U-Boot group as bad")?
-        {
-            bail!("cannot mark the active boot group as bad");
-        }
-        let Some(rauc_group) = self.inner.groups.get(&group) else {
-            bail!("invalid boot group");
-        };
-        env.insert(format!("BOOT_{}_LEFT", rauc_group.name), "0".to_owned());
-        set_vars(&env)?;
-        Ok(())
+        env.insert(format!("BOOT_{rauc_name}_LEFT"), "0".to_owned());
+        set_vars(&env)
     }
 }
 
@@ -253,8 +210,8 @@ pub struct RaucGrub {
 }
 
 impl RaucGrub {
-    pub fn new(boot_entries: &BootGroups, config: &RaucBootFlowConfig) -> BootFlowResult<Self> {
-        let inner = rauc_boot_flow(boot_entries, config)?;
+    pub fn new(boot_groups: &[BootGroup], config: &RaucBootFlowConfig) -> BootFlowResult<Self> {
+        let inner = rauc_boot_flow(boot_groups, config)?;
         Ok(Self { inner })
     }
 }
@@ -270,108 +227,84 @@ impl BootFlow for RaucGrub {
         }
     }
 
-    fn set_try_next(
-        &self,
-        system: &crate::system::System,
-        group: BootGroupIdx,
-    ) -> super::BootFlowResult<()> {
-        if group != self.get_default(system)? {
+    fn default_boot_group(&self) -> BootFlowResult<BootGroup> {
+        let boot_env = load_vars()?;
+        let boot_order = boot_order(&boot_env)?;
+        grub_default_group(boot_order, &boot_env, &self.inner.rauc_names())
+            .and_then(|name| self.inner.boot_group(name))
+            .cloned()
+            .ok_or_else(|| reportify::whatever!("unable to determine the default boot group"))
+    }
+
+    fn set_try_next(&self, group: &BootGroup) -> BootFlowResult<()> {
+        if *group != self.default_boot_group()? {
+            let rauc_name = self.inner.rauc_name(group)?;
             let boot_env = load_vars()?;
-            let Some(rauc_group) = self.inner.groups.get(&group) else {
-                bail!("invalid boot group");
-            };
-            let Some(boot_order) = boot_env.get("BOOT_ORDER").map(|v| v.trim()) else {
-                bail!("unable to determine the boot order");
-            };
+            let boot_order = boot_env_order(&boot_env)?;
             let mut env = HashMap::new();
-            env.insert(format!("{}_OK", rauc_group.name), "1".to_owned());
-            env.insert(format!("{}_TRY", rauc_group.name), "0".to_owned());
+            env.insert(format!("{rauc_name}_OK"), "1".to_owned());
+            env.insert(format!("{rauc_name}_TRY"), "0".to_owned());
             env.insert(
                 "BOOT_ORDER".to_owned(),
-                prioritize_boot_group(boot_order, &rauc_group.name),
+                prioritize_boot_group(boot_order, rauc_name),
             );
             set_vars(&env)?;
         }
         Ok(())
     }
 
-    fn get_default(&self, _: &crate::system::System) -> super::BootFlowResult<BootGroupIdx> {
+    fn commit(&self, active: &BootGroup) -> BootFlowResult<()> {
+        let rauc_name = self.inner.rauc_name(active)?;
         let boot_env = load_vars()?;
-        let Some(boot_order) = boot_env
-            .get("BOOT_ORDER")
-            .map(|v| v.trim())
-            .map(|v| v.split_whitespace().collect::<Vec<_>>())
-        else {
-            bail!("unable to determine the boot order");
-        };
-        let configured_names = self
-            .inner
-            .groups
-            .values()
-            .map(|group| group.name.as_str())
-            .collect::<Vec<_>>();
-        if let Some(group) = grub_default_group(boot_order, &boot_env, &configured_names)
-            && let Some(group) = self
-                .inner
-                .groups
-                .values()
-                .find(|candidate| candidate.name == group)
-        {
-            return Ok(group.idx);
-        }
-        bail!("unable to determine the default boot group");
-    }
-
-    fn commit(&self, system: &crate::system::System) -> super::BootFlowResult<()> {
-        let boot_env = load_vars()?;
-        let group = system
-            .require_active_boot_entry()
-            .whatever("unable to commit RAUC GRUB flow")?;
-        let Some(rauc_group) = self.inner.groups.get(&group) else {
-            bail!("invalid boot group");
-        };
-        let Some(boot_order) = boot_env.get("BOOT_ORDER").map(|v| v.trim()) else {
-            bail!("unable to determine the boot order");
-        };
+        let boot_order = boot_env_order(&boot_env)?;
         let mut env = HashMap::new();
-        // Allow booting into the selected slot once.
-        env.insert(format!("{}_OK", rauc_group.name), "1".to_owned());
-        env.insert(format!("{}_TRY", rauc_group.name), "0".to_owned());
+        env.insert(format!("{rauc_name}_OK"), "1".to_owned());
+        env.insert(format!("{rauc_name}_TRY"), "0".to_owned());
         env.insert(
             "BOOT_ORDER".to_owned(),
-            prioritize_boot_group(boot_order, &rauc_group.name),
+            prioritize_boot_group(boot_order, rauc_name),
         );
-        set_vars(&env)?;
-        Ok(())
+        set_vars(&env)
     }
 
-    fn mark_good(&self, _: &crate::system::System, group: BootGroupIdx) -> BootFlowResult<()> {
+    fn mark_good(&self, group: &BootGroup) -> BootFlowResult<()> {
+        let rauc_name = self.inner.rauc_name(group)?;
         let mut env = HashMap::new();
-        let Some(rauc_group) = self.inner.groups.get(&group) else {
-            bail!("invalid boot group");
-        };
-        env.insert(format!("{}_OK", rauc_group.name), "1".to_owned());
-        env.insert(format!("{}_TRY", rauc_group.name), "0".to_owned());
-        set_vars(&env)?;
-        Ok(())
+        env.insert(format!("{rauc_name}_OK"), "1".to_owned());
+        env.insert(format!("{rauc_name}_TRY"), "0".to_owned());
+        set_vars(&env)
     }
 
-    fn mark_bad(&self, system: &crate::system::System, group: BootGroupIdx) -> BootFlowResult<()> {
+    fn mark_bad(&self, group: &BootGroup, active: Option<&BootGroup>) -> BootFlowResult<()> {
+        require_inactive(group, active)?;
+        let rauc_name = self.inner.rauc_name(group)?;
         let mut env = HashMap::new();
-        if group
-            == system
-                .require_active_boot_entry()
-                .whatever("unable to mark RAUC GRUB group as bad")?
-        {
-            bail!("cannot mark the active boot group as bad");
-        }
-        let Some(rauc_group) = self.inner.groups.get(&group) else {
-            bail!("invalid boot group");
-        };
-        env.insert(format!("{}_OK", rauc_group.name), "0".to_owned());
-        env.insert(format!("{}_TRY", rauc_group.name), "0".to_owned());
-        set_vars(&env)?;
-        Ok(())
+        env.insert(format!("{rauc_name}_OK"), "0".to_owned());
+        env.insert(format!("{rauc_name}_TRY"), "0".to_owned());
+        set_vars(&env)
+    }
+}
+
+/// RAUC's `BOOT_ORDER`, as written.
+fn boot_env_order(boot_env: &HashMap<String, String>) -> BootFlowResult<&str> {
+    match boot_env.get("BOOT_ORDER") {
+        Some(boot_order) => Ok(boot_order.trim()),
+        None => bail!("unable to determine the boot order"),
+    }
+}
+
+/// The boot groups in RAUC's `BOOT_ORDER`.
+fn boot_order(boot_env: &HashMap<String, String>) -> BootFlowResult<Vec<&str>> {
+    Ok(boot_env_order(boot_env)?.split_whitespace().collect())
+}
+
+/// Fail if `group` is the active boot group or the active group is unknown, which must
+/// not be marked as bad.
+fn require_inactive(group: &BootGroup, active: Option<&BootGroup>) -> BootFlowResult<()> {
+    match active {
+        None => bail!("unable to determine the active boot group"),
+        Some(active) if active == group => bail!("cannot mark the active boot group as bad"),
+        Some(_) => Ok(()),
     }
 }
 

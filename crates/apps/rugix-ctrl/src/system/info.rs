@@ -5,7 +5,6 @@
 
 use std::path::Path;
 
-use reportify::ResultExt;
 use rugix_disk::blkdev::find_block_device;
 use tracing::error;
 
@@ -27,7 +26,7 @@ pub fn state_from_system(system: &System) -> CtrlResult<SystemInfoOutput> {
     let slots = system
         .slots()
         .iter()
-        .map(|(_, slot)| {
+        .map(|slot| {
             let slot_state = match payload_db::get_stored_state(slot.name()) {
                 Ok(state) => state,
                 Err(error) => {
@@ -38,7 +37,7 @@ pub fn state_from_system(system: &System) -> CtrlResult<SystemInfoOutput> {
             (
                 slot.name().to_owned(),
                 SlotInfoOutput {
-                    active: Some(slot.active()),
+                    active: Some(system.is_active(slot)),
                     hashes: slot_state.as_ref().map(|s| {
                         s.hashes
                             .iter()
@@ -58,17 +57,13 @@ pub fn state_from_system(system: &System) -> CtrlResult<SystemInfoOutput> {
         .collect();
     let boot = if system.has_boot_flow() {
         let active_boot_group = system
-            .active_boot_entry()
-            .map(|idx| system.boot_entries()[idx].name().to_owned());
-        let default = system
-            .boot_flow()
-            .get_default(system)
-            .whatever("unable to determine default boot group")?;
-        let default_boot_group = Some(system.boot_entries()[default].name().to_owned());
+            .active_boot_group()
+            .map(|group| group.name().to_owned());
+        let default_boot_group = Some(system.default_boot_group()?.name().to_owned());
         let boot_groups = system
-            .boot_entries()
+            .boot_groups()
             .iter()
-            .map(|(_, group)| (group.name().to_owned(), BootGroupInfoOutput {}))
+            .map(|group| (group.name().to_owned(), BootGroupInfoOutput {}))
             .map(|(key, value)| (key.into(), value))
             .collect();
         Some(BootInfoOutput {
