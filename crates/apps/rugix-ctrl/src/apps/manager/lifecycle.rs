@@ -8,6 +8,7 @@ use tracing::warn;
 use super::AppDeployment;
 use super::AppLock;
 use super::AppManager;
+use super::state_deployments;
 use super::validate_app_name;
 use crate::apps::AppsResult;
 use crate::apps::manifest;
@@ -105,6 +106,7 @@ impl AppManager {
                 // was none, or if that also fails, try the generation that originally failed. The
                 // underlying issue may have been transient.
                 info!(app = %app_name, from, to, %message, "recovering from error state");
+                let recorded = state_deployments(&failed_state);
                 let targets = from
                     .map(|generation| AppDeployment::new(generation, from_configuration_revision))
                     .into_iter()
@@ -117,6 +119,15 @@ impl AppManager {
                             app = app_name,
                             target = target.generation,
                             "skipping recovery target, it conflicts with other components"
+                        );
+                        continue;
+                    }
+                    if let Err(error) = self.deactivate_not_taken_over(app_name, &recorded, target)
+                    {
+                        warn!(
+                            app = app_name,
+                            target = target.generation,
+                            "skipping recovery target, another generation could not be stopped: {error:?}"
                         );
                         continue;
                     }
@@ -196,7 +207,9 @@ impl AppManager {
     /// at all. Use [`Self::prepare_configuration`] to resolve the revision for a new
     /// activation.
     ///
-    /// If another generation is currently active it is deactivated first.
+    /// If another generation is currently active it is deactivated first. In the `error`
+    /// state, both generations of the failed transition are deactivated first. Other
+    /// transitions must be recovered first.
     ///
     /// If activation fails, the previous generation is automatically rolled back.
     ///
@@ -209,8 +222,48 @@ impl AppManager {
         }
 
         self.resolve_configuration(app_name, target)?;
-        let from = self.current_deployment(app_name)?;
+        let from = match self.read_state(app_name)? {
+            AppState::Inactive => None,
+            AppState::Active(state) => Some(AppDeployment::new(
+                state.generation,
+                state.configuration_revision,
+            )),
+            state @ AppState::Error(_) => {
+                self.deactivate_recorded(app_name, &state)?;
+                None
+            }
+            AppState::Switching(_) | AppState::Starting(_) | AppState::Stopping(_) => {
+                // Replacing the state would forget deployments whose workloads may run.
+                reportify::bail!(
+                    "app {app_name} has an interrupted transition, run `rugix-ctrl apps recover` first"
+                );
+            }
+        };
         self.do_switch(app_name, from, Some(target), false)
+    }
+
+    /// Deactivate every deployment that `state` records and, once all are deactivated,
+    /// record the app as inactive.
+    ///
+    /// An interrupted or failed transition may have left the workload of either
+    /// deployment running, so all are deactivated even if one fails. If any fails,
+    /// the state keeps recording them, so that the deactivation can be retried.
+    pub(crate) fn deactivate_recorded(&self, app_name: &str, state: &AppState) -> AppsResult<()> {
+        let mut failure = None;
+        for deployment in state_deployments(state) {
+            if let Err(error) = self.run_deactivate(app_name, deployment, true) {
+                warn!(
+                    app = app_name,
+                    generation = deployment.generation,
+                    "unable to deactivate generation: {error:?}"
+                );
+                failure.get_or_insert(error);
+            }
+        }
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        self.write_state(app_name, &AppState::Inactive)
     }
 
     /// Deactivate the current generation.
@@ -251,16 +304,19 @@ impl AppManager {
         if let Some(from_deployment) = from
             && let Err(e) = self.run_deactivate(app_name, from_deployment, recovery)
         {
-            if to.is_some() {
-                // We're switching to a new generation. Press on despite the deactivation
-                // failure so we don't leave nothing running.
+            // Orchestrators address the workload by app, so activating a generation with the
+            // same orchestrator takes over a workload whose deactivation failed. This keeps
+            // updates from being blocked by a broken deactivation. Otherwise, the state keeps
+            // recording `from` until it is deactivated.
+            if let Some(to_deployment) = to
+                && self.same_orchestrator(app_name, from_deployment, to_deployment)
+            {
                 warn!(
                     app = app_name,
                     generation = from_deployment.generation,
-                    "deactivation of old generation failed, continuing with activation: {e:?}"
+                    "deactivation of old generation failed, activation takes over: {e:?}"
                 );
             } else {
-                // Pure deactivation with no target. Propagate the error.
                 return Err(e);
             }
         }
@@ -288,6 +344,25 @@ impl AppManager {
                     generation = to_deployment.generation,
                     "failed to clean up after failed activation: {cleanup_err:?}"
                 );
+                // Rolling back takes over the residual workload only with the same
+                // orchestrator. Otherwise, the error state keeps recording both.
+                if let Some(previous) = from
+                    && !self.same_orchestrator(app_name, previous, to_deployment)
+                {
+                    self.write_state(
+                        app_name,
+                        &AppState::Error(
+                            AppStateError::new(
+                                to_deployment.generation,
+                                format!("activation failed and its cleanup also failed: {err:?}"),
+                            )
+                            .with_from(Some(previous.generation))
+                            .with_from_configuration_revision(previous.configuration_revision)
+                            .with_to_configuration_revision(to_deployment.configuration_revision),
+                        ),
+                    )?;
+                    return Err(err);
+                }
             }
             // Attempt rollback to the previous generation.
             if let Some(previous) = from {
@@ -355,6 +430,41 @@ impl AppManager {
         Ok(())
     }
 
+    /// Deactivate the deployments among `recorded` whose workloads activating `target`
+    /// would not take over, which are those with another orchestrator.
+    ///
+    /// Stops at the first failure, so that the caller keeps recording all of them.
+    fn deactivate_not_taken_over(
+        &self,
+        app_name: &str,
+        recorded: &[AppDeployment],
+        target: AppDeployment,
+    ) -> AppsResult<()> {
+        for other in recorded {
+            if *other != target && !self.same_orchestrator(app_name, *other, target) {
+                self.run_deactivate(app_name, *other, true)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether two deployments of an app use the same orchestrator, which is unknown
+    /// unless both manifests can be read.
+    fn same_orchestrator(
+        &self,
+        app_name: &str,
+        first: AppDeployment,
+        second: AppDeployment,
+    ) -> bool {
+        match (
+            self.read_orchestrator(app_name, first.generation),
+            self.read_orchestrator(app_name, second.generation),
+        ) {
+            (Ok(first), Ok(second)) => first == second,
+            _ => false,
+        }
+    }
+
     /// Run the orchestrator's activate operation.
     fn run_activate(
         &self,
@@ -387,7 +497,7 @@ impl AppManager {
             .activate(&ctx)
             .whatever("orchestrator activation failed")?;
 
-        Self::mark_activated(&gen_dir, deployment.configuration_revision)?;
+        self.mark_activated(app_name, &gen_dir, deployment.configuration_revision)?;
 
         self.write_configuration_revision(app_name, deployment.configuration_revision)?;
         self.write_active_state(app_name, deployment)?;
@@ -579,11 +689,12 @@ impl AppManager {
             reportify::bail!("no current generation to rollback from");
         };
         let generations = self.list_generations(app_name)?;
-        let Some(previous) = generations.iter().rev().find(|generation| {
-            generation.meta.number < current
-                && generation.meta.last_activated.is_some()
-                && generation.complete
-        }) else {
+        let Some(previous) = generations
+            .iter()
+            .filter(|generation| generation.meta.number != current && generation.complete)
+            .max_by_key(|generation| generation.activation_order)
+            .filter(|generation| generation.activation_order.is_some())
+        else {
             reportify::bail!("no previous complete activated generation to rollback to");
         };
         Ok(AppDeployment::new(
@@ -592,8 +703,8 @@ impl AppManager {
         ))
     }
 
-    /// Rollback: deactivate the current generation and activate the most recent
-    /// previous generation that was successfully activated before.
+    /// Rollback: deactivate the current generation and activate the complete generation
+    /// that was activated most recently before it, which need not have a lower number.
     pub fn rollback(&self, lock: &AppLock) -> AppsResult<()> {
         let app_name = lock.app();
         let Some(current) = self.current_deployment(app_name)? else {

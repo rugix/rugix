@@ -578,7 +578,13 @@ fn app_update_and_rollback_use_their_expected_configuration_revisions() {
     setup_generation(&manager, "example", 2, "#!/bin/sh\nexit 0\n");
     write_configuration(&manager, "example", 1, r#"{"revision":1}"#);
     write_configuration(&manager, "example", 2, r#"{"revision":2}"#);
-    AppManager::mark_activated(&manager.generation_dir("example", 1).unwrap(), Some(1)).unwrap();
+    manager
+        .mark_activated(
+            "example",
+            &manager.generation_dir("example", 1).unwrap(),
+            Some(1),
+        )
+        .unwrap();
     manager
         .write_configuration_revision("example", Some(2))
         .unwrap();
@@ -879,11 +885,13 @@ fn garbage_collection_preserves_current_and_recent_rollback_generation() {
         setup_generation(&manager, "example", generation, "#!/bin/sh\nexit 0\n");
     }
     for generation in 1..=3 {
-        AppManager::mark_activated(
-            &manager.generation_dir("example", generation).unwrap(),
-            None,
-        )
-        .unwrap();
+        manager
+            .mark_activated(
+                "example",
+                &manager.generation_dir("example", generation).unwrap(),
+                None,
+            )
+            .unwrap();
     }
     manager
         .write_state("example", &AppState::Active(AppStateActive::new(3)))
@@ -930,11 +938,13 @@ fn garbage_collection_keeps_staged_generations_until_superseded() {
     )
     .unwrap();
     for generation in [1, 3] {
-        AppManager::mark_activated(
-            &manager.generation_dir("example", generation).unwrap(),
-            None,
-        )
-        .unwrap();
+        manager
+            .mark_activated(
+                "example",
+                &manager.generation_dir("example", generation).unwrap(),
+                None,
+            )
+            .unwrap();
     }
     manager
         .write_state("example", &AppState::Active(AppStateActive::new(3)))
@@ -944,7 +954,13 @@ fn garbage_collection_keeps_staged_generations_until_superseded() {
     assert_eq!(manager.gc(&lock, 0).unwrap(), vec![1, 2, 5]);
     assert!(manager.generation_dir("example", 4).unwrap().exists());
 
-    AppManager::mark_activated(&manager.generation_dir("example", 4).unwrap(), None).unwrap();
+    manager
+        .mark_activated(
+            "example",
+            &manager.generation_dir("example", 4).unwrap(),
+            None,
+        )
+        .unwrap();
     manager
         .write_state("example", &AppState::Active(AppStateActive::new(4)))
         .unwrap();
@@ -977,11 +993,13 @@ fn garbage_collection_releases_stored_files_of_removed_generations() {
     .with_locks_dir(tempdir.path().join("app-locks"));
     for generation in 1..=3 {
         setup_generation(&manager, "example", generation, "#!/bin/sh\nexit 0\n");
-        AppManager::mark_activated(
-            &manager.generation_dir("example", generation).unwrap(),
-            None,
-        )
-        .unwrap();
+        manager
+            .mark_activated(
+                "example",
+                &manager.generation_dir("example", generation).unwrap(),
+                None,
+            )
+            .unwrap();
     }
     manager
         .write_state("example", &AppState::Active(AppStateActive::new(3)))
@@ -1044,11 +1062,13 @@ fn garbage_collection_preserves_only_configuration_revisions_needed_for_rollback
         setup_generation(&manager, "example", generation, "#!/bin/sh\nexit 0\n");
     }
     for (generation, revision) in [(1, 1), (2, 2)] {
-        AppManager::mark_activated(
-            &manager.generation_dir("example", generation).unwrap(),
-            Some(revision),
-        )
-        .unwrap();
+        manager
+            .mark_activated(
+                "example",
+                &manager.generation_dir("example", generation).unwrap(),
+                Some(revision),
+            )
+            .unwrap();
     }
     let configurations_dir = manager.configurations_dir("example");
     std::fs::create_dir_all(&configurations_dir).unwrap();
@@ -1121,7 +1141,9 @@ fn garbage_collection_preserves_recovery_deployments() {
                 &format!(r#"{{"revision":{generation}}}"#),
             );
         }
-        AppManager::mark_activated(&manager.generation_dir(app, 1).unwrap(), Some(1)).unwrap();
+        manager
+            .mark_activated(app, &manager.generation_dir(app, 1).unwrap(), Some(1))
+            .unwrap();
         manager.write_configuration_revision(app, Some(1)).unwrap();
         manager.write_state(app, &state).unwrap();
 
@@ -1264,4 +1286,181 @@ fn recovery_stops_rejected_switch_targets_before_rolling_back() {
         manager.read_state("example").unwrap(),
         AppState::Active(state) if state.generation == 1
     ));
+}
+
+fn test_manager(tempdir: &tempfile::TempDir) -> AppManager {
+    AppManager::new(
+        tempdir.path().join("apps"),
+        Store::new(tempdir.path().join("store")),
+        AppsConfig::new(),
+    )
+    .with_locks_dir(tempdir.path().join("app-locks"))
+}
+
+/// Verifies that rollback and garbage collection follow the order of activations rather
+/// than generation numbers.
+#[test]
+fn rollback_and_gc_follow_activation_history() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = test_manager(&tempdir);
+    for generation in 1..=3 {
+        setup_generation(&manager, "example", generation, "#!/bin/sh\nexit 0\n");
+    }
+    let lock = manager.lock_app("example").unwrap();
+    for generation in [2, 1, 3] {
+        activate(&manager, &lock, generation).unwrap();
+    }
+    // Generation 1 ran right before generation 3.
+    assert_eq!(manager.rollback_target_generation("example").unwrap(), 1);
+    assert_eq!(manager.gc(&lock, 1).unwrap(), vec![2]);
+}
+
+/// Verifies that activation does not replace a state that records deployments whose
+/// workloads may run.
+#[test]
+fn activation_keeps_unresolved_deployments_recorded() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = test_manager(&tempdir);
+    setup_generation(
+        &manager,
+        "example",
+        1,
+        "#!/bin/sh\n[ \"$1\" = deactivate ] && [ -e \"$RUGIX_APP_DIR/fail\" ] && exit 1\nexit 0\n",
+    );
+    setup_generation(&manager, "example", 2, "#!/bin/sh\nexit 0\n");
+    let lock = manager.lock_app("example").unwrap();
+
+    let switching = AppState::Switching(AppStateSwitching::new().with_from(Some(1)));
+    manager.write_state("example", &switching).unwrap();
+    assert!(activate(&manager, &lock, 2).is_err());
+    assert!(matches!(
+        manager.read_state("example").unwrap(),
+        AppState::Switching(_)
+    ));
+
+    // In the error state, both deployments are deactivated before the activation.
+    let error = AppState::Error(AppStateError::new(2, "failed").with_from(Some(1)));
+    manager.write_state("example", &error).unwrap();
+    std::fs::write(manager.app_dir("example").join("fail"), "").unwrap();
+    assert!(activate(&manager, &lock, 2).is_err());
+    assert!(matches!(
+        manager.read_state("example").unwrap(),
+        AppState::Error(_)
+    ));
+    std::fs::remove_file(manager.app_dir("example").join("fail")).unwrap();
+    activate(&manager, &lock, 2).unwrap();
+    assert!(matches!(
+        manager.read_state("example").unwrap(),
+        AppState::Active(state) if state.generation == 2
+    ));
+}
+
+/// Verifies that garbage collection keeps generations whose metadata cannot be read.
+#[test]
+fn gc_keeps_generations_with_unreadable_metadata() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = test_manager(&tempdir);
+    for generation in 1..=2 {
+        setup_generation(&manager, "example", generation, "#!/bin/sh\nexit 0\n");
+    }
+    let lock = manager.lock_app("example").unwrap();
+    activate(&manager, &lock, 2).unwrap();
+    let metadata = manager
+        .generation_dir("example", 1)
+        .unwrap()
+        .join(".rugix/generation.json");
+    std::fs::write(&metadata, "not json").unwrap();
+    assert!(manager.gc(&lock, 0).unwrap().is_empty());
+    assert!(metadata.exists());
+}
+
+/// Verifies that activations by an earlier Rugix Ctrl, which records no activation
+/// sequence, keep their place after a downgrade and an upgrade.
+#[test]
+fn activations_without_sequence_keep_their_order() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = test_manager(&tempdir);
+    for generation in 1..=4 {
+        setup_generation(&manager, "example", generation, "#!/bin/sh\nexit 0\n");
+    }
+    let lock = manager.lock_app("example").unwrap();
+    activate(&manager, &lock, 1).unwrap();
+
+    // An earlier Rugix Ctrl activates generations 2 and 3 without a sequence.
+    for generation in [2, 3] {
+        let metadata = manager
+            .generation_dir("example", generation)
+            .unwrap()
+            .join(".rugix/generation.json");
+        let mut meta: AppGeneration =
+            serde_json::from_str(&std::fs::read_to_string(&metadata).unwrap()).unwrap();
+        meta.last_activated = Some(jiff::Timestamp::now().to_string().into());
+        std::fs::write(&metadata, serde_json::to_string(&meta).unwrap()).unwrap();
+        manager
+            .write_state(
+                "example",
+                &AppState::Active(AppStateActive::new(generation)),
+            )
+            .unwrap();
+    }
+    assert_eq!(manager.rollback_target_generation("example").unwrap(), 2);
+
+    activate(&manager, &lock, 4).unwrap();
+    assert_eq!(manager.rollback_target_generation("example").unwrap(), 3);
+    assert_eq!(manager.gc(&lock, 2).unwrap(), vec![1]);
+}
+
+/// Verifies that a generation with another orchestrator does not take over a workload
+/// whose deactivation failed, during an update and during recovery.
+#[test]
+fn other_orchestrators_do_not_take_over_workloads() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = AppManager::new(
+        tempdir.path().join("apps"),
+        Store::new(tempdir.path().join("store")),
+        // Without systemd, the `binary` generation fails before it starts anything.
+        AppsConfig::new().with_service_manager(Some("none".into())),
+    )
+    .with_locks_dir(tempdir.path().join("app-locks"));
+    setup_generation(
+        &manager,
+        "example",
+        1,
+        "#!/bin/sh\n[ \"$1\" = deactivate ] && [ -e \"$RUGIX_APP_DIR/fail\" ] && exit 1\nexit 0\n",
+    );
+    setup_generation(&manager, "example", 2, "#!/bin/sh\nexit 0\n");
+    let binary = manager.generation_dir("example", 2).unwrap();
+    std::fs::write(binary.join("app.toml"), "orchestrator = \"binary\"\n").unwrap();
+    std::fs::write(binary.join("systemd.service"), "[Service]\n").unwrap();
+    let lock = manager.lock_app("example").unwrap();
+    activate(&manager, &lock, 1).unwrap();
+
+    // The update fails and keeps recording generation 1.
+    std::fs::write(manager.app_dir("example").join("fail"), "").unwrap();
+    assert!(activate(&manager, &lock, 2).is_err());
+    assert!(matches!(
+        manager.read_state("example").unwrap(),
+        AppState::Switching(state) if state.from == Some(1) && state.to == Some(2)
+    ));
+
+    // Recovering an error state with both generations does not activate generation 2
+    // while generation 1 cannot be stopped.
+    let error = AppState::Error(AppStateError::new(2, "failed").with_from(Some(1)));
+    manager.write_state("example", &error).unwrap();
+    std::fs::remove_file(manager.app_dir("example").join("fail")).unwrap();
+    std::fs::write(
+        manager
+            .generation_dir("example", 1)
+            .unwrap()
+            .join("orchestrator"),
+        "#!/bin/sh\n[ \"$1\" = activate ] && exit 1\n[ \"$1\" = deactivate ] && touch \"$RUGIX_APP_DIR/stopped\" && exit 1\nexit 0\n",
+    )
+    .unwrap();
+    manager.recover_app(&lock).unwrap();
+    assert!(matches!(
+        manager.read_state("example").unwrap(),
+        AppState::Error(state) if state.from == Some(1) && state.to == 2
+    ));
+    // Recovery tried to stop generation 1 before activating generation 2.
+    assert!(manager.app_dir("example").join("stopped").exists());
 }

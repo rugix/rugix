@@ -39,6 +39,53 @@
 - `rugix-bundler --log-level` takes precedence over `RUGIX_LOG`. Previously, it
   only applied while `RUGIX_LOG` was unset.
 
+### Rugix Apps
+
+- `rugix-ctrl apps rollback` activates the generation that was active most recently,
+  and `rugix-ctrl apps gc` keeps the most recently active complete generations.
+  Previously, both went by generation number, so after a rollback from 2 to 1 and an
+  update to 3, rollback selected 2 and garbage collection could delete 1. Rugix Ctrl
+  records a sequence number with each activation, so that the order does not depend on
+  the clock, and numbers activations by earlier versions after a downgrade by their
+  time.
+
+- Activating an app with an interrupted operation fails until `rugix-ctrl apps recover`
+  completed it, and activating an app in the `error` state first deactivates both
+  generations that the state records. Previously, activation forgot them, so their
+  workloads could keep running unmanaged.
+
+- Docker Compose deactivation fails if `docker compose down` fails, so that
+  `rugix-ctrl apps remove` keeps the app installed while its containers may run.
+  Previously, deactivation only logged a warning.
+
+- The status of Docker Compose apps includes exited containers: a container that exited
+  with a code other than 0 while others run means that the app failed, and output that
+  Rugix Ctrl cannot read means that the status is unknown. Previously, such apps could
+  report `running`.
+
+- An update continues after a failed deactivation of the previous generation only if
+  both generations use the same orchestrator, which takes over the app's workload.
+  Otherwise, the app keeps recording the previous generation until it is deactivated.
+  The `binary` orchestrator restarts the app's unit on activation for this reason.
+
+- The `binary` orchestrator writes the unit that Rugix Ctrl restores at boot durably.
+  Restoring copies the units of all apps before starting any, so that units can depend
+  on units of other apps, and holds the lock of each app.
+
+- Installing an app fails if the generation lacks the files its orchestrator requires:
+  an executable `orchestrator` script, `systemd.service`, or `docker-compose.yml`.
+
+- Garbage collection keeps generations whose state cannot be read, together with all
+  configuration revisions, and stored files whose generation cannot be checked.
+  Creating and removing generations and the first configuration revision are durable.
+
+- `rugix-ctrl apps logs` keeps at most 16 MiB of recent records, and Docker Compose
+  activation diagnostics capture at most 64 KiB per command, so that large log records
+  cannot exhaust memory.
+
+- The output of `docker`, `docker compose`, and `systemctl` goes to stderr, so that it
+  no longer mixes with JSON events on stdout.
+
 ### Fixes
 
 - Rugix Ctrl prints JSON on a terminal with the fields in the same order as when its

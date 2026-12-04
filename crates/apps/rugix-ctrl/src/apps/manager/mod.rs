@@ -68,6 +68,93 @@ pub struct ResolvedGeneration {
     pub meta: AppGeneration,
     /// Whether the generation is complete (has the `.rugix/complete` marker).
     pub complete: bool,
+    /// Whether `meta` and `complete` are known, which they are unless reading the
+    /// metadata or checking the completion marker failed. Missing metadata, as of an
+    /// interrupted installation, is known to be default.
+    pub known: bool,
+    /// Position of the last activation among those of the app's generations, `None` for
+    /// a generation that was never activated.
+    pub activation_order: Option<ActivationOrder>,
+}
+
+/// Position of an activation among those of an app's generations, ordered as
+/// activations happened.
+///
+/// Activations are ordered by their sequence, which does not depend on the clock.
+/// Activations by Rugix Ctrl 1.5 and earlier have no sequence and are ordered by time:
+/// before all others, or after them if they happened after the newest activation with a
+/// sequence, as after a downgrade. Activations at the same time are ordered by
+/// generation number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ActivationOrder {
+    /// Whether the activation comes before, among, or after those with a sequence.
+    group: ActivationGroup,
+    sequence: u64,
+    time: jiff::Timestamp,
+    generation: u64,
+}
+
+impl ActivationOrder {
+    /// Generation that was activated.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Whether the activation has no sequence but happened after the newest one with a
+    /// sequence, so that the next activation has to give it one.
+    pub(crate) fn needs_sequence(&self) -> bool {
+        self.group == ActivationGroup::AfterSequenced
+    }
+
+    /// Order the activations of all generations of an app.
+    pub(crate) fn assign(generations: &mut [ResolvedGeneration]) {
+        // A corrupted timestamp of the newest sequenced activation makes the time of the
+        // next one count, which at worst moves an unsequenced activation after it.
+        let newest_sequenced = generations
+            .iter()
+            .filter_map(|generation| {
+                Some((
+                    generation.meta.activation_sequence?,
+                    activation_time(&generation.meta)?,
+                ))
+            })
+            .max()
+            .map(|(_, time)| time);
+        for generation in generations {
+            let meta = &generation.meta;
+            generation.activation_order = meta.last_activated.as_ref().map(|_| {
+                // Timestamps are parsed rather than compared as strings, because they
+                // carry fractional seconds only when those are non-zero.
+                let time = activation_time(meta).unwrap_or(jiff::Timestamp::MIN);
+                let group = match meta.activation_sequence {
+                    Some(_) => ActivationGroup::Sequenced,
+                    None if newest_sequenced.is_some_and(|newest| time > newest) => {
+                        ActivationGroup::AfterSequenced
+                    }
+                    None => ActivationGroup::BeforeSequenced,
+                };
+                ActivationOrder {
+                    group,
+                    sequence: meta.activation_sequence.unwrap_or(0),
+                    time,
+                    generation: meta.number,
+                }
+            });
+        }
+    }
+}
+
+/// Group of an activation in [`ActivationOrder`], in order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum ActivationGroup {
+    BeforeSequenced,
+    Sequenced,
+    AfterSequenced,
+}
+
+/// Time of the last activation recorded in generation metadata, if it can be read.
+fn activation_time(generation: &AppGeneration) -> Option<jiff::Timestamp> {
+    generation.last_activated.as_deref()?.parse().ok()
 }
 
 /// Directory of the app lock files.

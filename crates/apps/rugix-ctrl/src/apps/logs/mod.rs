@@ -46,6 +46,15 @@ const MAX_LINE_BYTES: usize = 1024 * 1024;
 /// Maximum length of the message of a record.
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 
+/// Maximum total size of the records that reading keeps, per stream and merged.
+///
+/// Records of structured formats keep fields besides the message, so this bounds the
+/// memory of large records, in addition to the number of records a query selects.
+const MAX_RETAINED_BYTES: usize = 16 * 1024 * 1024;
+
+/// Size attributed to a record besides the length of its line.
+const RECORD_OVERHEAD_BYTES: usize = 256;
+
 /// Maximum number of lines of a source's diagnostic output included in errors.
 const MAX_DIAGNOSTIC_LINES: usize = 10;
 
@@ -120,13 +129,42 @@ pub fn read_logs(
     query: &LogQuery,
     format: &AppLogFormat,
 ) -> AppsResult<Vec<AppLogRecord>> {
-    let mut streams = Vec::new();
+    // Merging after each source keeps the records of at most three streams in memory.
+    let mut records = Retained::default();
     for source in sources {
+        // Earlier sources come first among records of the same time.
+        let mut streams = vec![records];
         streams.extend(read_source(source, query, format)?);
+        records = merge(streams, query);
     }
-    let mut records = merge(streams);
-    let excess = records.len().saturating_sub(query.lines.get());
-    Ok(records.drain(excess..).collect())
+    Ok(records.into_records())
+}
+
+/// Most recent records within the limits of a query and [`MAX_RETAINED_BYTES`].
+#[derive(Default)]
+struct Retained {
+    /// Records with their sizes, in chronological order.
+    records: VecDeque<(usize, AppLogRecord)>,
+    /// Total size of the records.
+    bytes: usize,
+}
+
+impl Retained {
+    /// Append a record, dropping the oldest records beyond the limits.
+    fn push(&mut self, size: usize, record: AppLogRecord, query: &LogQuery) {
+        while self.records.len() == query.lines.get()
+            || (!self.records.is_empty() && self.bytes + size > MAX_RETAINED_BYTES)
+        {
+            let (dropped, _) = self.records.pop_front().expect("records are not empty");
+            self.bytes -= dropped;
+        }
+        self.bytes += size;
+        self.records.push_back((size, record));
+    }
+
+    fn into_records(self) -> Vec<AppLogRecord> {
+        self.records.into_iter().map(|(_, record)| record).collect()
+    }
 }
 
 /// Run a source and return the selected records of each of its streams.
@@ -134,7 +172,7 @@ fn read_source(
     mut source: LogSource,
     query: &LogQuery,
     format: &AppLogFormat,
-) -> AppsResult<Vec<VecDeque<AppLogRecord>>> {
+) -> AppsResult<Vec<Retained>> {
     let program = source.command.get_program().to_string_lossy().into_owned();
     let mut child = source
         .command
@@ -184,7 +222,7 @@ fn read_stderr(
     stderr: impl Read,
     parser: &LineParser,
     query: &LogQuery,
-) -> std::io::Result<(VecDeque<AppLogRecord>, VecDeque<String>)> {
+) -> std::io::Result<(Retained, VecDeque<String>)> {
     let mut diagnostics = VecDeque::new();
     let records = read_stream(stderr, query, |line| {
         if diagnostics.len() == MAX_DIAGNOSTIC_LINES {
@@ -206,43 +244,35 @@ fn read_stream(
     stream: impl Read,
     query: &LogQuery,
     mut parse: impl FnMut(lines::Line) -> Option<AppLogRecord>,
-) -> std::io::Result<VecDeque<AppLogRecord>> {
+) -> std::io::Result<Retained> {
     let mut reader = BufReader::new(stream);
-    let mut records = VecDeque::new();
+    let mut records = Retained::default();
     while let Some(line) = lines::read_line(&mut reader, MAX_LINE_BYTES)? {
-        if let Some(record) = parse(line) {
-            push_selected(&mut records, record, query);
+        // A record takes about as much memory as the line it stems from.
+        let size = line.bytes.len() + RECORD_OVERHEAD_BYTES;
+        if let Some(record) = parse(line).filter(|record| query.selects(record.timestamp)) {
+            records.push(size, record, query);
         }
     }
     Ok(records)
 }
 
-/// Append a record if the query selects it, keeping only the most recent records.
-fn push_selected(records: &mut VecDeque<AppLogRecord>, record: AppLogRecord, query: &LogQuery) {
-    if !query.selects(record.timestamp) {
-        return;
-    }
-    if records.len() == query.lines.get() {
-        records.pop_front();
-    }
-    records.push_back(record);
-}
-
-/// Merge chronological streams into one, keeping the order within each stream.
+/// Merge chronological streams into one, keeping the order within each stream and the
+/// most recent records within the limits.
 ///
 /// A record without a time is ordered by the time of the preceding record of its stream.
-fn merge(streams: Vec<VecDeque<AppLogRecord>>) -> Vec<AppLogRecord> {
+fn merge(streams: Vec<Retained>, query: &LogQuery) -> Retained {
     let mut streams = streams
         .into_iter()
-        .map(|records| (None, records))
+        .map(|retained| (None, retained.records))
         .collect::<Vec<(Option<Timestamp>, _)>>();
-    let mut merged = Vec::new();
+    let mut merged = Retained::default();
     loop {
         let next = streams
             .iter()
             .enumerate()
             .filter_map(|(index, (previous, records))| {
-                let record = records.front()?;
+                let (_, record) = records.front()?;
                 Some((record.timestamp.or(*previous), index))
             })
             .min();
@@ -250,11 +280,11 @@ fn merge(streams: Vec<VecDeque<AppLogRecord>>) -> Vec<AppLogRecord> {
             return merged;
         };
         let (previous, records) = &mut streams[index];
-        let record = records.pop_front().expect("the chosen stream has a record");
+        let (size, record) = records.pop_front().expect("the chosen stream has a record");
         if record.timestamp.is_some() {
             *previous = record.timestamp;
         }
-        merged.push(record);
+        merged.push(size, record, query);
     }
 }
 

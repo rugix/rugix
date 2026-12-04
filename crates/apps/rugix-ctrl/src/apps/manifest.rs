@@ -28,16 +28,16 @@ pub fn load(generation_dir: &Path) -> AppsResult<AppManifest> {
 
 /// Check that a newly installed generation can be activated.
 ///
-/// Requires a supported manifest with a known orchestrator and a default configuration
-/// that matches the configuration schema. Warns about manifest fields unknown to this
-/// Rugix Ctrl.
+/// Requires a supported manifest with a known orchestrator, the files the orchestrator
+/// requires, and a default configuration that matches the configuration schema. Warns
+/// about manifest fields unknown to this Rugix Ctrl.
 #[tracing::instrument(level = "debug")]
 pub fn validate(generation_dir: &Path) -> AppsResult<()> {
     let (manifest, unknown_fields) = parse(generation_dir)?;
     if !unknown_fields.is_empty() {
         warn!(fields = ?unknown_fields, "unknown fields in app.toml");
     }
-    orchestrators::get(&manifest.orchestrator)?;
+    orchestrators::get(&manifest.orchestrator)?.validate(generation_dir)?;
     configuration::load_effective(generation_dir, &manifest, None)?;
     Ok(())
 }
@@ -65,6 +65,7 @@ fn parse(generation_dir: &Path) -> AppsResult<(AppManifest, Vec<String>)> {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::os::unix::fs::PermissionsExt;
 
     use super::load;
     use super::validate;
@@ -120,6 +121,11 @@ mod tests {
         assert!(validate(invalid_default.path()).is_err());
 
         let valid = generation_with_manifest("orchestrator = \"generic\"\nunknown-field = true\n");
+        let orchestrator = valid.path().join("orchestrator");
+        assert!(validate(valid.path()).is_err());
+        fs::write(&orchestrator, "#!/bin/sh\n").unwrap();
+        assert!(validate(valid.path()).is_err());
+        fs::set_permissions(&orchestrator, fs::Permissions::from_mode(0o755)).unwrap();
         validate(valid.path()).unwrap();
     }
 }

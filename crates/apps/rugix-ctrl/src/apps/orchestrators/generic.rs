@@ -68,6 +68,10 @@ impl Generic {
 }
 
 impl Orchestrator for Generic {
+    fn validate(&self, generation_dir: &std::path::Path) -> AppsResult<()> {
+        super::require_file(generation_dir, "orchestrator", true)
+    }
+
     fn activate(&self, ctx: &AppContext) -> AppsResult<()> {
         info!(app = ctx.app_name, "running generic orchestrator: activate");
         Self::run_orchestrator_checked(ctx, "activate")

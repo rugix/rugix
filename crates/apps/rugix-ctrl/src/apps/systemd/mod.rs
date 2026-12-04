@@ -41,6 +41,11 @@ pub fn stop(unit: &str) -> AppsResult<()> {
     run(&["stop", unit])
 }
 
+/// Restart a unit, or start it if it is not running.
+pub fn restart(unit: &str) -> AppsResult<()> {
+    run(&["restart", unit])
+}
+
 /// Check whether a unit is active.
 ///
 /// Returns the raw status string (e.g. `"active"`, `"inactive"`).
@@ -57,6 +62,8 @@ fn run(args: &[&str]) -> AppsResult<()> {
     run_with(args, |args| {
         Command::new("systemctl")
             .args(args)
+            // Standard output carries Rugix Ctrl's own output, such as JSON events.
+            .stdout(std::io::stderr())
             .status()
             .whatever(format!("unable to run systemctl {}", args.join(" ")))
     })
