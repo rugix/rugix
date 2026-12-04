@@ -174,10 +174,10 @@ pub(crate) fn install_payloads(
                 )?;
             }
             SystemPayloadDestination::Execute => {
-                let type_execute = payload_entry
-                    .type_execute
-                    .as_ref()
-                    .ok_or_else(|| whatever!("execute delivery disappeared after preflight"))?;
+                let Some(format::PayloadDelivery::Execute(type_execute)) = payload_entry.delivery()
+                else {
+                    bail!("execute delivery disappeared after preflight");
+                };
                 info!("executing update payload {}", payload.idx());
                 let target = CustomTarget::new(
                     type_execute
@@ -523,12 +523,12 @@ enum SystemPayloadDestination {
     Execute,
 }
 
+/// Delivery of a payload as far as system updates are concerned.
 #[derive(Debug, Clone, Copy)]
-struct PayloadDelivery<'a> {
-    slot: Option<&'a str>,
-    execute: bool,
-    app_file: bool,
-    app_archive: bool,
+enum SystemDelivery<'a> {
+    Slot(&'a str),
+    Execute,
+    App,
 }
 
 fn preflight_system_payloads(
@@ -539,14 +539,14 @@ fn preflight_system_payloads(
     let deliveries = header
         .payload_index
         .iter()
-        .map(|entry| PayloadDelivery {
-            slot: entry
-                .type_slot
-                .as_ref()
-                .map(|delivery| delivery.slot.as_str()),
-            execute: entry.type_execute.is_some(),
-            app_file: entry.type_app_file.is_some(),
-            app_archive: entry.type_app_archive.is_some(),
+        .map(|entry| {
+            entry.delivery().map(|delivery| match delivery {
+                format::PayloadDelivery::Slot(slot) => SystemDelivery::Slot(slot.slot.as_str()),
+                format::PayloadDelivery::Execute(_) => SystemDelivery::Execute,
+                format::PayloadDelivery::AppFile(_) | format::PayloadDelivery::AppArchive(_) => {
+                    SystemDelivery::App
+                }
+            })
         })
         .collect::<Vec<_>>();
     preflight_system_deliveries(header.is_incremental, &deliveries, slots, boot_group)
@@ -554,7 +554,7 @@ fn preflight_system_payloads(
 
 fn preflight_system_deliveries(
     is_incremental: bool,
-    deliveries: &[PayloadDelivery<'_>],
+    deliveries: &[Option<SystemDelivery<'_>>],
     slots: &SystemSlots,
     boot_group: Option<&BootGroup>,
 ) -> CtrlResult<Vec<SystemPayloadDestination>> {
@@ -567,62 +567,47 @@ fn preflight_system_deliveries(
     let mut system_payloads = 0usize;
 
     for (payload_idx, delivery) in deliveries.iter().enumerate() {
-        let delivery_type_count = [
-            delivery.slot.is_some(),
-            delivery.execute,
-            delivery.app_file,
-            delivery.app_archive,
-        ]
-        .into_iter()
-        .filter(|present| *present)
-        .count();
-        if delivery_type_count != 1 {
-            bail!(
-                "bundle payload {payload_idx} must declare exactly one delivery type, found {delivery_type_count}"
-            );
-        }
-        if delivery.app_file || delivery.app_archive {
-            bail!(
+        let slot_name = match delivery {
+            None => bail!("bundle payload {payload_idx} must declare exactly one delivery type"),
+            Some(SystemDelivery::App) => bail!(
                 "bundle payload {payload_idx} is an app payload and cannot be installed as a system update"
+            ),
+            Some(SystemDelivery::Execute) => {
+                destinations.push(SystemPayloadDestination::Execute);
+                continue;
+            }
+            Some(SystemDelivery::Slot(slot_name)) => *slot_name,
+        };
+        let slot_idx = boot_group
+            .and_then(|group| group.get_slot(slot_name))
+            .or_else(|| slots.find_by_name(slot_name).map(|(idx, _)| idx))
+            .ok_or_else(|| {
+                whatever!(
+                    "unknown destination slot {:?} for bundle payload {payload_idx}",
+                    slot_name
+                )
+            })?;
+        let slot = &slots[slot_idx];
+        if !slot.is_available() {
+            bail!(
+                "destination slot {:?} for bundle payload {payload_idx} is unavailable",
+                slot.name()
             );
         }
-
-        if let Some(slot_name) = delivery.slot {
-            let slot_idx = boot_group
-                .and_then(|group| group.get_slot(slot_name))
-                .or_else(|| slots.find_by_name(slot_name).map(|(idx, _)| idx))
-                .ok_or_else(|| {
-                    whatever!(
-                        "unknown destination slot {:?} for bundle payload {payload_idx}",
-                        slot_name
-                    )
-                })?;
-            let slot = &slots[slot_idx];
-            if !slot.is_available() {
-                bail!(
-                    "destination slot {:?} for bundle payload {payload_idx} is unavailable",
-                    slot.name()
-                );
-            }
-            if slot.active() {
-                bail!(
-                    "refusing to install bundle payload {payload_idx} to active slot {:?}",
-                    slot.name()
-                );
-            }
-            if !targeted_slots.insert(slot_idx) {
-                bail!(
-                    "multiple bundle payloads resolve to destination slot {:?}",
-                    slot.name()
-                );
-            }
-            system_payloads += 1;
-            destinations.push(SystemPayloadDestination::Slot(slot_idx));
-        } else if delivery.execute {
-            destinations.push(SystemPayloadDestination::Execute);
-        } else {
-            unreachable!("delivery type was validated above");
+        if slot.active() {
+            bail!(
+                "refusing to install bundle payload {payload_idx} to active slot {:?}",
+                slot.name()
+            );
         }
+        if !targeted_slots.insert(slot_idx) {
+            bail!(
+                "multiple bundle payloads resolve to destination slot {:?}",
+                slot.name()
+            );
+        }
+        system_payloads += 1;
+        destinations.push(SystemPayloadDestination::Slot(slot_idx));
     }
 
     if destinations.is_empty() {
@@ -736,7 +721,7 @@ mod tests {
     use si_crypto_hashes::HashDigest;
     use tempfile::TempDir;
 
-    use super::PayloadDelivery;
+    use super::SystemDelivery;
     use super::SystemPayloadDestination;
     use super::auto_index_enabled;
     use super::clear_target_overlay_with;
@@ -862,27 +847,12 @@ mod tests {
         }
     }
 
-    fn no_delivery() -> PayloadDelivery<'static> {
-        PayloadDelivery {
-            slot: None,
-            execute: false,
-            app_file: false,
-            app_archive: false,
-        }
+    fn slot_delivery(slot: &'static str) -> Option<SystemDelivery<'static>> {
+        Some(SystemDelivery::Slot(slot))
     }
 
-    fn slot_delivery(slot: &'static str) -> PayloadDelivery<'static> {
-        PayloadDelivery {
-            slot: Some(slot),
-            ..no_delivery()
-        }
-    }
-
-    fn execute_delivery() -> PayloadDelivery<'static> {
-        PayloadDelivery {
-            execute: true,
-            ..no_delivery()
-        }
+    fn execute_delivery() -> Option<SystemDelivery<'static>> {
+        Some(SystemDelivery::Execute)
     }
 
     fn file_slots(names: &[&str]) -> SystemSlots {
@@ -969,11 +939,7 @@ mod tests {
     #[test]
     fn preflight_requires_one_supported_delivery_type() {
         let slots = file_slots(&["target"]);
-        assert!(preflight_system_deliveries(true, &[no_delivery()], &slots, None).is_err());
-
-        let mut ambiguous = slot_delivery("target");
-        ambiguous.execute = true;
-        assert!(preflight_system_deliveries(true, &[ambiguous], &slots, None).is_err());
+        assert!(preflight_system_deliveries(true, &[None], &slots, None).is_err());
     }
 
     #[test]
@@ -1000,11 +966,9 @@ mod tests {
     #[test]
     fn preflight_rejects_app_only_empty_and_inapplicable_full_bundles() {
         let slots = file_slots(&["target"]);
-        let app_delivery = PayloadDelivery {
-            app_archive: true,
-            ..no_delivery()
-        };
-        assert!(preflight_system_deliveries(true, &[app_delivery], &slots, None).is_err());
+        assert!(
+            preflight_system_deliveries(true, &[Some(SystemDelivery::App)], &slots, None).is_err()
+        );
         assert!(preflight_system_deliveries(true, &[], &slots, None).is_err());
 
         let groups_config = [(

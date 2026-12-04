@@ -92,7 +92,7 @@ pub(crate) fn install_payloads(
             );
         }
         let payload_entry = payload.entry();
-        if let Some(type_app_file) = &payload_entry.type_app_file {
+        if let Some(format::PayloadDelivery::AppFile(type_app_file)) = payload_entry.delivery() {
             let payload_path = ValidatedRelativePath::new(type_app_file.path.clone())
                 .whatever("invalid app-file path")?;
             let mode = type_app_file.mode;
@@ -102,7 +102,7 @@ pub(crate) fn install_payloads(
             continue;
         }
 
-        if payload_entry.type_app_archive.is_some() {
+        if let Some(format::PayloadDelivery::AppArchive(_)) = payload_entry.delivery() {
             info!(
                 app = app_name,
                 "extracting app archive payload {}",
@@ -496,72 +496,56 @@ fn check_app_bundle_compatibility(
     require_compatible_components(output, events)
 }
 
+/// Delivery of a payload as far as app updates are concerned.
 #[derive(Debug, Clone, Copy)]
-struct AppPayloadDelivery<'a> {
-    app_file: Option<(&'a str, &'a str)>,
-    app_archive: Option<&'a str>,
-    slot: bool,
-    execute: bool,
+enum AppDelivery<'a> {
+    File { app: &'a str, path: &'a str },
+    Archive { app: &'a str },
+    System,
 }
 
 /// Validate an app bundle header and return the app it installs.
 fn validate_app_bundle_header(header: &format::BundleHeader) -> CtrlResult<String> {
+    let mut deliveries = Vec::with_capacity(header.payload_index.len());
     for (payload_idx, entry) in header.payload_index.iter().enumerate() {
-        if entry
-            .type_app_file
-            .as_ref()
-            .is_some_and(|file| file.store == Some(true) && file.mode.is_some())
+        deliveries.push(entry.delivery().map(|delivery| match delivery {
+            format::PayloadDelivery::AppFile(file) => AppDelivery::File {
+                app: file.app.as_str(),
+                path: file.path.as_str(),
+            },
+            format::PayloadDelivery::AppArchive(archive) => AppDelivery::Archive {
+                app: archive.app.as_str(),
+            },
+            format::PayloadDelivery::Slot(_) | format::PayloadDelivery::Execute(_) => {
+                AppDelivery::System
+            }
+        }));
+        if let Some(format::PayloadDelivery::AppFile(file)) = entry.delivery()
+            && file.store == Some(true)
+            && file.mode.is_some()
         {
             bail!("app bundle payload {payload_idx} declares a file mode for a stored file");
         }
     }
-    let deliveries = header
-        .payload_index
-        .iter()
-        .map(|entry| AppPayloadDelivery {
-            app_file: entry
-                .type_app_file
-                .as_ref()
-                .map(|delivery| (delivery.app.as_str(), delivery.path.as_str())),
-            app_archive: entry
-                .type_app_archive
-                .as_ref()
-                .map(|delivery| delivery.app.as_str()),
-            slot: entry.type_slot.is_some(),
-            execute: entry.type_execute.is_some(),
-        })
-        .collect::<Vec<_>>();
     Ok(validate_app_deliveries(&deliveries)?.to_owned())
 }
 
 /// Validate every app payload delivery and return the app the bundle installs.
-fn validate_app_deliveries<'a>(deliveries: &[AppPayloadDelivery<'a>]) -> CtrlResult<&'a str> {
+fn validate_app_deliveries<'a>(deliveries: &[Option<AppDelivery<'a>>]) -> CtrlResult<&'a str> {
     if deliveries.is_empty() {
         bail!("app bundle does not contain any payloads");
     }
     let mut installed_app = None;
     for (payload_idx, delivery) in deliveries.iter().enumerate() {
-        let delivery_count = [
-            delivery.app_file.is_some(),
-            delivery.app_archive.is_some(),
-            delivery.slot,
-            delivery.execute,
-        ]
-        .into_iter()
-        .filter(|present| *present)
-        .count();
-        if delivery_count != 1 {
-            bail!(
-                "app bundle payload {payload_idx} must declare exactly one delivery type, found {delivery_count}"
-            );
-        }
-        if delivery.slot || delivery.execute {
-            bail!("app bundle payload {payload_idx} is not an app payload");
-        }
-        let (app, path) = match (delivery.app_file, delivery.app_archive) {
-            (Some((app, path)), None) => (app, Some(path)),
-            (None, Some(app)) => (app, None),
-            _ => unreachable!("delivery count validated above"),
+        let (app, path) = match *delivery {
+            None => {
+                bail!("app bundle payload {payload_idx} must declare exactly one delivery type")
+            }
+            Some(AppDelivery::System) => {
+                bail!("app bundle payload {payload_idx} is not an app payload")
+            }
+            Some(AppDelivery::File { app, path }) => (app, Some(path)),
+            Some(AppDelivery::Archive { app }) => (app, None),
         };
         rugix_bundle::manifest::validate_app_name(app)
             .whatever("invalid app name in bundle payload")?;
@@ -641,7 +625,7 @@ mod tests {
     use rugix_store::Store;
     use si_crypto_hashes::HashDigest;
 
-    use super::AppPayloadDelivery;
+    use super::AppDelivery;
     use super::DeltaSource;
     use super::NewGeneration;
     use super::find_delta_source;
@@ -762,18 +746,11 @@ mod tests {
     #[test]
     fn app_bundle_paths_are_validated_before_installation() {
         let valid = [
-            AppPayloadDelivery {
-                app_file: Some(("example_app", "config/settings.json")),
-                app_archive: None,
-                slot: false,
-                execute: false,
-            },
-            AppPayloadDelivery {
-                app_file: None,
-                app_archive: Some("example_app"),
-                slot: false,
-                execute: false,
-            },
+            Some(AppDelivery::File {
+                app: "example_app",
+                path: "config/settings.json",
+            }),
+            Some(AppDelivery::Archive { app: "example_app" }),
         ];
         assert_eq!(validate_app_deliveries(&valid).unwrap(), "example_app");
 
@@ -784,43 +761,23 @@ mod tests {
             ("example", "directory/./file"),
             ("example", ""),
         ] {
-            let delivery = [AppPayloadDelivery {
-                app_file: Some((app, path)),
-                app_archive: None,
-                slot: false,
-                execute: false,
-            }];
+            let delivery = [Some(AppDelivery::File { app, path })];
             assert!(
                 validate_app_deliveries(&delivery).is_err(),
                 "{app:?} {path:?}"
             );
         }
 
-        let system_delivery = [AppPayloadDelivery {
-            app_file: None,
-            app_archive: None,
-            slot: true,
-            execute: false,
-        }];
-        assert!(validate_app_deliveries(&system_delivery).is_err());
+        assert!(validate_app_deliveries(&[Some(AppDelivery::System)]).is_err());
+        assert!(validate_app_deliveries(&[None]).is_err());
     }
 
     /// Verifies an app bundle may only install a single app.
     #[test]
     fn app_bundle_payloads_for_several_apps_are_rejected() {
         let deliveries = [
-            AppPayloadDelivery {
-                app_file: None,
-                app_archive: Some("first-app"),
-                slot: false,
-                execute: false,
-            },
-            AppPayloadDelivery {
-                app_file: None,
-                app_archive: Some("second-app"),
-                slot: false,
-                execute: false,
-            },
+            Some(AppDelivery::Archive { app: "first-app" }),
+            Some(AppDelivery::Archive { app: "second-app" }),
         ];
 
         let error = validate_app_deliveries(&deliveries).unwrap_err();

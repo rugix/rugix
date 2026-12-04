@@ -88,13 +88,12 @@ impl BundleComponentFile {
 define_struct! {
     /// Entry in the payload index of a bundle.
     pub struct PayloadEntry {
-        /// Slot where the payload should be installed to.
-        pub type_slot[PAYLOAD_ENTRY_TYPE_SLOT]: Option<SlotPayloadType>,
-        pub type_execute[PAYLOAD_ENTRY_TYPE_EXECUTE]: Option<ExecutePayloadType>,
-        /// App file payload.
-        pub type_app_file[PAYLOAD_ENTRY_TYPE_APP_FILE]: Option<AppFilePayloadType>,
-        /// App archive payload.
-        pub type_app_archive[PAYLOAD_ENTRY_TYPE_APP_ARCHIVE]: Option<AppArchivePayloadType>,
+        // Read the delivery fields through `PayloadEntry::delivery`, which checks that
+        // exactly one of them is set.
+        pub(crate) type_slot[PAYLOAD_ENTRY_TYPE_SLOT]: Option<SlotPayloadType>,
+        pub(crate) type_execute[PAYLOAD_ENTRY_TYPE_EXECUTE]: Option<ExecutePayloadType>,
+        pub(crate) type_app_file[PAYLOAD_ENTRY_TYPE_APP_FILE]: Option<AppFilePayloadType>,
+        pub(crate) type_app_archive[PAYLOAD_ENTRY_TYPE_APP_ARCHIVE]: Option<AppArchivePayloadType>,
         /// Hash of the payload header.
         pub header_hash[PAYLOAD_ENTRY_HEADER_HASH]: Bytes,
         /// Hash of the payload file.
@@ -345,5 +344,45 @@ impl Decode for CompressionFormat {
         String::decode(decoder, atom)?
             .parse::<Self>()
             .whatever("unknown compression format")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Bytes;
+    use super::ExecutePayloadType;
+    use super::PayloadDelivery;
+    use super::PayloadEntry;
+    use super::SlotPayloadType;
+
+    fn entry(slot: bool, execute: bool) -> PayloadEntry {
+        PayloadEntry {
+            type_slot: slot.then(|| SlotPayloadType {
+                slot: "rootfs".to_owned(),
+            }),
+            type_execute: execute.then(|| ExecutePayloadType {
+                handler: vec!["true".to_owned()],
+            }),
+            type_app_file: None,
+            type_app_archive: None,
+            header_hash: Bytes { raw: Vec::new() },
+            file_hash: Bytes { raw: Vec::new() },
+            delta_encoding: None,
+        }
+    }
+
+    /// Verifies that a delivery is reported only if an entry declares exactly one.
+    #[test]
+    fn entries_declare_exactly_one_delivery() {
+        assert!(matches!(
+            entry(true, false).delivery(),
+            Some(PayloadDelivery::Slot(slot)) if slot.slot == "rootfs"
+        ));
+        assert!(matches!(
+            entry(false, true).delivery(),
+            Some(PayloadDelivery::Execute(_))
+        ));
+        assert!(entry(false, false).delivery().is_none());
+        assert!(entry(true, true).delivery().is_none());
     }
 }
