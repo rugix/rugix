@@ -1,7 +1,6 @@
 //! Payload database for block indices and payload state.
 
 use std::hash::BuildHasher;
-use std::io::BufReader;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -10,13 +9,9 @@ use hashbrown::DefaultHashBuilder;
 use hashbrown::HashTable;
 use reportify::ResultExt;
 use reportify::whatever;
+use rugix_bundle::block_encoding::block_index::BlockIndex;
 use rugix_bundle::block_encoding::block_index::BlockIndexConfig;
 use rugix_bundle::block_encoding::block_index::compute_block_index;
-use rugix_bundle::format::BlockIndex;
-use rugix_bundle::format::decode::Decode;
-use rugix_bundle::format::decode::Decoder;
-use rugix_bundle::format::stlv::SeekReader;
-use rugix_bundle::format::{self};
 use rugix_bundle::manifest::ChunkerAlgorithm;
 use rugix_bundle::reader::StoredBlock;
 use rugix_bundle::reader::StoredBlockProvider;
@@ -98,30 +93,20 @@ impl BlockProvider {
             if index.chunker_algorithm != self.chunker_algorithm {
                 continue;
             }
-            // Load the index.
-            let source = SeekReader::new(BufReader::new(
-                std::fs::File::open(&index.index_file).whatever("unable to open index file")?,
-            ))
-            .whatever("unable to open index reader")?;
-            let mut decoder = Decoder::new(source, 16, NumBytes::new(u64::MAX));
-            let atom = decoder
-                .next_atom_head()
-                .whatever("unable to decode bundle")?;
-            if !atom.is_start() || atom.tag() != format::tags::BLOCK_INDEX {
-                warn!("invalid block index file");
-                continue;
-            }
-            let index =
-                BlockIndex::decode(&mut decoder, atom).whatever("unable to decode block index")?;
+            let bytes = std::fs::read(&index.index_file).whatever("unable to read index file")?;
+            let index = match BlockIndex::decode(&bytes) {
+                Ok(index) => index,
+                Err(error) => {
+                    warn!(path = ?index.index_file, "ignoring invalid block index: {error:#}");
+                    continue;
+                }
+            };
             let file_idx = self.files.len();
             self.files.push(data_file);
-            let first_block_idx = self.hashes.len() / self.hash_algorithm.hash_size();
-            self.hashes.extend_from_slice(&index.block_hashes.raw);
-            let mut current_offset = NumBytes::ZERO;
-            for (block, size) in (first_block_idx..).zip(index.block_sizes.raw.as_chunks::<4>().0) {
-                let size = NumBytes::new(u32::from_be_bytes(*size).into());
-                self.dimensions.push((current_offset, size));
-                current_offset += size;
+            let first_block_idx = self.dimensions.len();
+            for (block, entry) in (first_block_idx..).zip(index.entries()) {
+                self.hashes.extend_from_slice(entry.hash);
+                self.dimensions.push((entry.offset, entry.size));
                 let table_hash = self.table_hasher.hash_one(self.get_hash(block));
                 self.table
                     .entry(
@@ -350,13 +335,13 @@ pub fn db_dir() -> &'static Path {
 }
 
 fn store_index_in(db_root: &Path, slot_name: &str, block_index: &BlockIndex) -> SystemResult<()> {
-    let bytes = format::encode::to_vec(block_index, format::tags::BLOCK_INDEX);
+    let config = block_index.config();
     write_index(
         db_root,
         slot_name,
-        &block_index.chunker,
-        &block_index.hash_algorithm,
-        &bytes,
+        &config.chunker,
+        &config.hash_algorithm,
+        &block_index.encode(),
     )
 }
 
@@ -431,8 +416,8 @@ fn index_path(
 
 #[cfg(test)]
 mod tests {
+    use rugix_bundle::block_encoding::block_index::BlockIndex;
     use rugix_bundle::block_encoding::block_index::BlockIndexConfig;
-    use rugix_bundle::format;
     use rugix_bundle::manifest::ChunkerAlgorithm;
     use si_crypto_hashes::HashAlgorithm;
 
@@ -458,7 +443,7 @@ mod tests {
         )
         .unwrap()
         .encode();
-        let block_index: format::BlockIndex = format::decode::decode_slice(&encoded).unwrap();
+        let block_index = BlockIndex::decode(&encoded).unwrap();
 
         store_index_in(tempdir.path(), "system-b", &block_index).unwrap();
 

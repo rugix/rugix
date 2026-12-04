@@ -122,7 +122,7 @@ impl ObjectWriter {
             self.algorithm,
             std::mem::take(&mut self.hashes),
             &self.sizes,
-        );
+        )?;
         let (id, encoded) = object.encode();
         let staged_object = self.staging.path().join("object");
         fs::write(&staged_object, &encoded).whatever("unable to stage object")?;

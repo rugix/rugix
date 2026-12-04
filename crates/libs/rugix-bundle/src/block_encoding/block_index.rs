@@ -9,6 +9,7 @@ use byte_calc::ByteLen;
 use byte_calc::NumBytes;
 
 use reportify::ResultExt;
+use reportify::bail;
 use rugix_chunker::AnyChunker;
 use rugix_chunker::Chunker;
 use rugix_chunker::ChunkerAlgorithm;
@@ -95,8 +96,12 @@ pub struct BlockIndexEntry<'idx> {
     pub size: NumBytes,
 }
 
-/// Block index.
-#[derive(Debug)]
+/// Block index: the hashes and sizes of the consecutive blocks of a payload.
+///
+/// [`BlockIndex::encode`] and [`BlockIndex::decode`] convert it to and from the
+/// persisted block index format. Decoding checks that the index has one hash and one
+/// size per block.
+#[derive(Debug, Clone)]
 pub struct BlockIndex {
     /// Configuration of the block index.
     config: BlockIndexConfig,
@@ -108,7 +113,7 @@ pub struct BlockIndex {
     sizes: Vec<NumBytes>,
 }
 
-pub fn encode_block_sizes(sizes: impl Iterator<Item = u32>) -> Vec<u8> {
+pub(crate) fn encode_block_sizes(sizes: impl Iterator<Item = u32>) -> Vec<u8> {
     let (lower_bound, _) = sizes.size_hint();
     let mut buffer = Vec::with_capacity(lower_bound * 4);
     for size in sizes {
@@ -128,12 +133,88 @@ impl BlockIndex {
         }
     }
 
-    /// Number of blocks in the index.
-    pub fn num_blocks(&self) -> usize {
-        self.hashes.len()
+    /// Create an index from the concatenated hashes and the sizes of consecutive blocks.
+    ///
+    /// # Errors
+    ///
+    /// Fails if `hashes` does not hold exactly one hash of the configured algorithm per
+    /// size, or if a block is larger than the format allows, 4 GiB.
+    pub fn from_blocks(
+        config: BlockIndexConfig,
+        hashes: Vec<u8>,
+        sizes: Vec<NumBytes>,
+    ) -> BundleResult<Self> {
+        let hash_size = config.hash_algorithm.hash_size();
+        if !hashes.len().is_multiple_of(hash_size) || hashes.len() / hash_size != sizes.len() {
+            bail!("block index must have one hash per block");
+        }
+        if sizes.iter().any(|size| size.get() > u64::from(u32::MAX)) {
+            bail!("block index has a block larger than 4 GiB");
+        }
+        let mut offsets = Vec::with_capacity(sizes.len());
+        let mut offset = NumBytes::ZERO;
+        for size in &sizes {
+            offsets.push(offset);
+            let Some(next) = offset.checked_add(*size) else {
+                bail!("block index exceeds the largest supported payload");
+            };
+            offset = next;
+        }
+        Ok(Self {
+            config,
+            hashes,
+            offsets,
+            sizes,
+        })
     }
 
-    /// Encode the index for storage.
+    /// Decode an index encoded with [`BlockIndex::encode`].
+    ///
+    /// # Errors
+    ///
+    /// Fails if `bytes` is not an encoded block index or the index does not have exactly
+    /// one hash and one size per block.
+    pub fn decode(bytes: &[u8]) -> BundleResult<Self> {
+        let raw: format::BlockIndex = format::decode::decode_slice(bytes)?;
+        let (sizes, rest) = raw.block_sizes.raw.as_chunks::<4>();
+        if !rest.is_empty() {
+            bail!("block index sizes must be 4 bytes each");
+        }
+        let sizes = sizes
+            .iter()
+            .map(|size| NumBytes::new(u32::from_be_bytes(*size).into()))
+            .collect();
+        Self::from_blocks(
+            BlockIndexConfig {
+                hash_algorithm: raw.hash_algorithm,
+                chunker: raw.chunker,
+            },
+            raw.block_hashes.raw,
+            sizes,
+        )
+    }
+
+    /// Number of blocks in the index.
+    pub fn num_blocks(&self) -> usize {
+        self.sizes.len()
+    }
+
+    /// Total size of the blocks.
+    pub fn size(&self) -> NumBytes {
+        self.sizes.iter().copied().sum()
+    }
+
+    /// Entry of the block at `index` in payload order, if it exists.
+    pub fn get(&self, index: usize) -> Option<BlockIndexEntry<'_>> {
+        (index < self.num_blocks()).then(|| self.entry(BlockId { raw: index }))
+    }
+
+    /// Entries of the blocks in payload order.
+    pub fn entries(&self) -> impl Iterator<Item = BlockIndexEntry<'_>> {
+        self.iter().map(|block| self.entry(block))
+    }
+
+    /// Encode the index in the persisted block index format.
     pub fn encode(&self) -> Vec<u8> {
         let mut buffer = Vec::new();
         let index_struct = format::BlockIndex {
@@ -148,7 +229,7 @@ impl BlockIndex {
         };
         index_struct
             .encode(&mut buffer, format::tags::BLOCK_INDEX)
-            .unwrap();
+            .expect("writing to a vector does not fail");
         buffer
     }
 
@@ -289,5 +370,63 @@ impl BlockIndexBuilder {
         self.index.push(entry);
         self.pending_block_offset += self.pending_block_size;
         self.pending_block_size = NumBytes::ZERO;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use byte_calc::NumBytes;
+    use rugix_chunker::ChunkerAlgorithm;
+    use si_crypto_hashes::HashAlgorithm;
+
+    use super::BlockIndex;
+    use super::BlockIndexConfig;
+
+    fn config() -> BlockIndexConfig {
+        BlockIndexConfig {
+            hash_algorithm: HashAlgorithm::Sha256,
+            chunker: ChunkerAlgorithm::Fixed { block_size_kib: 4 },
+        }
+    }
+
+    /// Verifies that an index round-trips through its encoding with offsets restored.
+    #[test]
+    fn indices_round_trip_through_their_encoding() {
+        let hashes = [
+            HashAlgorithm::Sha256.hash(b"a"),
+            HashAlgorithm::Sha256.hash(b"b"),
+        ]
+        .iter()
+        .flat_map(|hash| hash.as_bytes().to_vec())
+        .collect();
+        let sizes = vec![NumBytes::new(4096), NumBytes::new(100)];
+        let index = BlockIndex::from_blocks(config(), hashes, sizes).unwrap();
+        let decoded = BlockIndex::decode(&index.encode()).unwrap();
+        assert_eq!(decoded.num_blocks(), 2);
+        assert_eq!(decoded.size(), NumBytes::new(4196));
+        let last = decoded.get(1).unwrap();
+        assert_eq!(last.offset, NumBytes::new(4096));
+        assert_eq!(last.hash, HashAlgorithm::Sha256.hash(b"b").as_bytes());
+        assert!(decoded.get(2).is_none());
+        assert_eq!(decoded.encode(), index.encode());
+    }
+
+    /// Verifies that indices without exactly one hash per size are rejected.
+    #[test]
+    fn indices_with_mismatched_blocks_are_rejected() {
+        let hashes = HashAlgorithm::Sha256.hash(b"a").as_bytes().to_vec();
+        assert!(BlockIndex::from_blocks(config(), hashes.clone(), vec![]).is_err());
+        assert!(
+            BlockIndex::from_blocks(config(), hashes[1..].to_vec(), vec![NumBytes::new(1)])
+                .is_err()
+        );
+        assert!(
+            BlockIndex::from_blocks(
+                config(),
+                hashes,
+                vec![NumBytes::new(u64::from(u32::MAX) + 1)]
+            )
+            .is_err()
+        );
     }
 }

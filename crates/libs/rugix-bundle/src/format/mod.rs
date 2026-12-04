@@ -205,33 +205,11 @@ define_struct! {
 }
 
 define_struct! {
-    pub struct BlockIndex {
+    pub(crate) struct BlockIndex {
         pub chunker[BLOCK_INDEX_CHUNKER]: ChunkerAlgorithm,
         pub hash_algorithm[BLOCK_INDEX_HASH_ALGORITHM]: HashAlgorithm,
         pub block_hashes[BLOCK_INDEX_BLOCK_HASHES]: Bytes,
         pub block_sizes[BLOCK_INDEX_BLOCK_SIZES]: Bytes,
-    }
-}
-
-impl BlockIndex {
-    /// Create a block index from concatenated block hashes and the block sizes.
-    pub fn new(
-        chunker: ChunkerAlgorithm,
-        hash_algorithm: HashAlgorithm,
-        block_hashes: Vec<u8>,
-        block_sizes: &[u32],
-    ) -> Self {
-        Self {
-            chunker,
-            hash_algorithm,
-            block_hashes: Bytes { raw: block_hashes },
-            block_sizes: Bytes {
-                raw: block_sizes
-                    .iter()
-                    .flat_map(|size| size.to_be_bytes())
-                    .collect(),
-            },
-        }
     }
 }
 

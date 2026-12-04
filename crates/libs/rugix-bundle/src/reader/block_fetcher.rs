@@ -16,8 +16,9 @@ use tracing::warn;
 use crate::BundleError;
 use crate::BundleResult;
 use crate::block_encoding::block_index::BlockId;
+use crate::block_encoding::block_index::BlockIndex;
+use crate::block_encoding::block_index::BlockIndexConfig;
 use crate::block_encoding::block_index::RawBlockIndex;
-use crate::block_encoding::block_index::encode_block_sizes;
 use crate::block_encoding::block_table::BlockTable;
 use crate::format;
 use crate::format::stlv::Read as StlvRead;
@@ -178,7 +179,7 @@ impl<'source> BlockFetcher<'source> {
     }
 
     /// Finish the worker lifetime and return the verified index in decoded coordinates.
-    pub(crate) fn finish(mut self) -> BundleResult<format::BlockIndex> {
+    pub(crate) fn finish(mut self) -> BundleResult<BlockIndex> {
         if self.next_block != self.plan.blocks.len() {
             bail!("block fetcher did not finish the payload");
         }
@@ -186,23 +187,14 @@ impl<'source> BlockFetcher<'source> {
         if let Some(ranges) = &mut self.ranges {
             ranges.finish();
         }
-        let sizes = self
-            .decoded
-            .into_iter()
-            .map(|(_, size)| {
-                u32::try_from(size.get()).whatever("decoded block is larger than 4 GiB")
-            })
-            .collect::<BundleResult<Vec<_>>>()?;
-        Ok(format::BlockIndex {
-            chunker: self.plan.chunker,
-            hash_algorithm: self.plan.algorithm,
-            block_hashes: format::Bytes {
-                raw: self.plan.hashes,
+        BlockIndex::from_blocks(
+            BlockIndexConfig {
+                hash_algorithm: self.plan.algorithm,
+                chunker: self.plan.chunker,
             },
-            block_sizes: format::Bytes {
-                raw: encode_block_sizes(sizes.into_iter()),
-            },
-        })
+            self.plan.hashes,
+            self.decoded.into_iter().map(|(_, size)| size).collect(),
+        )
     }
 }
 

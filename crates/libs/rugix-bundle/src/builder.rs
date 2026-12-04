@@ -425,9 +425,6 @@ chunker = "casync-64"
         .unwrap();
 
         assert_eq!(std::fs::read(decoded_path).unwrap(), payload_data);
-        assert_eq!(
-            format::encode::to_vec(&decoded_index, format::tags::BLOCK_INDEX),
-            expected_index.encode()
-        );
+        assert_eq!(decoded_index.encode(), expected_index.encode());
     }
 }
