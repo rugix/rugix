@@ -50,7 +50,7 @@ impl CasyncChunkerOptions {
 
     /// Check whether the options are valid.
     pub fn check(&self) -> Result<(), errors::InvalidChunkerOptionsError> {
-        if self.min_chunk_size.raw <= WINDOW_SIZE as u64 {
+        if self.min_chunk_size.get() <= WINDOW_SIZE as u64 {
             Err(errors::InvalidChunkerOptionsError(
                 "`min_chunk_size` must be greater than 48 bytes",
             ))
@@ -66,11 +66,11 @@ impl CasyncChunkerOptions {
             Err(errors::InvalidChunkerOptionsError(
                 "`avg_chunk_size` must not be greater than `max_chunk_size`",
             ))
-        } else if self.max_chunk_size > u64::from(u32::MAX / 2) {
+        } else if self.max_chunk_size > NumBytes::new(u64::from(u32::MAX / 2)) {
             Err(errors::InvalidChunkerOptionsError(
                 "`max_chunk_size` must fit into 31 bits",
             ))
-        } else if usize::try_from(self.max_chunk_size.raw).is_err() {
+        } else if usize::try_from(self.max_chunk_size.get()).is_err() {
             Err(errors::InvalidChunkerOptionsError(
                 "`max_chunk_size` must fit into `usize`",
             ))
@@ -81,10 +81,10 @@ impl CasyncChunkerOptions {
 
     /// Discriminator to use for chunking.
     fn discriminator(&self) -> u32 {
-        let avg = self.avg_chunk_size.raw as f64;
+        let avg = self.avg_chunk_size.get() as f64;
         ((avg / (-1.42888852e-7 * avg + 1.33237515)) as u32)
-            .max(self.min_chunk_size.raw as u32)
-            .min(self.max_chunk_size.raw as u32)
+            .max(self.min_chunk_size.get() as u32)
+            .min(self.max_chunk_size.get() as u32)
     }
 }
 

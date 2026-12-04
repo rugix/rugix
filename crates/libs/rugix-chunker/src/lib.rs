@@ -211,7 +211,7 @@ pub struct FixedSizeChunker {
 impl FixedSizeChunker {
     /// Create a new fixed size chunker.
     pub fn new(block_size: NumBytes) -> Result<Self, InvalidChunkerAlgorithmError> {
-        if block_size == 0 {
+        if block_size.is_zero() {
             return Err(InvalidChunkerAlgorithmError {
                 reason: "block size must not be zero",
             });
@@ -227,9 +227,9 @@ impl Chunker for FixedSizeChunker {
     fn scan(&mut self, bytes: &[u8]) -> Option<usize> {
         let take = self.remaining.min(bytes.byte_len());
         self.remaining -= take;
-        if self.remaining == 0 {
+        if self.remaining.is_zero() {
             self.remaining = self.block_size;
-            Some(take.raw as usize)
+            Some(take.get() as usize)
         } else {
             None
         }

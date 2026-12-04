@@ -296,12 +296,12 @@ mod tests {
         let info = store.info().unwrap();
         assert_eq!(info.refs, 3);
         assert_eq!(
-            info.referenced_size.raw,
+            info.referenced_size.get(),
             (first.len() + second.len()) as u64
         );
         // Random bytes do not compress, so only deduplication saves space. Only the
         // final chunk of the first file, at most 256 KiB, is not shared.
-        assert!(info.stored_size.raw < (second.len() + 320 * 1024) as u64);
+        assert!(info.stored_size.get() < (second.len() + 320 * 1024) as u64);
         assert_eq!(read(&store, "a/file"), first);
         assert_eq!(read(&store, "b/file"), second);
         assert!(read(&store, "empty").is_empty());
@@ -367,7 +367,7 @@ mod tests {
             let block = provider.query(&chunk.hash).unwrap();
             assert_eq!(block.file, chunk.path);
             assert_eq!(block.compression, Some(CompressionFormat::Xz));
-            assert_eq!(block.size.raw, fs::metadata(&chunk.path).unwrap().len());
+            assert_eq!(block.size.get(), fs::metadata(&chunk.path).unwrap().len());
         }
     }
 

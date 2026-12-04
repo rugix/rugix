@@ -134,14 +134,14 @@ pub(crate) fn install_payloads(
             let Some(bytes_total) = source.bytes_total else {
                 return;
             };
-            if bytes_total.raw == 0 {
+            if bytes_total.is_zero() {
                 return;
             }
             let bytes_read = source.bytes_read;
             let current_progress =
-                ((bytes_read.raw as f64) / (bytes_total.raw as f64) * 100.0).min(100.0);
-            latest_bytes_read = bytes_read.raw;
-            latest_bytes_total = bytes_total.raw;
+                ((bytes_read.get() as f64) / (bytes_total.get() as f64) * 100.0).min(100.0);
+            latest_bytes_read = bytes_read.get();
+            latest_bytes_total = bytes_total.get();
             emit_progress(current_progress, latest_bytes_read, latest_bytes_total);
         }
     };
@@ -353,7 +353,7 @@ fn decode_delta_payload<F: FnMut(&BundleProgress)>(
     }
     Ok(DecodedPayloadInfo {
         hash: target_hash,
-        size: target_size.into(),
+        size: byte_calc::NumBytes::new(target_size),
         block_index: None,
     })
 }

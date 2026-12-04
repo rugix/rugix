@@ -233,11 +233,10 @@ checksum = "5d20789868f4b01b2f2caec9f5c4e0213b41e3e5702a50157d699ae31ced2fcb"
 
 [[package]]
 name = "byte-calc"
-version = "0.2.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc60d2a70365daa7b713676b3f2bd99cbb55defb1aa8420450ffd345a757dd46"
+checksum = "e842b349e31c7066f0e836aa1ce27ce3606af50b7c149b76227fad472642037b"
 dependencies = [
- "bytes",
  "serde",
 ]
 

@@ -192,7 +192,7 @@ pub fn add_bundle_signature(bundle: &Path, signature: Vec<u8>, out: &Path) -> Bu
     signatures.cms_signatures.push(Bytes { raw: signature });
     validate_signatures(&signatures)?;
     let signature_bytes = format::encode::to_vec(&signatures, format::tags::SIGNATURES);
-    if signature_bytes.len() as u64 > SIGNATURES_SIZE_LIMIT.raw {
+    if signature_bytes.len() as u64 > SIGNATURES_SIZE_LIMIT.get() {
         return Err(BundleError::Limit.report("signature section exceeds the 256 KiB size limit"));
     }
     atomic_output(out, |bundle_file| {

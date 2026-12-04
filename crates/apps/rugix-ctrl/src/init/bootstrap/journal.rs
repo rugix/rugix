@@ -46,7 +46,7 @@ impl Journal {
             version: 1,
             disk_id: table.disk_id.to_string(),
             configuration,
-            block_size: table.block_size.raw,
+            block_size: table.block_size.get(),
             partitions: table.partitions.iter().map(Geometry::from).collect(),
             pending,
         }
@@ -99,7 +99,7 @@ impl Journal {
             "bootstrap journal belongs to another disk"
         );
         ensure!(
-            self.block_size == table.block_size.raw
+            self.block_size == table.block_size.get()
                 && self.partitions.len() == table.partitions.len()
                 && self
                     .partitions

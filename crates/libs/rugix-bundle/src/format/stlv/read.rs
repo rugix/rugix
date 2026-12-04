@@ -30,7 +30,7 @@ pub trait Read {
 
     /// Discard bytes of a value. Positional readers can advance without reading.
     fn skip(&mut self, length: NumBytes) -> BundleResult<()> {
-        let mut remaining = length.raw;
+        let mut remaining = length.get();
         let mut buffer = [0; 8192];
         while remaining > 0 {
             let chunk = remaining.min(buffer.len() as u64) as usize;
@@ -97,7 +97,7 @@ impl<R: io::Read + io::Seek> Read for SeekReader<R> {
             .reader
             .stream_position()
             .whatever("unable to determine STLV position")?
-            .checked_add(length.raw)
+            .checked_add(length.get())
             .ok_or_else(|| reportify::whatever!("STLV position overflow"))?;
         if position > self.end {
             bail!("skip exceeds STLV input length");
@@ -159,7 +159,7 @@ mod tests {
         let length = NumBytes::mebibytes(128);
         write_atom_head(&mut file, AtomHead::Value { tag, length }).unwrap();
         let data = file.stream_position().unwrap();
-        file.seek(io::SeekFrom::Start(data + length.raw)).unwrap();
+        file.seek(io::SeekFrom::Start(data + length.get())).unwrap();
         write_segment_end(&mut file, tag).unwrap();
         file.flush().unwrap();
         file.rewind().unwrap();

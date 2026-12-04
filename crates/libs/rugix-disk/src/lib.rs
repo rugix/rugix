@@ -122,7 +122,7 @@ impl PartitionTable {
 
     /// The size of the disk in bytes.
     pub fn size(&self) -> NumBytes {
-        NumBytes::new(self.block_size.raw * self.disk_size.into_raw())
+        NumBytes::new(self.block_size.get() * self.disk_size.into_raw())
     }
 
     /// The type of the partition table.
@@ -145,12 +145,12 @@ impl PartitionTable {
 
     /// Convert blocks to bytes.
     pub fn blocks_to_bytes(&self, blocks: NumBlocks) -> NumBytes {
-        NumBytes::new(blocks.into_raw() * self.block_size.raw)
+        NumBytes::new(blocks.into_raw() * self.block_size.get())
     }
 
     /// Convert bytes to blocks.
     pub fn bytes_to_blocks(&self, bytes: NumBytes) -> NumBlocks {
-        NumBlocks::from_raw(bytes.raw.div_ceil(self.block_size.raw))
+        NumBlocks::from_raw(bytes.get().div_ceil(self.block_size.get()))
     }
 
     /// The first usable block.
@@ -182,7 +182,7 @@ impl PartitionTable {
             .gpt_table_length
             .unwrap_or(gpt::GPT_DEFAULT_TABLE_LENGTH);
         let table_bytes = table_length.saturating_mul(gpt::GPT_PARTITION_ENTRY_SIZE);
-        let block_size = self.block_size.raw;
+        let block_size = self.block_size.get();
         if block_size == 0 {
             return gpt::GPT_TABLE_BLOCKS;
         }

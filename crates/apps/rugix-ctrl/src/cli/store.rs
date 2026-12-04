@@ -22,8 +22,8 @@ pub(super) fn run(command: &StoreCommand) -> SystemResult<()> {
                 info.refs,
                 info.objects,
                 info.chunks,
-                info.referenced_size.raw,
-                info.stored_size.raw,
+                info.referenced_size.get(),
+                info.stored_size.get(),
             );
             print(&output)
         }
@@ -44,7 +44,7 @@ pub(super) fn run(command: &StoreCommand) -> SystemResult<()> {
                     Ok(StoreRefOutput::new(
                         stored.name,
                         stored.object.to_string(),
-                        size.raw,
+                        size.get(),
                     ))
                 })
                 .collect::<SystemResult<Vec<_>>>()?;
@@ -74,7 +74,7 @@ pub(super) fn run(command: &StoreCommand) -> SystemResult<()> {
                 summary.removed_refs,
                 summary.removed_objects,
                 summary.removed_chunks,
-                summary.freed_size.raw,
+                summary.freed_size.get(),
             ))
         }
     }

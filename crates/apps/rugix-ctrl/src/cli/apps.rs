@@ -224,7 +224,7 @@ pub(super) fn run(cmd: &AppsCommand) -> SystemResult<()> {
                             .collect::<Vec<_>>()
                             .into(),
                     )
-                    .with_size(file.state.size.map(|size| size.raw))
+                    .with_size(file.state.size.map(|size| size.get()))
                     .with_object(file.object.map(|object| object.to_string().into()))
                 })
                 .collect::<Vec<_>>();

@@ -154,7 +154,7 @@ fn sfdisk_script(table: &PartitionTable) -> String {
     }
     writeln!(&mut script, "label-id: {}", table.disk_id).unwrap();
     script.push_str("unit: sectors\n");
-    writeln!(&mut script, "sector-size: {}", table.block_size.raw).unwrap();
+    writeln!(&mut script, "sector-size: {}", table.block_size.get()).unwrap();
     if table.is_gpt() {
         if let Some(first_usable) = table.gpt_first_usable {
             writeln!(&mut script, "first-lba: {}", first_usable.into_raw()).unwrap();

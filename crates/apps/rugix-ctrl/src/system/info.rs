@@ -44,7 +44,7 @@ pub fn state_from_system(system: &System) -> SystemResult<SystemInfoOutput> {
                             .map(|(key, value)| (key.into(), value.into()))
                             .collect()
                     }),
-                    size: slot_state.as_ref().and_then(|s| s.size.map(|s| s.raw)),
+                    size: slot_state.as_ref().and_then(|s| s.size.map(|s| s.get())),
                     updated_at: (slot_state
                         .as_ref()
                         .and_then(|s| s.updated_at.map(|t| t.to_string())))

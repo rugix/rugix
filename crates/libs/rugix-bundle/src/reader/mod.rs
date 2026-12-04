@@ -498,7 +498,7 @@ impl PayloadReader<'_> {
         if self.remaining_data != NumBytes::ZERO {
             bail!(
                 "payload contains {} trailing encoded bytes",
-                self.remaining_data.raw
+                self.remaining_data.get()
             );
         }
         let payload_hash = payload_hasher.finalize();
@@ -601,7 +601,7 @@ impl PayloadTarget for File {
         let current_position = self
             .stream_position()
             .whatever("unable to get writing position")?;
-        self.seek(std::io::SeekFrom::Start(offset.raw))
+        self.seek(std::io::SeekFrom::Start(offset.get()))
             .whatever("unable to seek")?;
         buffer.resize(
             usize::try_from(size).whatever("block size does not fit into usize")?,
@@ -648,7 +648,7 @@ fn read_into_vec_at_depth(
         AtomHead::Value { length, .. } => {
             if output.byte_len() + length < limit {
                 let offset = output.len();
-                let length = usize::try_from(length.raw)
+                let length = usize::try_from(length.get())
                     .whatever("STLV value length does not fit into memory")?;
                 let end = offset
                     .checked_add(length)
@@ -761,14 +761,14 @@ fn validate_block_metadata_lengths(
 }
 
 fn uncompress_bytes(format: CompressionFormat, bytes: &[u8]) -> BundleResult<Vec<u8>> {
-    uncompress_bytes_with_limit(format, bytes, PAYLOAD_HEADER_SIZE_LIMIT.raw as usize)
+    uncompress_bytes_with_limit(format, bytes, PAYLOAD_HEADER_SIZE_LIMIT.get() as usize)
 }
 
 /// Size of an encoded block, checked against the payload's block size `limit` before
 /// allocation.
 fn encoded_block_size(range: &std::ops::Range<u64>, limit: NumBytes) -> BundleResult<usize> {
     let size = range.end - range.start;
-    if size > limit.raw {
+    if size > limit.get() {
         return Err(BundleError::Limit.report(format!(
             "encoded block of {size} bytes exceeds the {limit} limit"
         )));
@@ -782,7 +782,7 @@ fn uncompress_block(
     bytes: &[u8],
     limit: NumBytes,
 ) -> BundleResult<Vec<u8>> {
-    uncompress_bytes_with_limit(format, bytes, limit.raw as usize)
+    uncompress_bytes_with_limit(format, bytes, limit.get() as usize)
 }
 
 fn uncompress_bytes_with_limit(

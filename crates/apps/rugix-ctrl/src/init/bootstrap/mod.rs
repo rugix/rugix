@@ -161,7 +161,7 @@ pub fn run_bootstrap(
             device
                 .size()
                 .whatever("unable to read bootstrap partition size")?
-                == target.blocks_to_bytes(expected.size).raw,
+                == target.blocks_to_bytes(expected.size).get(),
             "kernel geometry for bootstrap partition {number} does not match the plan"
         );
         format_partition(device.path(), number, &layout, &data_config, data_number)

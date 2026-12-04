@@ -54,8 +54,8 @@ impl<'source> BlockFetcher<'source> {
         options: ReaderOptions,
     ) -> BundleResult<Self> {
         let access = source.range_source();
-        let start = source.progress().bytes_read.raw;
-        let plan = BlockPlan::new(encoding, start, payload_size.raw, provider)?;
+        let start = source.progress().bytes_read.get();
+        let plan = BlockPlan::new(encoding, start, payload_size.get(), provider)?;
         let ranges = access
             .map(|access| {
                 RangeFetcher::new(
@@ -110,7 +110,7 @@ impl<'source> BlockFetcher<'source> {
                 });
                 let decoded = if let Some(data) = local_data {
                     if self.ranges.is_none() {
-                        self.source.skip((range.end - range.start).into())?;
+                        self.source.skip(NumBytes::new(range.end - range.start))?;
                     }
                     (data, None)
                 } else if let Some(ranges) = &mut self.ranges {
@@ -172,7 +172,7 @@ impl<'source> BlockFetcher<'source> {
     pub(crate) fn progress(&self) -> BundleProgress {
         let mut progress = self.source.progress();
         if self.ranges.is_some() {
-            progress.bytes_read = self.encoded_position.into();
+            progress.bytes_read = NumBytes::new(self.encoded_position);
         }
         progress
     }
@@ -189,7 +189,9 @@ impl<'source> BlockFetcher<'source> {
         let sizes = self
             .decoded
             .into_iter()
-            .map(|(_, size)| u32::try_from(size.raw).whatever("decoded block is larger than 4 GiB"))
+            .map(|(_, size)| {
+                u32::try_from(size.get()).whatever("decoded block is larger than 4 GiB")
+            })
             .collect::<BundleResult<Vec<_>>>()?;
         Ok(format::BlockIndex {
             chunker: self.plan.chunker,
@@ -361,9 +363,9 @@ impl BlockPlan {
 
 fn read_local(block: &StoredBlock, limit: NumBytes) -> BundleResult<Vec<u8>> {
     let mut file = File::open(&block.file).whatever("unable to open stored block")?;
-    file.seek(SeekFrom::Start(block.offset.raw))
+    file.seek(SeekFrom::Start(block.offset.get()))
         .whatever("unable to seek stored block")?;
-    let mut data = vec![0; encoded_block_size(&(0..block.size.raw), limit)?];
+    let mut data = vec![0; encoded_block_size(&(0..block.size.get()), limit)?];
     std::io::Read::read_exact(&mut file, &mut data).whatever("unable to read stored block")?;
     Ok(decode(block.compression, data, limit)?.0)
 }
@@ -476,9 +478,9 @@ mod tests {
             )
             .unwrap();
             let payload_reader = reader.next_payload().unwrap().unwrap();
-            let length = payload_reader.remaining_data.raw;
+            let length = payload_reader.remaining_data.get();
             drop(payload_reader);
-            let start = reader.progress().bytes_read.raw;
+            let start = reader.progress().bytes_read.get();
             drop(reader);
             Self {
                 directory,
@@ -528,7 +530,7 @@ mod tests {
                 })?;
                 assert!(reader.progress().bytes_read >= payload_end);
                 last_position = reader.progress().bytes_read;
-                assert_eq!(info.size.raw as usize, self.payload.len());
+                assert_eq!(info.size.get() as usize, self.payload.len());
                 assert!(info.block_index.is_some());
                 decoded.push(fs::read(output).unwrap());
             }
@@ -760,8 +762,8 @@ mod tests {
         )
         .unwrap();
         let payload = metadata.next_payload().unwrap().unwrap();
-        let start = payload.reader().progress().bytes_read.raw;
-        fixture.payload_range = start..start + payload.remaining_data.raw;
+        let start = payload.reader().progress().bytes_read.get();
+        fixture.payload_range = start..start + payload.remaining_data.get();
         drop(payload);
         drop(metadata);
 

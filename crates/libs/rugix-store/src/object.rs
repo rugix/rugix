@@ -52,7 +52,10 @@ impl Object {
         }
         let object = Self { index };
         let limit = object.chunk_size_limit();
-        if object.chunks().any(|(_, size)| u64::from(size) > limit.raw) {
+        if object
+            .chunks()
+            .any(|(_, size)| u64::from(size) > limit.get())
+        {
             bail!("object {id} has a chunk exceeding the {limit} limit");
         }
         Ok(object)

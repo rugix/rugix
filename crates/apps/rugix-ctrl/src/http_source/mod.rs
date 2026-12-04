@@ -105,7 +105,7 @@ impl DownloadTracker {
     }
 
     pub fn size_hint(&self) -> Option<byte_calc::NumBytes> {
-        self.resource.size.map(Into::into)
+        self.resource.size.map(byte_calc::NumBytes::new)
     }
 }
 
@@ -820,7 +820,7 @@ mod tests {
         assert_eq!(bytes, b"0123");
         drop(left);
         assert_eq!(server.state.connections.load(Ordering::Relaxed), 2);
-        assert_eq!(tracker.get_download_stats().bytes_read.raw, 13);
+        assert_eq!(tracker.get_download_stats().bytes_read.get(), 13);
         let requests = server.state.requests.lock().unwrap();
         assert!(requests.iter().skip(1).all(|request| {
             request
@@ -850,7 +850,7 @@ mod tests {
         reader.read_to_end(&mut bytes).unwrap();
         assert_eq!(bytes, b"234567");
         drop(reader);
-        assert_eq!(tracker.get_download_stats().bytes_read.raw, 7);
+        assert_eq!(tracker.get_download_stats().bytes_read.get(), 7);
         assert!(
             server.state.requests.lock().unwrap()[2]
                 .to_ascii_lowercase()

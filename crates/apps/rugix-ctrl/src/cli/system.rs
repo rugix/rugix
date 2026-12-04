@@ -168,9 +168,9 @@ pub(super) fn run_slots(slots_command: &SlotsCommand) -> SystemResult<()> {
                     bail!("cannot create indices on custom slots");
                 }
             };
-            info!(expected_hash = %hash, slot_name = slot.name(), size = slot_state.size.map(|s| s.raw), "verifying slot");
+            info!(expected_hash = %hash, slot_name = slot.name(), size = slot_state.size.map(|s| s.get()), "verifying slot");
             let mut buffer = [0; 4096];
-            let mut remaining = slot_state.size.map(|s| s.raw).unwrap_or(u64::MAX);
+            let mut remaining = slot_state.size.map(|s| s.get()).unwrap_or(u64::MAX);
             let mut bytes_hashed = 0;
             while remaining > 0 {
                 let read = file.read(&mut buffer).whatever("error reading slot file")?;

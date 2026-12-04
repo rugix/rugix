@@ -143,7 +143,7 @@ impl BlockIndex {
                 raw: self.hashes.clone(),
             },
             block_sizes: format::Bytes {
-                raw: encode_block_sizes(self.sizes.iter().map(|size| size.raw as u32)),
+                raw: encode_block_sizes(self.sizes.iter().map(|size| size.get() as u32)),
             },
         };
         index_struct
@@ -271,7 +271,7 @@ impl BlockIndexBuilder {
 
     /// Finalize the and return the index.
     pub fn finalize(mut self) -> BlockIndex {
-        if self.pending_block_size > 0 {
+        if !self.pending_block_size.is_zero() {
             self.finalize_block();
         }
         self.index

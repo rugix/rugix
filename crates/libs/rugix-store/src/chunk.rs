@@ -43,7 +43,7 @@ pub(crate) fn read(
     size: u32,
     limit: NumBytes,
 ) -> StoreResult<Vec<u8>> {
-    if u64::from(size) > limit.raw {
+    if u64::from(size) > limit.get() {
         bail!("chunk {path:?} of {size} bytes exceeds the {limit} limit");
     }
     let size = size as usize;

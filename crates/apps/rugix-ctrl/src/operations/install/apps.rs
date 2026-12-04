@@ -746,7 +746,7 @@ mod tests {
             dir: &dir,
         };
         let state = install_app_file(&generation, &path, None, true, payload).unwrap();
-        assert_eq!(state.size.unwrap().raw, content.len() as u64);
+        assert_eq!(state.size.unwrap().get(), content.len() as u64);
         assert!(!dir.join(&path).exists());
         let mut stored = String::new();
         manager

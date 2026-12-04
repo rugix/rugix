@@ -155,11 +155,11 @@ pub fn pack(path: &Path, dst: &Path) -> BundleResult<HashDigest> {
         })
     }
     let bundle_header = format::encode::to_vec(&bundle_header, format::tags::BUNDLE_HEADER);
-    if bundle_header.len() as u64 > BUNDLE_HEADER_SIZE_LIMIT.raw {
+    if bundle_header.len() as u64 > BUNDLE_HEADER_SIZE_LIMIT.get() {
         bail!(
             "bundle header exceeds size limit: {} > {} bytes",
             bundle_header.len(),
-            BUNDLE_HEADER_SIZE_LIMIT.raw
+            BUNDLE_HEADER_SIZE_LIMIT.get()
         );
     }
     let header_hash = hash_algorithm.hash(&bundle_header);
