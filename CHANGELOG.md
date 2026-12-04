@@ -10,6 +10,10 @@
   algorithm restrictions that devices enforce, so it could accept bundles that a
   device configured with `signatures.algorithms` rejects.
 
+- `rugix-bundler signatures add` checks that the signature signs the bundle with
+  the same CMS parser as Rugix Ctrl. It no longer prints the CMS version and the
+  number of embedded certificates.
+
 ### Logging
 
 - Rugix Ctrl and Rugix Bundler set up logging the same way. Both read

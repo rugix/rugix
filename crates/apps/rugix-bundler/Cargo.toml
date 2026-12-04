@@ -12,7 +12,6 @@ publish = false
 [dependencies]
 bytes.workspace = true
 clap.workspace = true
-cms.workspace = true
 console.workspace = true
 jsonschema.workspace = true
 reportify.workspace = true

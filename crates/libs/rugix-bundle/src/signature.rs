@@ -134,8 +134,9 @@ mod tests {
         check_signatures(&BundleReader::start(source, None).unwrap(), roots)
     }
 
-    /// Verifies that a signature is accepted only by its root and only with an allowed
-    /// key algorithm, and that unsigned bundles are reported as such.
+    /// Verifies that a signature is recognized as signing only its own bundle, that it is
+    /// accepted only by its root and only with an allowed key algorithm, and that
+    /// unsigned bundles are reported as such.
     #[test]
     fn signatures_are_checked_against_roots_and_algorithms() {
         let directory = tempfile::tempdir().unwrap();
@@ -158,6 +159,15 @@ mod tests {
             .unwrap();
         let signed = directory.path().join("signed.rugixb");
         crate::add_bundle_signature(&unsigned, signature, &signed).unwrap();
+        fs::write(bundle_dir.join("payloads/file"), b"other payload").unwrap();
+        let other = directory.path().join("other.rugixb");
+        crate::builder::pack(&bundle_dir, &other).unwrap();
+        let other_signature = CmsSigner::new(&signer.cert, &signer.key)
+            .unwrap()
+            .sign(&crate::signed_metadata(&other).unwrap())
+            .unwrap();
+        crate::check_signed_bundle(&other, &other_signature).unwrap();
+        assert!(crate::check_signed_bundle(&unsigned, &other_signature).is_err());
 
         let root = || CmsVerifier::new(&ca).unwrap();
         let other_root = || CmsVerifier::new(&other_ca).unwrap();

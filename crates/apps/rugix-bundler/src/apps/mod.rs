@@ -181,13 +181,13 @@ fn tar_append_includes(archive: &mut tar::Builder<File>, includes: &[PathBuf]) -
 }
 
 /// Declare the log format of the workload in an app manifest.
-fn with_log_format(manifest: AppManifest, logs: &crate::PackLogsArgs) -> AppManifest {
+fn with_log_format(manifest: AppManifest, logs: &crate::args::PackLogsArgs) -> AppManifest {
     let Some(format) = logs.format else {
         return manifest;
     };
     let format = match format {
-        crate::LogFormat::Text => AppLogFormat::Text,
-        crate::LogFormat::Json => AppLogFormat::Json,
+        crate::args::LogFormat::Text => AppLogFormat::Text,
+        crate::args::LogFormat::Json => AppLogFormat::Json,
     };
     manifest.with_logs(Some(AppLogsConfig::new().with_format(Some(format))))
 }
@@ -196,7 +196,7 @@ fn with_log_format(manifest: AppManifest, logs: &crate::PackLogsArgs) -> AppMani
 fn append_configuration(
     archive: &mut tar::Builder<File>,
     manifest: AppManifest,
-    configuration: &crate::PackConfigurationArgs,
+    configuration: &crate::args::PackConfigurationArgs,
 ) -> BundleResult<AppManifest> {
     if configuration.schema.is_none() && configuration.default.is_none() {
         return Ok(manifest);
@@ -440,7 +440,7 @@ fn finalize_bundle(
 
 mod docker_compose;
 
-pub fn pack_docker_compose(cmd: &super::PackDockerComposeCmd) -> BundleResult<()> {
+pub fn pack_docker_compose(cmd: &crate::args::PackDockerComposeCmd) -> BundleResult<()> {
     docker_compose::pack(cmd)
 }
 
@@ -450,7 +450,7 @@ pub fn pack_docker_compose(cmd: &super::PackDockerComposeCmd) -> BundleResult<()
 /// - An `app-archive` payload containing `app.toml`, `systemd.service`, and any extra
 ///   included files/directories.
 /// - An `app-file` payload for the binary executable.
-pub fn pack_binary(cmd: &super::PackBinaryCmd) -> BundleResult<()> {
+pub fn pack_binary(cmd: &crate::args::PackBinaryCmd) -> BundleResult<()> {
     rugix_bundle::manifest::validate_app_name(&cmd.app)?;
     let bundle_dir = tempfile::TempDir::new().whatever("unable to create temp directory")?;
     let payloads_dir = bundle_dir.path().join("payloads");
@@ -511,7 +511,7 @@ pub fn pack_binary(cmd: &super::PackBinaryCmd) -> BundleResult<()> {
 /// Creates a bundle with:
 /// - An `app-archive` payload containing `app.toml`, the `orchestrator` script, and any
 ///   extra included files/directories.
-pub fn pack_generic(cmd: &super::PackGenericCmd) -> BundleResult<()> {
+pub fn pack_generic(cmd: &crate::args::PackGenericCmd) -> BundleResult<()> {
     rugix_bundle::manifest::validate_app_name(&cmd.app)?;
     let bundle_dir = tempfile::TempDir::new().whatever("unable to create temp directory")?;
     let payloads_dir = bundle_dir.path().join("payloads");
@@ -613,7 +613,7 @@ mod tests {
         let result = append_configuration(
             &mut archive,
             AppManifest::new("generic".to_owned()),
-            &crate::PackConfigurationArgs {
+            &crate::args::PackConfigurationArgs {
                 schema: Some(schema),
                 default: Some(default),
             },
@@ -636,16 +636,16 @@ mod tests {
         .unwrap();
 
         let output = tempdir.path().join("app.rugixb");
-        let cmd = crate::PackGenericCmd {
+        let cmd = crate::args::PackGenericCmd {
             app: "test_app".to_owned(),
             orchestrator: app_dir.join("orchestrator"),
             includes: Vec::new(),
             components: vec![app_dir.join("components")],
-            configuration: crate::PackConfigurationArgs {
+            configuration: crate::args::PackConfigurationArgs {
                 schema: None,
                 default: None,
             },
-            logs: crate::PackLogsArgs { format: None },
+            logs: crate::args::PackLogsArgs { format: None },
             metadata_file: None,
             output: output.clone(),
         };

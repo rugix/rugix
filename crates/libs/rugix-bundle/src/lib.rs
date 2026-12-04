@@ -166,10 +166,31 @@ pub fn signed_metadata(bundle: &Path) -> BundleResult<Vec<u8>> {
     ))
 }
 
+/// Check that an externally produced CMS signature signs the header of `bundle`.
+///
+/// This does not verify the signature itself or its certificates, which
+/// [`signature::check_signatures`] does. Run it before [`add_bundle_signature`] to catch
+/// a signature of the wrong bundle.
+pub fn check_signed_bundle(bundle: &Path, signature: &[u8]) -> BundleResult<()> {
+    if signature.len() > MAX_CMS_SIGNATURE_SIZE {
+        return Err(BundleError::Limit.report("CMS signature exceeds the 16 KiB size limit"));
+    }
+    let inspection = rugix_pki::inspect_cms(signature).whatever("invalid CMS signature")?;
+    let Some(content) = inspection.content else {
+        reportify::bail!("CMS signature has no signed content");
+    };
+    let metadata = decode_slice::<SignedMetadata>(&content)?;
+    if metadata.header_hash != bundle_hash(bundle)? {
+        reportify::bail!("signature does not sign this bundle");
+    }
+    Ok(())
+}
+
 /// Append an externally produced CMS signature and atomically write a bundle copy.
 ///
 /// The input and output must refer to different files. Existing signatures and
-/// encoded payloads are preserved; this function stores the supplied signature.
+/// encoded payloads are preserved; this function stores the supplied signature without
+/// checking it. See [`check_signed_bundle`].
 pub fn add_bundle_signature(bundle: &Path, signature: Vec<u8>, out: &Path) -> BundleResult<()> {
     if paths_refer_to_same_file(bundle, out)? {
         reportify::bail!("input and output bundle must be different files");
