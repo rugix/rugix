@@ -288,20 +288,25 @@ pub(crate) enum SignaturesCmd {
         /// Output path.
         out: PathBuf,
     },
-    /// Verify that the bundle has been signed by one of the given root certificates.
+    /// Verify the signatures of a bundle.
     ///
-    /// Applies the same check as Rugix Ctrl with the same roots and algorithms.
+    /// With root certificates, a signature must chain to one of them. With `--config`,
+    /// the signatures must satisfy the signature settings of a Rugix Ctrl configuration
+    /// file. Either way, the command applies the same check as Rugix Ctrl.
     Verify {
         /// Accept only signatures with these key algorithms, such as `ml-dsa-65`.
         ///
         /// Applies to the signer and every certificate in the chain. By default, all
         /// supported algorithms are accepted.
-        #[clap(long = "algorithm")]
+        #[clap(long = "algorithm", conflicts_with = "config")]
         algorithms: Vec<rugix_pki::KeyAlgorithm>,
+        /// Apply the signature settings of a Rugix Ctrl configuration file.
+        #[clap(long)]
+        config: Option<PathBuf>,
         /// Bundle to verify.
         bundle: PathBuf,
         /// Root certificates.
-        #[clap(required = true)]
+        #[clap(required_unless_present = "config", conflicts_with = "config")]
         certs: Vec<PathBuf>,
     },
 }

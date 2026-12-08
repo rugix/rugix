@@ -19,7 +19,7 @@ rugix-pki.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 si-crypto-hashes.workspace = true
-sidex.workspace = true
+sidex = { workspace = true, features = ["toml"] }
 tempfile.workspace = true
 thiserror.workspace = true
 toml.workspace = true

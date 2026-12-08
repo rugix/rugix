@@ -1,3 +1,5 @@
+import ::rugix_bundle::signatures::SignaturesConfig
+
 /// Rugix Ctrl configuration.
 #[json(rename_all = "kebab-case")]
 record Config {
@@ -15,47 +17,6 @@ record InstallConfig {
     ///
     /// Disabled by default. Verified indices from installed payloads are always retained.
     auto_index?: bool,
-}
-
-#[json(rename_all = "kebab-case")]
-record SignaturesConfig {
-    /// Paths to root certificates.
-    /// 
-    roots: [string],
-    /// Key algorithms allowed for bundle signatures.
-    ///
-    /// Applies to the CMS signature and to every certificate signature in its chain.
-    /// Defaults to all supported key algorithms.
-    algorithms?: [SignatureKeyAlgorithm],
-}
-
-/// Public key algorithm of a signing key.
-#[json(tagged = externally)]
-variant SignatureKeyAlgorithm {
-    /// ECDSA with a P-256 key.
-    #[json(name = "ecdsa-p256")]
-    EcdsaP256,
-    /// ECDSA with a P-384 key.
-    #[json(name = "ecdsa-p384")]
-    EcdsaP384,
-    /// ECDSA with a P-521 key. Only CA certificates can use P-521 keys.
-    #[json(name = "ecdsa-p521")]
-    EcdsaP521,
-    /// RSA with PKCS#1 v1.5 or PSS padding.
-    #[json(name = "rsa")]
-    Rsa,
-    /// Ed25519.
-    #[json(name = "ed25519")]
-    Ed25519,
-    /// ML-DSA-44 (FIPS 204).
-    #[json(name = "ml-dsa-44")]
-    MlDsa44,
-    /// ML-DSA-65 (FIPS 204).
-    #[json(name = "ml-dsa-65")]
-    MlDsa65,
-    /// ML-DSA-87 (FIPS 204).
-    #[json(name = "ml-dsa-87")]
-    MlDsa87,
 }
 
 #[json(rename_all = "kebab-case")]

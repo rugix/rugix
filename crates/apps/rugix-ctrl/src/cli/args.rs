@@ -161,9 +161,9 @@ pub enum UpdateCommand {
         bundle: String,
         /// Skip bundle verification (insecure, do not use in production).
         ///
-        /// By default, either a valid signature is required or a bundle hash has to be
-        /// specified with `--bundle-hash`. This flag allows the installation of update
-        /// bundles without either of those.
+        /// By default, either signatures satisfying the configured signature settings
+        /// are required or a bundle hash has to be specified with `--bundle-hash`. This
+        /// flag allows the installation of update bundles without either of those.
         #[clap(long)]
         insecure_skip_bundle_verification: bool,
         /// Allow payloads without a block index (insecure, do not use in production).
@@ -177,7 +177,8 @@ pub enum UpdateCommand {
         skip_compatibility_check: bool,
         /// Root certificate to use for signature verification.
         ///
-        /// This overrides the configured default certificate.
+        /// This replaces the configured root certificates. It cannot be used when
+        /// signature policies are configured.
         #[clap(long)]
         root_cert: Option<PathBuf>,
         /// Expected bundle hash.
@@ -359,9 +360,9 @@ pub enum AppsCommand {
         no_activate: bool,
         /// Skip bundle verification (insecure, do not use in production).
         ///
-        /// By default, either a valid signature is required or a bundle hash has to be
-        /// specified with `--bundle-hash`. This flag allows the installation of app
-        /// bundles without either of those.
+        /// By default, either signatures satisfying the configured signature settings
+        /// are required or a bundle hash has to be specified with `--bundle-hash`. This
+        /// flag allows the installation of app bundles without either of those.
         #[clap(long)]
         insecure_skip_bundle_verification: bool,
         /// Allow payloads without a block index (insecure, do not use in production).
@@ -375,7 +376,8 @@ pub enum AppsCommand {
         skip_compatibility_check: bool,
         /// Root certificate to use for signature verification.
         ///
-        /// This overrides the configured default certificate.
+        /// This replaces the configured root certificates. It cannot be used when
+        /// signature policies are configured.
         #[clap(long)]
         root_cert: Option<PathBuf>,
         /// Expected bundle hash.

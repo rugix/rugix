@@ -8,20 +8,10 @@ use crate::BundleResult;
 use reportify::ResultExt;
 use rugix_fs::path::ValidatedRelativePath;
 
-sidex::include_bundle! {
-    #[allow(
-        clippy::redundant_static_lifetimes,
-        clippy::empty_docs,
-        clippy::manual_unwrap_or_default,
-        clippy::match_single_binding
-    )]
-    rugix_bundle as generated
-}
-
 pub mod app_exports;
 
-pub use generated::compose;
-pub use generated::manifest::*;
+pub use crate::schema::compose;
+pub use crate::schema::manifest::*;
 
 /// Latest version of the app manifest (`app.toml`) format.
 ///

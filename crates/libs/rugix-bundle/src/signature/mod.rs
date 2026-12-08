@@ -1,13 +1,13 @@
 //! Creation and verification of bundle signatures.
 //!
 //! A bundle signature is a CMS signature over the bundle's signed metadata, which
-//! contains the hash of the bundle header. [`check_signatures`] accepts a bundle if one
-//! of its signatures verifies against one of the given trust roots and covers the header
-//! the reader has read. Each [`CmsVerifier`] holds one root together with the key
-//! algorithms it accepts, so restricting algorithms applies to every root.
+//! contains the hash of the bundle header. [`check_signatures`] accepts a bundle if its
+//! signatures satisfy one of the given [policies](policy). A policy is satisfied when,
+//! for each of its signers, a signature verifies against one of the signer's roots and
+//! covers the header the reader has read.
 //!
 //! Rugix Ctrl and Rugix Bundler both use this check, so a bundle that the bundler
-//! accepts is accepted by devices configured with the same roots and algorithms.
+//! accepts is accepted by devices configured with the same signature settings.
 //!
 //! External signers sign the [`signed_metadata`] of a bundle. [`check_matches_bundle`]
 //! checks that a signature signs a given bundle and [`add_signature`] appends it.
@@ -20,6 +20,8 @@ use reportify::ResultExt;
 use reportify::bail;
 use rugix_pki::CmsVerifier;
 
+use self::policy::SignaturePolicy;
+use self::policy::SignerRequirement;
 use crate::BUNDLE_HEADER_SIZE_LIMIT;
 use crate::BundleError;
 use crate::BundleResult;
@@ -39,21 +41,24 @@ use crate::reader::read_into_vec;
 use crate::reader::read_optional_metadata;
 use crate::reader::read_until_start;
 
+pub mod policy;
+
 /// Outcome of checking a bundle's signatures.
 #[derive(Debug)]
-#[non_exhaustive]
 pub enum SignatureCheck {
-    /// A signature from one of the roots covers the bundle header.
+    /// The signatures satisfy a policy.
     Verified {
-        /// Index of the accepted signature.
-        signature: usize,
+        /// Index of the satisfied policy.
+        policy: usize,
+        /// Index of the signature accepted for each of the policy's signers.
+        signatures: Vec<usize>,
     },
     /// The bundle has no signatures.
     Unsigned,
-    /// No signature verifies against the roots and covers the bundle header.
+    /// The signatures satisfy no policy.
     Rejected {
-        /// Why each signature was rejected.
-        failures: Vec<SignatureFailure>,
+        /// Signers of the policies that no signature matches.
+        unmatched: Vec<UnmatchedSigner>,
     },
 }
 
@@ -62,6 +67,17 @@ impl SignatureCheck {
     pub fn is_verified(&self) -> bool {
         matches!(self, Self::Verified { .. })
     }
+}
+
+/// Signer of a policy that no signature matches.
+#[derive(Debug)]
+pub struct UnmatchedSigner {
+    /// Index of the policy.
+    pub policy: usize,
+    /// Index of the signer within the policy.
+    pub signer: usize,
+    /// Why each signature was rejected for the signer.
+    pub failures: Vec<SignatureFailure>,
 }
 
 /// Reason for rejecting one signature.
@@ -73,22 +89,55 @@ pub struct SignatureFailure {
     pub error: Report<BundleError>,
 }
 
-/// Check the signatures of the bundle `reader` against the given trust roots.
-pub fn check_signatures(reader: &BundleReader, roots: &[CmsVerifier]) -> SignatureCheck {
+/// Check the signatures of the bundle `reader` against the given policies.
+///
+/// One signature can match several signers, also of the same policy.
+pub fn check_signatures(reader: &BundleReader, policies: &[SignaturePolicy]) -> SignatureCheck {
     let Some(signatures) = reader.signatures() else {
         return SignatureCheck::Unsigned;
     };
+    let mut unmatched = Vec::new();
+    for (policy_index, policy) in policies.iter().enumerate() {
+        let mut matched = Vec::new();
+        let mut policy_unmatched = Vec::new();
+        for (signer_index, signer) in policy.signers.iter().enumerate() {
+            match find_matching_signature(reader, &signatures.cms_signatures, signer) {
+                Ok(signature) => matched.push(signature),
+                Err(failures) => policy_unmatched.push(UnmatchedSigner {
+                    policy: policy_index,
+                    signer: signer_index,
+                    failures,
+                }),
+            }
+        }
+        if policy_unmatched.is_empty() {
+            return SignatureCheck::Verified {
+                policy: policy_index,
+                signatures: matched,
+            };
+        }
+        unmatched.extend(policy_unmatched);
+    }
+    SignatureCheck::Rejected { unmatched }
+}
+
+/// Find the first signature that matches the signer, or why each signature does not.
+fn find_matching_signature(
+    reader: &BundleReader,
+    signatures: &[Bytes],
+    signer: &SignerRequirement,
+) -> Result<usize, Vec<SignatureFailure>> {
     let mut failures = Vec::new();
-    for (index, signature) in signatures.cms_signatures.iter().enumerate() {
-        match check_signature(reader, &signature.raw, roots) {
-            Ok(()) => return SignatureCheck::Verified { signature: index },
+    for (index, signature) in signatures.iter().enumerate() {
+        match check_signature(reader, &signature.raw, &signer.roots) {
+            Ok(()) => return Ok(index),
             Err(error) => failures.push(SignatureFailure {
                 signature: index,
                 error,
             }),
         }
     }
-    SignatureCheck::Rejected { failures }
+    Err(failures)
 }
 
 /// Check that one CMS signature verifies against a root and covers the bundle header.
@@ -228,6 +277,8 @@ mod tests {
 
     use super::SignatureCheck;
     use super::check_signatures;
+    use super::policy::SignaturePolicy;
+    use super::policy::SignerRequirement;
     use crate::reader::BundleReader;
     use crate::reader::BundleSource;
 
@@ -258,16 +309,18 @@ mod tests {
         )
     }
 
-    fn check(bundle: &std::path::Path, roots: &[CmsVerifier]) -> SignatureCheck {
+    fn check(bundle: &std::path::Path, policies: &[SignaturePolicy]) -> SignatureCheck {
         let source = BundleSource::from_seekable(File::open(bundle).unwrap()).unwrap();
-        check_signatures(&BundleReader::start(source, None).unwrap(), roots)
+        check_signatures(&BundleReader::start(source, None).unwrap(), policies)
     }
 
     /// Verifies that a signature is recognized as signing only its own bundle, that it is
     /// accepted only by its root and only with an allowed key algorithm, and that
-    /// unsigned bundles are reported as such.
+    /// unsigned bundles are reported as such. A policy with two signers requires a
+    /// signature from each, one signature can match both, and a later policy can accept
+    /// a bundle that an earlier one rejects.
     #[test]
-    fn signatures_are_checked_against_roots_and_algorithms() {
+    fn signatures_are_checked_against_policies() {
         let directory = tempfile::tempdir().unwrap();
         let bundle_dir = directory.path().join("bundle");
         fs::create_dir_all(bundle_dir.join("payloads")).unwrap();
@@ -281,13 +334,18 @@ mod tests {
         let unsigned = directory.path().join("unsigned.rugixb");
         crate::builder::pack(&bundle_dir, &unsigned).unwrap();
         let (ca, signer) = pki();
-        let (other_ca, _) = pki();
-        let signature = CmsSigner::new(&signer.cert, &signer.key)
-            .unwrap()
-            .sign(&super::signed_metadata(&unsigned).unwrap())
-            .unwrap();
-        let signed = directory.path().join("signed.rugixb");
-        super::add_signature(&unsigned, signature, &signed).unwrap();
+        let (other_ca, other_signer) = pki();
+        let sign = |signer: &Pem, bundle: &std::path::Path, out: &str| {
+            let signature = CmsSigner::new(&signer.cert, &signer.key)
+                .unwrap()
+                .sign(&super::signed_metadata(bundle).unwrap())
+                .unwrap();
+            let out = directory.path().join(out);
+            super::add_signature(bundle, signature, &out).unwrap();
+            out
+        };
+        let signed = sign(&signer, &unsigned, "signed.rugixb");
+        let cosigned = sign(&other_signer, &signed, "cosigned.rugixb");
         fs::write(bundle_dir.join("payloads/file"), b"other payload").unwrap();
         let other = directory.path().join("other.rugixb");
         crate::builder::pack(&bundle_dir, &other).unwrap();
@@ -297,25 +355,71 @@ mod tests {
             .unwrap();
         super::check_matches_bundle(&other, &other_signature).unwrap();
         assert!(super::check_matches_bundle(&unsigned, &other_signature).is_err());
+        let mismatched = directory.path().join("mismatched.rugixb");
+        super::add_signature(&unsigned, other_signature, &mismatched).unwrap();
 
         let root = || CmsVerifier::new(&ca).unwrap();
         let other_root = || CmsVerifier::new(&other_ca).unwrap();
+        let single = |roots| SignaturePolicy::single_signer(roots);
         assert!(matches!(
-            check(&signed, &[other_root(), root()]),
-            SignatureCheck::Verified { signature: 0 }
+            check(&signed, &[single(vec![other_root(), root()])]),
+            SignatureCheck::Verified { policy: 0, signatures } if signatures == [0]
         ));
         assert!(matches!(
-            check(&signed, &[other_root()]),
-            SignatureCheck::Rejected { failures } if failures.len() == 1
+            check(&signed, &[single(vec![other_root()])]),
+            SignatureCheck::Rejected { unmatched } if unmatched[0].failures.len() == 1
         ));
         let post_quantum_only = root().with_allowed_key_algorithms(&[KeyAlgorithm::MlDsa65]);
         assert!(matches!(
-            check(&signed, &[post_quantum_only]),
+            check(&signed, &[single(vec![post_quantum_only])]),
             SignatureCheck::Rejected { .. }
         ));
         assert!(matches!(
-            check(&unsigned, &[root()]),
+            check(&unsigned, &[single(vec![root()])]),
             SignatureCheck::Unsigned
+        ));
+        assert!(matches!(
+            check(&mismatched, &[single(vec![root()])]),
+            SignatureCheck::Rejected { unmatched } if format!("{:?}", unmatched[0].failures[0].error)
+                .contains("signature covers a different bundle header")
+        ));
+
+        let two_signer_policy = || SignaturePolicy {
+            signers: vec![
+                SignerRequirement {
+                    roots: vec![root()],
+                },
+                SignerRequirement {
+                    roots: vec![other_root()],
+                },
+            ],
+        };
+        assert!(matches!(
+            check(&signed, &[two_signer_policy()]),
+            SignatureCheck::Rejected { unmatched }
+                if unmatched.len() == 1 && unmatched[0].signer == 1
+        ));
+        assert!(matches!(
+            check(&cosigned, &[two_signer_policy()]),
+            SignatureCheck::Verified { policy: 0, signatures } if signatures == [0, 1]
+        ));
+        assert!(matches!(
+            check(&signed, &[two_signer_policy(), single(vec![root()])]),
+            SignatureCheck::Verified { policy: 1, .. }
+        ));
+        let overlapping = SignaturePolicy {
+            signers: vec![
+                SignerRequirement {
+                    roots: vec![root()],
+                },
+                SignerRequirement {
+                    roots: vec![other_root(), root()],
+                },
+            ],
+        };
+        assert!(matches!(
+            check(&signed, &[overlapping]),
+            SignatureCheck::Verified { signatures, .. } if signatures == [0, 0]
         ));
     }
 
