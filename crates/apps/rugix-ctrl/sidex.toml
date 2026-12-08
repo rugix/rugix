@@ -4,8 +4,14 @@ version = "1"
 description = "Sidex schema for Rugix Ctrl."
 authors = ["Silitics GmbH <info@silitics.com>"]
 
+[dependencies.rugix_bundle]
+path = "../../libs/rugix-bundle"
+
 [backend.json-schema]
 
 [backend.rust]
 derive = ["Clone", "Debug"]
 plugins = ["builder", "serde"]
+
+[backend.rust.external]
+rugix_bundle = "::rugix_bundle::schema"

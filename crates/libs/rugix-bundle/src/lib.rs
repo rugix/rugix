@@ -15,6 +15,7 @@
 //! - [`block_encoding`] builds encoded payloads and block indices.
 //! - [`compression`] compresses and decompresses blocks with bounded memory.
 //! - [`signature`] creates and checks bundle signatures.
+//! - [`schema`] contains the types generated from the Sidex schemas.
 //! - [`xdelta`] integrates Xdelta compression and decompression.
 //!
 //! [`bundle_hash`] computes the hash that identifies a bundle and that its signatures
@@ -45,6 +46,7 @@ pub mod compression;
 pub mod format;
 pub mod manifest;
 pub mod reader;
+pub mod schema;
 pub mod signature;
 pub mod xdelta;
 

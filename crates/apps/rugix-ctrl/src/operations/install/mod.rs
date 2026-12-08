@@ -4,7 +4,6 @@ use std::fs;
 use std::fs::File;
 use std::io;
 use std::io::Write;
-use std::path::Path;
 
 use reportify::ResultExt;
 use reportify::bail;
@@ -16,6 +15,9 @@ use rugix_bundle::reader::PayloadTarget;
 use rugix_bundle::reader::ReaderOptions;
 use rugix_bundle::signature::SignatureCheck;
 use rugix_bundle::signature::check_signatures;
+use rugix_bundle::signature::policy::SignaturePolicy;
+use rugix_bundle::signature::policy::load_policies;
+use rugix_bundle::signature::policy::root_verifier;
 use serde::Deserialize;
 use serde::Serialize;
 use si_crypto_hashes::HashAlgorithm;
@@ -36,7 +38,6 @@ use crate::error::CtrlResult;
 use crate::schema::apps::AppConfiguration;
 use crate::schema::apps::AppOrigin;
 use crate::schema::config::Config;
-use crate::schema::config::SignatureKeyAlgorithm;
 use crate::schema::output::ComponentsCheckOutput;
 use crate::system::System;
 use crate::system::boot_groups::BootGroup;
@@ -564,6 +565,7 @@ fn start_verified_bundle(
     kind: BundleKind,
     reader_options: ReaderOptions,
 ) -> CtrlResult<BundleReader> {
+    check_explicit_root(config, options.root_cert.as_deref())?;
     let bundle_reader = match kind {
         BundleKind::App => {
             BundleReader::start_with_options(source, options.bundle_hash, reader_options)
@@ -574,15 +576,13 @@ fn start_verified_bundle(
                 .whatever("unable to read bundle")?
         }
     };
-    let root_certs = configured_signature_roots(config, options.root_cert.as_deref());
-    let allowed_key_algorithms = configured_signature_key_algorithms(config);
-    let bundle_verified = options.bundle_hash.is_some()
-        || verify_bundle_signature(
-            &root_certs,
-            allowed_key_algorithms.as_deref(),
+    if options.bundle_hash.is_none()
+        && !options.insecure_skip_bundle_verification
+        && !verify_bundle_signatures(
+            &signature_policies(config, options.root_cert.as_deref())?,
             &bundle_reader,
-        )?;
-    if !bundle_verified && !options.insecure_skip_bundle_verification {
+        )
+    {
         match kind {
             BundleKind::App => {
                 bail!("bundle verification failed, refusing to install app bundle")
@@ -595,107 +595,72 @@ fn start_verified_bundle(
     Ok(bundle_reader)
 }
 
-fn configured_signature_roots<'a>(
-    config: &'a Config,
-    explicit: Option<&'a [u8]>,
-) -> Vec<SignatureRoot<'a>> {
-    if let Some(explicit) = explicit {
-        return vec![SignatureRoot::ExplicitCertificate(explicit)];
-    }
-    config
+/// Fail if an explicit root certificate would replace configured signature policies,
+/// which may require several signatures.
+fn check_explicit_root(config: &Config, explicit_root: Option<&[u8]>) -> CtrlResult<()> {
+    let policies_configured = config
         .signatures
         .as_ref()
-        .map(|config| {
-            config
-                .roots
-                .iter()
-                .map(|root| SignatureRoot::ConfiguredPath(Path::new(root)))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// Key algorithms allowed for bundle signatures, or `None` to allow all supported ones.
-fn configured_signature_key_algorithms(config: &Config) -> Option<Vec<rugix_pki::KeyAlgorithm>> {
-    let algorithms = config.signatures.as_ref()?.algorithms.as_ref()?;
-    Some(
-        algorithms
-            .iter()
-            .map(|algorithm| match algorithm {
-                SignatureKeyAlgorithm::EcdsaP256 => rugix_pki::KeyAlgorithm::EcdsaP256,
-                SignatureKeyAlgorithm::EcdsaP384 => rugix_pki::KeyAlgorithm::EcdsaP384,
-                SignatureKeyAlgorithm::EcdsaP521 => rugix_pki::KeyAlgorithm::EcdsaP521,
-                SignatureKeyAlgorithm::Rsa => rugix_pki::KeyAlgorithm::Rsa,
-                SignatureKeyAlgorithm::Ed25519 => rugix_pki::KeyAlgorithm::Ed25519,
-                SignatureKeyAlgorithm::MlDsa44 => rugix_pki::KeyAlgorithm::MlDsa44,
-                SignatureKeyAlgorithm::MlDsa65 => rugix_pki::KeyAlgorithm::MlDsa65,
-                SignatureKeyAlgorithm::MlDsa87 => rugix_pki::KeyAlgorithm::MlDsa87,
-            })
-            .collect(),
-    )
-}
-
-fn verify_bundle_signature(
-    root_certs: &[SignatureRoot<'_>],
-    allowed_key_algorithms: Option<&[rugix_pki::KeyAlgorithm]>,
-    bundle_reader: &BundleReader,
-) -> CtrlResult<bool> {
-    if root_certs.is_empty() {
-        return Ok(false);
+        .is_some_and(|signatures| signatures.policies.is_some());
+    if explicit_root.is_some() && policies_configured {
+        bail!("an explicit root certificate cannot be used with configured signature policies");
     }
-    let Some(signatures) = bundle_reader.signatures() else {
-        warn!(
-            root_count = root_certs.len(),
-            "root certificates configured but no signatures found"
-        );
-        return Ok(false);
-    };
-    let mut verifiers = Vec::new();
-    let mut root_errors = 0usize;
-    for (root_index, root_cert) in root_certs.iter().enumerate() {
-        let verifier: CtrlResult<rugix_pki::CmsVerifier> = match root_cert {
-            SignatureRoot::ConfiguredPath(path) => fs::read(path)
-                .whatever("unable to read root certificate")
-                .and_then(|cert_pem| {
-                    rugix_pki::CmsVerifier::new(&cert_pem).whatever("unable to create CMS verifier")
-                }),
-            SignatureRoot::ExplicitCertificate(cert_pem) => {
-                rugix_pki::CmsVerifier::new(cert_pem).whatever("unable to create CMS verifier")
+    Ok(())
+}
+
+/// Policies that bundle signatures must satisfy.
+///
+/// An explicit root certificate replaces the configured roots, see
+/// [`check_explicit_root`].
+fn signature_policies(
+    config: &Config,
+    explicit_root: Option<&[u8]>,
+) -> CtrlResult<Vec<SignaturePolicy>> {
+    let signatures = config.signatures.as_ref();
+    let Some(explicit_root) = explicit_root else {
+        return match signatures {
+            Some(signatures) => {
+                load_policies(signatures).whatever("unable to load signature policies")
             }
+            None => Ok(Vec::new()),
         };
-        match verifier {
-            Ok(verifier) => verifiers.push(match allowed_key_algorithms {
-                Some(allowed) => verifier.with_allowed_key_algorithms(allowed),
-                None => verifier,
-            }),
-            Err(error) => {
-                root_errors += 1;
-                warn!(root_index, error = ?error, "unable to load signature root");
-            }
-        }
+    };
+    let algorithms = signatures.and_then(|signatures| signatures.algorithms.as_deref());
+    let root = root_verifier(explicit_root, algorithms).whatever("invalid root certificate")?;
+    Ok(vec![SignaturePolicy::single_signer(vec![root])])
+}
+
+/// Check whether the bundle's signatures satisfy one of the policies.
+fn verify_bundle_signatures(policies: &[SignaturePolicy], bundle_reader: &BundleReader) -> bool {
+    if policies.is_empty() {
+        warn!("no signature roots or policies configured");
+        return false;
     }
-    info!(
-        signature_count = signatures.cms_signatures.len(),
-        root_count = verifiers.len(),
-        "checking bundle signatures"
-    );
-    match check_signatures(bundle_reader, &verifiers) {
-        SignatureCheck::Verified { signature } => {
-            info!(signature_index = signature, "found valid signature");
-            Ok(true)
+    info!(policy_count = policies.len(), "checking bundle signatures");
+    match check_signatures(bundle_reader, policies) {
+        SignatureCheck::Verified { policy, signatures } => {
+            info!(policy, ?signatures, "bundle signatures satisfy policy");
+            true
         }
-        SignatureCheck::Rejected { failures } => {
-            for failure in &failures {
-                info!(signature_index = failure.signature, error = ?failure.error, "signature rejected");
+        SignatureCheck::Rejected { unmatched } => {
+            for signer in &unmatched {
+                for failure in &signer.failures {
+                    info!(
+                        policy = signer.policy,
+                        signer = signer.signer,
+                        signature = failure.signature,
+                        error = ?failure.error,
+                        "signature does not match signer"
+                    );
+                }
             }
-            warn!(
-                root_errors,
-                verification_errors = failures.len(),
-                "no configured signature root accepted a bundle signature"
-            );
-            Ok(false)
+            warn!("bundle signatures satisfy no signature policy");
+            false
         }
-        _ => Ok(false),
+        SignatureCheck::Unsigned => {
+            warn!("signature policies configured but no signatures found");
+            false
+        }
     }
 }
 
@@ -707,11 +672,6 @@ fn requires_bundle_components(config: &Config) -> bool {
         .unwrap_or(false)
 }
 
-enum SignatureRoot<'a> {
-    ConfiguredPath(&'a Path),
-    ExplicitCertificate(&'a [u8]),
-}
-
 #[cfg(test)]
 mod tests {
     use std::io;
@@ -719,15 +679,18 @@ mod tests {
 
     use rugix_bundle::reader::BundleReader;
     use rugix_bundle::reader::BundleSource;
+    use rugix_bundle::reader::ReaderOptions;
 
+    use super::BundleInstallOptions;
+    use super::BundleKind;
     use super::HashWriter;
     use super::ProgressCursors;
-    use super::configured_signature_key_algorithms;
-    use super::configured_signature_roots;
     use super::enforce_bundle_component_policy;
     use super::require_update_target;
     use super::requires_bundle_components;
-    use super::verify_bundle_signature;
+    use super::signature_policies;
+    use super::start_verified_bundle;
+    use super::verify_bundle_signatures;
     use crate::schema::config::Config;
 
     #[test]
@@ -805,9 +768,11 @@ mod tests {
 
     /// With `signatures.algorithms` set to ML-DSA, a bundle signed only with ECDSA is
     /// rejected, while a bundle that also carries an ML-DSA signature is accepted. All
-    /// documented algorithm names are accepted.
+    /// documented algorithm names are accepted. A hybrid policy requires both an ECDSA
+    /// and an ML-DSA signature, and an explicit root cannot replace it, even when a
+    /// bundle hash or the insecure bypass skips signature verification.
     #[test]
-    fn configured_algorithms_restrict_accepted_signatures() {
+    fn signature_settings_decide_accepted_signatures() {
         let dir = tempfile::tempdir().unwrap();
         let path = |name: &str| dir.path().join(name);
         std::fs::create_dir_all(path("bundle/payloads")).unwrap();
@@ -821,7 +786,7 @@ mod tests {
         rugix_bundle::builder::pack(&path("bundle"), &path("unsigned.rugixb")).unwrap();
         let metadata = rugix_bundle::signature::signed_metadata(&path("unsigned.rugixb")).unwrap();
 
-        let sign = |key_algorithm: &str, prefix: &str, bundle: &str, out: &str| {
+        let create_pki = |key_algorithm: &str, prefix: &str| {
             for command in [
                 format!("genpkey -algorithm {key_algorithm} -out {prefix}-root.key"),
                 format!("genpkey -algorithm {key_algorithm} -out {prefix}-signer.key"),
@@ -843,7 +808,9 @@ mod tests {
                     .unwrap();
                 assert!(status.success(), "openssl {command} failed");
             }
-            let read = |name: String| std::fs::read(path(&name)).unwrap();
+        };
+        let read = |name: String| std::fs::read(path(&name)).unwrap();
+        let sign = |prefix: &str, bundle: &str, out: &str| {
             let signature = rugix_pki::CmsSigner::new(
                 &read(format!("{prefix}-signer.crt")),
                 &read(format!("{prefix}-signer.key")),
@@ -853,30 +820,28 @@ mod tests {
             .unwrap();
             rugix_bundle::signature::add_signature(&path(bundle), signature, &path(out)).unwrap();
         };
-        sign(
-            "EC -pkeyopt ec_paramgen_curve:P-256",
-            "ecdsa",
-            "unsigned.rugixb",
-            "ecdsa.rugixb",
-        );
-        sign("ML-DSA-65", "ml-dsa", "ecdsa.rugixb", "both.rugixb");
+        create_pki("EC -pkeyopt ec_paramgen_curve:P-256", "ecdsa");
+        create_pki("ML-DSA-65", "ml-dsa");
+        sign("ecdsa", "unsigned.rugixb", "ecdsa.rugixb");
+        sign("ml-dsa", "unsigned.rugixb", "ml-dsa.rugixb");
+        sign("ml-dsa", "ecdsa.rugixb", "both.rugixb");
 
-        let roots = format!(
-            "[signatures]\nroots = [{:?}, {:?}]\n",
-            path("ecdsa-root.crt"),
-            path("ml-dsa-root.crt"),
-        );
-        let verifies = |config: &str, bundle: &str| {
+        let ecdsa_root = path("ecdsa-root.crt");
+        let ml_dsa_root = path("ml-dsa-root.crt");
+        let roots = format!("[signatures]\nroots = [{ecdsa_root:?}, {ml_dsa_root:?}]\n");
+        let policies = |config: &str, explicit_root: Option<&[u8]>| {
             let config: Config = toml::from_str(config).unwrap();
+            signature_policies(&config, explicit_root)
+        };
+        let verifies_with_root = |config: &str, explicit_root: Option<&[u8]>, bundle: &str| {
             let source =
                 BundleSource::from_seekable(std::fs::File::open(path(bundle)).unwrap()).unwrap();
-            verify_bundle_signature(
-                &configured_signature_roots(&config, None),
-                configured_signature_key_algorithms(&config).as_deref(),
+            verify_bundle_signatures(
+                &policies(config, explicit_root).unwrap(),
                 &BundleReader::start(source, None).unwrap(),
             )
-            .unwrap()
         };
+        let verifies = |config: &str, bundle: &str| verifies_with_root(config, None, bundle);
         let ml_dsa_only = format!("{roots}algorithms = [\"ml-dsa-65\", \"ml-dsa-87\"]\n");
         let all_documented = format!(
             "{roots}algorithms = [\"ecdsa-p256\", \"ecdsa-p384\", \"ecdsa-p521\", \"rsa\", \
@@ -886,5 +851,55 @@ mod tests {
         assert!(verifies(&all_documented, "ecdsa.rugixb"));
         assert!(!verifies(&ml_dsa_only, "ecdsa.rugixb"));
         assert!(verifies(&ml_dsa_only, "both.rugixb"));
+        let ecdsa_root_pem = std::fs::read(&ecdsa_root).unwrap();
+        assert!(verifies_with_root(
+            "",
+            Some(&ecdsa_root_pem),
+            "ecdsa.rugixb"
+        ));
+        assert!(!verifies_with_root(
+            &ml_dsa_only,
+            Some(&ecdsa_root_pem),
+            "ecdsa.rugixb"
+        ));
+
+        let hybrid = format!(
+            "[[signatures.policies]]\nsigners = [\n  \
+             {{ roots = [{ecdsa_root:?}], algorithms = [\"ecdsa-p256\"] }},\n  \
+             {{ roots = [{ml_dsa_root:?}], algorithms = [\"ml-dsa-65\"] }},\n]\n"
+        );
+        assert!(!verifies(&hybrid, "ecdsa.rugixb"));
+        assert!(!verifies(&hybrid, "ml-dsa.rugixb"));
+        assert!(verifies(&hybrid, "both.rugixb"));
+        let hybrid_config: Config = toml::from_str(&hybrid).unwrap();
+        let bundle_hash = rugix_bundle::bundle_hash(&path("ecdsa.rugixb")).unwrap();
+        let bypasses = [
+            BundleInstallOptions {
+                insecure_skip_bundle_verification: true,
+                ..BundleInstallOptions::default()
+            },
+            BundleInstallOptions {
+                bundle_hash: Some(bundle_hash),
+                ..BundleInstallOptions::default()
+            },
+        ];
+        for mut options in bypasses {
+            let start = |options: &BundleInstallOptions| {
+                let source =
+                    BundleSource::from_seekable(std::fs::File::open(path("ecdsa.rugixb")).unwrap())
+                        .unwrap();
+                start_verified_bundle(
+                    &hybrid_config,
+                    source,
+                    options,
+                    BundleKind::System,
+                    ReaderOptions::default(),
+                )
+                .map(|_| ())
+            };
+            assert!(start(&options).is_ok());
+            options.root_cert = Some(ecdsa_root_pem.clone());
+            assert!(start(&options).is_err());
+        }
     }
 }

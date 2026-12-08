@@ -5,7 +5,7 @@
   "description": "Rugix Ctrl configuration.",
   "properties": {
     "signatures": {
-      "$ref": "#/$defs/rugix_ctrl.config.SignaturesConfig"
+      "$ref": "#/$defs/rugix_bundle.signatures.SignaturesConfig"
     },
     "compatibility": {
       "$ref": "#/$defs/rugix_ctrl.config.CompatibilityConfig"
@@ -17,6 +17,83 @@
   "required": [],
   "unevaluatedProperties": false,
   "$defs": {
+    "rugix_bundle.signatures.SignatureKeyAlgorithm": {
+      "enum": [
+        "ecdsa-p256",
+        "ecdsa-p384",
+        "ecdsa-p521",
+        "rsa",
+        "ed25519",
+        "ml-dsa-44",
+        "ml-dsa-65",
+        "ml-dsa-87"
+      ],
+      "description": "Public key algorithm of a signing key."
+    },
+    "rugix_bundle.signatures.SignaturePolicy": {
+      "type": "object",
+      "description": "Signatures that a bundle must carry.",
+      "properties": {
+        "signers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rugix_bundle.signatures.SignerRequirement"
+          }
+        }
+      },
+      "required": [
+        "signers"
+      ],
+      "unevaluatedProperties": false
+    },
+    "rugix_bundle.signatures.SignaturesConfig": {
+      "type": "object",
+      "description": "Signatures that Rugix Ctrl requires of bundles.\n\nConfigure either `roots` and `algorithms`, which require one signature, or\n`policies`.",
+      "properties": {
+        "roots": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "algorithms": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rugix_bundle.signatures.SignatureKeyAlgorithm"
+          }
+        },
+        "policies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rugix_bundle.signatures.SignaturePolicy"
+          }
+        }
+      },
+      "required": [],
+      "unevaluatedProperties": false
+    },
+    "rugix_bundle.signatures.SignerRequirement": {
+      "type": "object",
+      "description": "Signer that a policy requires.",
+      "properties": {
+        "roots": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "algorithms": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rugix_bundle.signatures.SignatureKeyAlgorithm"
+          }
+        }
+      },
+      "required": [
+        "roots"
+      ],
+      "unevaluatedProperties": false
+    },
     "rugix_ctrl.config.CompatibilityConfig": {
       "type": "object",
       "properties": {
@@ -35,40 +112,6 @@
         }
       },
       "required": [],
-      "unevaluatedProperties": false
-    },
-    "rugix_ctrl.config.SignatureKeyAlgorithm": {
-      "enum": [
-        "ecdsa-p256",
-        "ecdsa-p384",
-        "ecdsa-p521",
-        "rsa",
-        "ed25519",
-        "ml-dsa-44",
-        "ml-dsa-65",
-        "ml-dsa-87"
-      ],
-      "description": "Public key algorithm of a signing key."
-    },
-    "rugix_ctrl.config.SignaturesConfig": {
-      "type": "object",
-      "properties": {
-        "roots": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "algorithms": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/rugix_ctrl.config.SignatureKeyAlgorithm"
-          }
-        }
-      },
-      "required": [
-        "roots"
-      ],
       "unevaluatedProperties": false
     }
   }

@@ -1,0 +1,87 @@
+//! Signature settings of Rugix Ctrl, which Rugix Bundler also applies.
+
+/// Signatures that Rugix Ctrl requires of bundles.
+///
+/// Configure either `roots` and `algorithms`, which require one signature, or
+/// `policies`.
+#[json(rename_all = "kebab-case")]
+record SignaturesConfig {
+    /// Paths to root certificates.
+    ///
+    /// A bundle is accepted when one of its signatures chains to one of these roots. An
+    /// empty list accepts no signatures.
+    roots?: [string],
+    /// Key algorithms allowed for signatures from `roots`.
+    ///
+    /// Applies to the CMS signature and to every certificate signature in its chain.
+    /// Defaults to all supported key algorithms.
+    algorithms?: [SignatureKeyAlgorithm],
+    /// Signature policies.
+    ///
+    /// A bundle is accepted when its signatures satisfy one of these policies.
+    #[validate({ 1 <= _.size }, message = "The signature settings require at least one policy.")]
+    policies?: [SignaturePolicy],
+}
+
+/// Signatures that a bundle must carry.
+#[json(rename_all = "kebab-case")]
+record SignaturePolicy {
+    /// Signers that must all have signed the bundle.
+    ///
+    /// One signature can count for several signers.
+    #[validate({ 1 <= _.size }, message = "A policy requires at least one signer.")]
+    signers: [SignerRequirement],
+}
+
+/// Signer that a policy requires.
+#[json(rename_all = "kebab-case")]
+record SignerRequirement {
+    /// Paths to root certificates.
+    ///
+    /// The signer's signature must chain to one of these roots.
+    #[validate({ 1 <= _.size }, message = "A signer requires at least one root.")]
+    roots: [string],
+    /// Key algorithms allowed for the signer's signature.
+    ///
+    /// Applies to the CMS signature and to every certificate signature in its chain.
+    /// Defaults to all supported key algorithms.
+    algorithms?: [SignatureKeyAlgorithm],
+}
+
+/// Public key algorithm of a signing key.
+#[json(tagged = externally)]
+variant SignatureKeyAlgorithm {
+    /// ECDSA with a P-256 key.
+    #[json(name = "ecdsa-p256")]
+    EcdsaP256,
+    /// ECDSA with a P-384 key.
+    #[json(name = "ecdsa-p384")]
+    EcdsaP384,
+    /// ECDSA with a P-521 key. Only CA certificates can use P-521 keys.
+    #[json(name = "ecdsa-p521")]
+    EcdsaP521,
+    /// RSA with PKCS#1 v1.5 or PSS padding.
+    #[json(name = "rsa")]
+    Rsa,
+    /// Ed25519.
+    #[json(name = "ed25519")]
+    Ed25519,
+    /// ML-DSA-44 (FIPS 204).
+    #[json(name = "ml-dsa-44")]
+    MlDsa44,
+    /// ML-DSA-65 (FIPS 204).
+    #[json(name = "ml-dsa-65")]
+    MlDsa65,
+    /// ML-DSA-87 (FIPS 204).
+    #[json(name = "ml-dsa-87")]
+    MlDsa87,
+}
+
+/// Signature settings of a Rugix Ctrl configuration file.
+///
+/// Rugix Bundler reads these settings to apply the same check as Rugix Ctrl.
+#[json(rename_all = "kebab-case")]
+record CtrlSignaturesConfig {
+    /// Signature settings.
+    signatures?: SignaturesConfig,
+}

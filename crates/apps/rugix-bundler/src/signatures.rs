@@ -2,6 +2,8 @@
 
 use std::fs::File;
 use std::io::Read;
+use std::path::Path;
+use std::path::PathBuf;
 
 use reportify::ResultExt;
 use reportify::bail;
@@ -12,7 +14,11 @@ use rugix_bundle::signature::SignatureCheck;
 use rugix_bundle::signature::add_signature;
 use rugix_bundle::signature::check_matches_bundle;
 use rugix_bundle::signature::check_signatures;
+use rugix_bundle::signature::policy::SignaturePolicy;
+use rugix_bundle::signature::policy::load_policies;
+use rugix_bundle::signature::policy::parse_ctrl_signatures_config;
 use rugix_bundle::signature::signed_metadata;
+use rugix_pki::CmsVerifier;
 
 use crate::args::SignaturesCmd;
 
@@ -75,38 +81,72 @@ pub(crate) fn run(cmd: SignaturesCmd) -> BundleResult<()> {
         }
         SignaturesCmd::Verify {
             algorithms,
+            config,
             bundle,
             certs,
         } => {
+            let policies = match config {
+                Some(config) => load_config_policies(&config)?,
+                None => vec![SignaturePolicy::single_signer(load_root_verifiers(
+                    &certs,
+                    &algorithms,
+                )?)],
+            };
             let source = BundleSource::from_seekable(
                 File::open(&bundle).whatever("unable to open bundle")?,
             )?;
             let reader = BundleReader::start(source, None)?;
-            let mut roots = Vec::new();
-            for cert in &certs {
-                let cert_pem = std::fs::read(cert)
-                    .whatever_with(|_| format!("unable to read root certificate {cert:?}"))?;
-                let verifier = rugix_pki::CmsVerifier::new(&cert_pem)
-                    .whatever("unable to create CMS verifier")?;
-                roots.push(if algorithms.is_empty() {
-                    verifier
-                } else {
-                    verifier.with_allowed_key_algorithms(&algorithms)
-                });
-            }
-            match check_signatures(&reader, &roots) {
-                SignatureCheck::Verified { signature } => {
-                    println!("Signature {signature} is valid.");
+            match check_signatures(&reader, &policies) {
+                SignatureCheck::Verified { policy, signatures } => {
+                    println!("Policy {policy} is satisfied by signatures {signatures:?}.");
                 }
-                SignatureCheck::Rejected { failures } => {
-                    for failure in failures {
-                        eprintln!("Signature {}: {:?}", failure.signature, failure.error);
+                SignatureCheck::Rejected { unmatched } => {
+                    for signer in unmatched {
+                        for failure in signer.failures {
+                            eprintln!(
+                                "Policy {}, signer {}, signature {}: {:?}",
+                                signer.policy, signer.signer, failure.signature, failure.error
+                            );
+                        }
                     }
-                    bail!("no valid signature found");
+                    bail!("signatures satisfy no policy");
                 }
-                _ => bail!("no signatures found"),
+                SignatureCheck::Unsigned => bail!("no signatures found"),
             }
         }
     }
     Ok(())
+}
+
+/// Load the signature policies of a Rugix Ctrl configuration file.
+fn load_config_policies(path: &Path) -> BundleResult<Vec<SignaturePolicy>> {
+    let config = std::fs::read_to_string(path).whatever("unable to read configuration file")?;
+    let Some(signatures) = parse_ctrl_signatures_config(&config)? else {
+        bail!("configuration file has no signature settings");
+    };
+    let policies = load_policies(&signatures)?;
+    if policies.is_empty() {
+        bail!("configuration file has no signature roots or policies");
+    }
+    Ok(policies)
+}
+
+/// Create verifiers for root certificates, restricted to `algorithms` unless empty.
+fn load_root_verifiers(
+    certs: &[PathBuf],
+    algorithms: &[rugix_pki::KeyAlgorithm],
+) -> BundleResult<Vec<CmsVerifier>> {
+    let mut roots = Vec::new();
+    for cert in certs {
+        let cert_pem = std::fs::read(cert)
+            .whatever_with(|_| format!("unable to read root certificate {cert:?}"))?;
+        let verifier = CmsVerifier::new(&cert_pem)
+            .whatever_with(|_| format!("unable to parse root certificate {cert:?}"))?;
+        roots.push(if algorithms.is_empty() {
+            verifier
+        } else {
+            verifier.with_allowed_key_algorithms(algorithms)
+        });
+    }
+    Ok(roots)
 }
