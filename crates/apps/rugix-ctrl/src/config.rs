@@ -21,7 +21,7 @@ pub fn load_ctrl_config() -> CtrlResult<Config> {
 }
 
 /// Parse the configuration and validate its signature settings.
-fn parse_ctrl_config(content: &str) -> CtrlResult<Config> {
+pub(crate) fn parse_ctrl_config(content: &str) -> CtrlResult<Config> {
     let (config, unknown_fields) = sidex::formats::toml::from_str_with_unknown::<Config>(content)
         .whatever("unable to parse configuration file")?;
     validate_signatures_config(config.signatures.as_ref(), &unknown_fields)
@@ -32,6 +32,7 @@ fn parse_ctrl_config(content: &str) -> CtrlResult<Config> {
 #[cfg(test)]
 mod tests {
     use super::parse_ctrl_config;
+    use crate::schema::config::Config;
 
     /// Unknown signature settings, which may restrict policies in later versions, and
     /// invalid signature settings make the configuration fail to load, while other
@@ -78,6 +79,30 @@ mod tests {
             ),
         ] {
             assert!(error(&config).contains(reason), "{config}");
+        }
+    }
+
+    /// Configurations in the syntax of earlier releases load into the same values as
+    /// with the Serde-based loader that earlier releases used.
+    #[test]
+    fn earlier_configurations_load_as_before() {
+        for config in [
+            "[signatures]\nroots = [\"/etc/rugix/root.crt\"]\n",
+            "[signatures]\nroots = [\"/etc/rugix/bundle-root.crt\"]\n\n[install]\nauto-index = true\n",
+            "[signatures]\nroots = [\"/etc/rugix/ml-dsa-root.crt\"]\n\
+             algorithms = [\"ecdsa-p256\", \"ecdsa-p384\", \"ecdsa-p521\", \"rsa\", \"ed25519\", \
+             \"ml-dsa-44\", \"ml-dsa-65\", \"ml-dsa-87\"]\n",
+            "[signatures]\nroots = []\n",
+            "[compatibility]\nrequire-bundle-components = true\n\n[install]\nauto-index = false\n",
+            "[unknown]\nsetting = 1\n",
+            "",
+        ] {
+            let previous: Config = toml::from_str(config).unwrap();
+            assert_eq!(
+                format!("{:?}", parse_ctrl_config(config).unwrap()),
+                format!("{previous:?}"),
+                "{config}"
+            );
         }
     }
 }

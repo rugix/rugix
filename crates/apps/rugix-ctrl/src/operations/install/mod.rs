@@ -685,6 +685,7 @@ mod tests {
     use super::BundleKind;
     use super::HashWriter;
     use super::ProgressCursors;
+    use super::check_explicit_root;
     use super::enforce_bundle_component_policy;
     use super::require_update_target;
     use super::requires_bundle_components;
@@ -900,6 +901,105 @@ mod tests {
             assert!(start(&options).is_ok());
             options.root_cert = Some(ecdsa_root_pem.clone());
             assert!(start(&options).is_err());
+        }
+    }
+
+    /// Bundles signed by Rugix Bundler 1.5.1 and signature settings in the syntax of
+    /// Rugix 1.5.1 verify exactly as they did with Rugix Ctrl 1.5.1. The expected
+    /// results were recorded with the verification code of Rugix Ctrl before signature
+    /// policies existed. An explicit root certificate replaces the configured roots and
+    /// keeps the configured algorithms, as before.
+    #[test]
+    fn rugix_1_5_1_bundles_and_settings_verify_as_before() {
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/signatures-1.5.1");
+        let root = |name: &str| fixtures.join(name);
+        let (ecdsa, ml_dsa, other) = (
+            root("ecdsa-root.crt"),
+            root("ml-dsa-root.crt"),
+            root("other-root.crt"),
+        );
+        let missing = root("missing.crt");
+        let ml_dsa_only = "algorithms = [\"ml-dsa-65\", \"ml-dsa-87\"]\n";
+        // Each case lists the results for `ecdsa.rugixb`, `hybrid.rugixb`, and
+        // `unsigned.rugixb`.
+        let cases = [
+            (
+                format!("[signatures]\nroots = [{ecdsa:?}]\n"),
+                None,
+                [true, true, false],
+            ),
+            (
+                format!("[signatures]\nroots = [{ml_dsa:?}]\n"),
+                None,
+                [false, true, false],
+            ),
+            (
+                format!("[signatures]\nroots = [{other:?}]\n"),
+                None,
+                [false, false, false],
+            ),
+            (
+                format!("[signatures]\nroots = [{ecdsa:?}, {ml_dsa:?}]\n{ml_dsa_only}"),
+                None,
+                [false, true, false],
+            ),
+            (
+                format!("[signatures]\nroots = [{ecdsa:?}]\nalgorithms = [\"ed25519\"]\n"),
+                None,
+                [false, false, false],
+            ),
+            (
+                format!("[signatures]\nroots = [{other:?}, {ecdsa:?}]\n"),
+                None,
+                [true, true, false],
+            ),
+            (
+                "[signatures]\nroots = []\n".to_owned(),
+                None,
+                [false, false, false],
+            ),
+            (String::new(), None, [false, false, false]),
+            (
+                format!("[signatures]\nroots = [{ecdsa:?}]\nalgorithms = [\"ecdsa-p256\"]\n"),
+                None,
+                [true, true, false],
+            ),
+            (
+                format!("[signatures]\nroots = [{missing:?}, {ecdsa:?}]\n"),
+                None,
+                [true, true, false],
+            ),
+            (
+                format!("[signatures]\nroots = [{ecdsa:?}, {ml_dsa:?}]\n{ml_dsa_only}"),
+                Some(&ecdsa),
+                [false, false, false],
+            ),
+            (String::new(), Some(&ml_dsa), [false, true, false]),
+            (
+                format!("[signatures]\nroots = [{other:?}]\n"),
+                Some(&ecdsa),
+                [true, true, false],
+            ),
+        ];
+        for (config_text, explicit_root, expected) in cases {
+            let config = crate::config::parse_ctrl_config(&config_text).unwrap();
+            let explicit_root = explicit_root.map(|path| std::fs::read(path).unwrap());
+            check_explicit_root(&config, explicit_root.as_deref()).unwrap();
+            let policies = signature_policies(&config, explicit_root.as_deref()).unwrap();
+            let results = ["ecdsa.rugixb", "hybrid.rugixb", "unsigned.rugixb"].map(|bundle| {
+                let source = BundleSource::from_seekable(
+                    std::fs::File::open(fixtures.join(bundle)).unwrap(),
+                )
+                .unwrap();
+                verify_bundle_signatures(&policies, &BundleReader::start(source, None).unwrap())
+            });
+            assert_eq!(
+                results,
+                expected,
+                "{config_text} with explicit root {:?}",
+                explicit_root.is_some()
+            );
         }
     }
 }
