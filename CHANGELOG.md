@@ -281,6 +281,11 @@
 - Local bundle paths starting with `http`, such as `httpd.rugixb`, are no longer
   taken for URLs. Large HTTP retry backoffs no longer abort Rugix Ctrl.
 
+### Dependencies
+
+- Update serde_json to 1.0.157 to address RUSTSEC-2026-0649, RUSTSEC-2026-0650, and
+  RUSTSEC-2026-0659.
+
 ## Version 1.5.1
 
 Rugix 1.5.1 adds post-quantum ML-DSA signatures for update bundles and a setting
