@@ -24,6 +24,7 @@ rugix-version.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml_ng.workspace = true
+sidex.workspace = true
 si-crypto-hashes.workspace = true
 si-observability.workspace = true
 tar.workspace = true

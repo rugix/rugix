@@ -91,6 +91,7 @@ pub fn pack(cmd: &crate::args::PackDockerComposeCmd) -> BundleResult<()> {
                 ));
             }
             m = super::with_log_format(m, &cmd.logs);
+            m = super::exports::with_exports(m, &cmd.exports)?;
             m = super::append_configuration(&mut archive, m, &cmd.configuration)?;
             let environment = parse_configuration_environment(&cmd.configuration_environment)?;
             if !environment.is_empty() {

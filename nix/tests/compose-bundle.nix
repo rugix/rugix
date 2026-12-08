@@ -15,6 +15,14 @@ let
     version = "1";
     compose.services.worker.image = "localhost/test-image:original";
     images.worker = image;
+    exports = [
+      {
+        id = "web";
+        protocol = "http";
+        port = 8080;
+        path = "/admin/";
+      }
+    ];
   };
 in
 # Use real archives and Skopeo to verify payloads, content tags, and archive-source pinning.
@@ -33,6 +41,7 @@ pkgs.runCommand "compose-bundle-test"
       *) echo "Expected a bundle-local content tag" >&2; exit 1 ;;
     esac
     grep -F "$tag" base/docker-compose.yml
+    grep -F 'path = "/admin/"' base/app.toml
     grep -F 'pull_policy: never' base/docker-compose.yml
     if grep -q x-rugix base/docker-compose.yml; then
       echo "Build-only image options leaked into packaged Compose" >&2

@@ -3,8 +3,11 @@
 use indexmap::IndexMap;
 use reportify::ResultExt;
 use reportify::bail;
+use rugix_bundle::manifest::AppExport;
+use rugix_bundle::manifest::app_exports::ManifestExport;
 use serde::Deserialize;
 use serde::Serialize;
+use sidex::types::Str;
 use tracing::error;
 use tracing::info;
 use tracing::warn;
@@ -19,7 +22,9 @@ use crate::error::CtrlResult;
 use crate::schema::apps::AppConfiguration;
 use crate::schema::apps::AppState;
 use crate::schema::output::AppConfigurationSetOutput;
+use crate::schema::output::AppExportOutput;
 use crate::schema::output::AppGcAppOutput;
+use crate::schema::output::AppHttpExportOutput;
 use crate::schema::output::AppInfoOutput;
 use crate::schema::output::AppListEntryOutput;
 use crate::schema::output::AppLogRecord;
@@ -436,11 +441,44 @@ fn query_app(manager: &AppManager, app: String) -> CtrlResult<AppInfoOutput> {
         })
         .collect();
     let orchestrator = read_orchestrator(manager, &app, current);
+    let exports = read_exports(manager, &app, current);
     Ok(
         AppInfoOutput::new(app, status, lifecycle, generation_entries)
             .with_orchestrator(orchestrator.map(Into::into))
-            .with_desired_configuration_revision(desired_configuration_revision),
+            .with_desired_configuration_revision(desired_configuration_revision)
+            .with_exports(exports.map(Into::into)),
     )
+}
+
+/// Read the exports of an app's active generation for inspection output.
+fn read_exports(
+    manager: &AppManager,
+    app: &str,
+    generation: Option<u64>,
+) -> Option<Vec<AppExportOutput>> {
+    let generation = generation?;
+    match manager.read_exports(app, generation) {
+        Ok(exports) => Some(exports.into_iter().map(export_output).collect()),
+        Err(error) => {
+            tracing::error!(app, generation, error = ?error, "unable to read app manifest");
+            None
+        }
+    }
+}
+
+/// Convert an export of a manifest into its inspection output with defaults applied.
+fn export_output(export: ManifestExport) -> AppExportOutput {
+    let extensions = (!export.extensions.is_empty()).then_some(export.extensions);
+    match export.export {
+        AppExport::Http(http) => {
+            let id = Str::from(http.id);
+            let title = http.title.unwrap_or_else(|| id.clone());
+            let path = http.path.unwrap_or_else(|| "/".into());
+            AppExportOutput::Http(
+                AppHttpExportOutput::new(id, title, http.port, path).with_extensions(extensions),
+            )
+        }
+    }
 }
 
 /// Read the orchestrator of an app's active generation for inspection output.

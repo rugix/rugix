@@ -18,6 +18,7 @@
   platform ? null,
   healthCheckTimeout ? 120,
   imageLocation ? "store",
+  exports ? [ ],
 }:
 
 assert lib.assertMsg (
@@ -73,7 +74,13 @@ let
   ++ lib.concatMap (component: [
     "--components"
     (toString component)
-  ]) components;
+  ]) components
+  ++ lib.concatMap (export: [
+    "--export"
+    (lib.concatStringsSep "," (
+      lib.mapAttrsToList (field: value: "${field}=${toString value}") export
+    ))
+  ]) exports;
 in
 runCommand "${name}-${version}"
   {

@@ -2,6 +2,7 @@
 //!
 //! Reexports the generated manifest types and [`compose`] image options and metadata.
 //! [`validate_manifest`] checks manifest paths, app names, and app deliveries before use.
+//! [`app_exports`] decodes the exports of app manifests.
 
 use crate::BundleResult;
 use reportify::ResultExt;
@@ -16,6 +17,8 @@ sidex::include_bundle! {
     )]
     rugix_bundle as generated
 }
+
+pub mod app_exports;
 
 pub use generated::compose;
 pub use generated::manifest::*;

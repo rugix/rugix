@@ -142,7 +142,78 @@ record AppManifest {
     docker_compose?: DockerComposeConfig,
     /// Log configuration.
     logs?: AppLogsConfig,
+    /// Services of the app's workload offered for access from outside the device.
+    ///
+    /// The first export is the app's primary interface. Rugix Ctrl reads each
+    /// export on its own and skips, with a warning, exports that it cannot fully
+    /// interpret (see [`AppExport`]).
+    exports?: [AppExport],
 }
+
+/// Service of an app's workload offered for access from outside the device.
+///
+/// An export only describes the service. Consumers, such as a fleet management
+/// agent, decide whether and to whom they make it reachable. An export carries no
+/// authentication: the workload authenticates users itself if it needs to.
+///
+/// Later versions add protocols and optional fields without changing the format
+/// version of the manifest. Rugix Ctrl skips an export with a protocol or a field
+/// that it does not know, or with an invalid value, so that no reader acts on a
+/// partial understanding of an export. Fields whose names start with `x-` are
+/// reserved for consumers. Rugix Ctrl does not interpret them and reports them
+/// unchanged.
+#[json(tag = "protocol", rename_all = "lowercase")]
+variant AppExport {
+    /// HTTP service.
+    Http: AppHttpExport,
+}
+
+/// Export of an HTTP service.
+///
+/// The workload speaks plain HTTP/1.1, including WebSocket upgrades. Clients reach
+/// the export through a transport that encrypts the connection, such as a proxy.
+#[json(rename_all = "kebab-case")]
+record AppHttpExport {
+    /// Stable identifier of the export, unique within the app.
+    ///
+    /// Consumers refer to the export by its identifier, so it must not change
+    /// between versions of the app.
+    id: AppExportId,
+    /// Name shown to users. Defaults to `id`.
+    #[validate(
+        { 1 <= _.size <= 64 },
+        message = "Title must be between 1 and 64 characters."
+    )]
+    title?: string,
+    /// Port on which the workload accepts connections on `127.0.0.1`.
+    #[validate({ 1 <= _ }, message = "Port must be between 1 and 65535.")]
+    port: u16,
+    /// Path that clients open. Defaults to `/`.
+    ///
+    /// The path does not restrict access: the whole port is reachable.
+    #[validate(
+        { _.size <= 1024 },
+        message = "Path must be at most 1024 characters."
+    )]
+    #[validate(
+        { matches(_, "^/([^/?#\\s][^?#\\s]*)?$") },
+        message = "Path must start with a single `/` and must not contain a query, a fragment, or whitespace."
+    )]
+    path?: string,
+}
+
+/// Identifier of an export.
+///
+/// Lowercase letters, digits, and hyphens, starting with a letter.
+#[validate(
+    { 1 <= _.size <= 63 },
+    message = "Export identifier must be between 1 and 63 characters."
+)]
+#[validate(
+    { matches(_, "^[a-z][a-z0-9-]*$") },
+    message = "Export identifier must consist of lowercase letters, digits, and hyphens and start with a letter."
+)]
+wrapper AppExportId: string
 
 /// Log configuration of an app.
 #[json(rename_all = "kebab-case")]

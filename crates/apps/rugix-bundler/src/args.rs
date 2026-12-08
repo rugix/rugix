@@ -112,6 +112,9 @@ pub(crate) struct PackDockerComposeCmd {
     /// Log configuration of the app.
     #[clap(flatten)]
     pub(crate) logs: PackLogsArgs,
+    /// Services of the app offered for access from outside the device.
+    #[clap(flatten)]
+    pub(crate) exports: PackExportsArgs,
     /// Project an application configuration value into the Compose environment.
     ///
     /// Values use `NAME=JSON_POINTER` syntax and may be repeated.
@@ -165,6 +168,9 @@ pub(crate) struct PackBinaryCmd {
     /// Log configuration of the app.
     #[clap(flatten)]
     pub(crate) logs: PackLogsArgs,
+    /// Services of the app offered for access from outside the device.
+    #[clap(flatten)]
+    pub(crate) exports: PackExportsArgs,
     /// Path to a JSON file with arbitrary metadata to include in the bundle.
     #[clap(long)]
     pub(crate) metadata_file: Option<PathBuf>,
@@ -192,11 +198,26 @@ pub(crate) struct PackGenericCmd {
     /// Log configuration of the app.
     #[clap(flatten)]
     pub(crate) logs: PackLogsArgs,
+    /// Services of the app offered for access from outside the device.
+    #[clap(flatten)]
+    pub(crate) exports: PackExportsArgs,
     /// Path to a JSON file with arbitrary metadata to include in the bundle.
     #[clap(long)]
     pub(crate) metadata_file: Option<PathBuf>,
     /// Output bundle file.
     pub(crate) output: PathBuf,
+}
+
+/// Exports shared by all app orchestrators.
+#[derive(Debug, ClapArgs)]
+pub(crate) struct PackExportsArgs {
+    /// Declare a service of the app offered for access from outside the device.
+    ///
+    /// Lists the fields of the export as comma-separated `NAME=VALUE` pairs, for
+    /// example `id=web,protocol=http,port=8080,path=/admin/,title=Admin`. May be
+    /// repeated. The first export is the app's primary interface.
+    #[clap(long = "export", value_name = "FIELDS")]
+    pub(crate) exports: Vec<String>,
 }
 
 /// Application configuration files shared by all app orchestrators.

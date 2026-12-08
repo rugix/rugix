@@ -1634,6 +1634,7 @@ dependencies = [
  "serde_yaml_ng",
  "si-crypto-hashes",
  "si-observability",
+ "sidex",
  "tar",
  "tempfile",
  "toml",
