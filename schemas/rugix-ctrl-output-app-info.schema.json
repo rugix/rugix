@@ -30,6 +30,12 @@
       "items": {
         "$ref": "#/$defs/rugix_ctrl.output.GenerationInfoOutput"
       }
+    },
+    "exports": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/rugix_ctrl.output.AppExportOutput"
+      }
     }
   },
   "required": [
@@ -315,6 +321,46 @@
           },
           "required": [
             "state"
+          ]
+        }
+      ]
+    },
+    "rugix_ctrl.output.AppExportOutput": {
+      "description": "Service of an app's workload offered for access from outside the device.\n\nLater versions add protocols. Readers skip exports with a protocol they do not\nknow.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "http"
+            },
+            "id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "port": {
+              "type": "integer",
+              "maximum": 65535,
+              "minimum": 0
+            },
+            "path": {
+              "type": "string"
+            },
+            "extensions": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/rugix_ctrl.output.JsonValue"
+              }
+            }
+          },
+          "required": [
+            "protocol",
+            "id",
+            "title",
+            "port",
+            "path"
           ]
         }
       ]

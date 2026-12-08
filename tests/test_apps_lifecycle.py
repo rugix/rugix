@@ -54,7 +54,12 @@ def generic_app_bundle(bundler: Bundler, rugix_project: Path) -> Path:
     output.unlink(missing_ok=True)
     return bundler.apps_pack(
         "generic",
-        ["--app", GENERIC_APP],
+        [
+            "--app",
+            GENERIC_APP,
+            "--export",
+            "id=web,protocol=http,port=8080,title=Web",
+        ],
         rugix_project / "apps" / "generic-hello" / "orchestrator",
         output,
     )
@@ -66,10 +71,11 @@ def test_app_lifecycle(
     generic_app_bundle: Path,
     bundle_url: Callable[[Path], str],
 ) -> None:
-    """Installed apps run their workloads. Deactivating an app stops it and
-    clears its generation, while stopping it keeps the generation. Activated
-    and started apps run again, the binary app also after a reboot. Removing
-    the apps removes them from the list."""
+    """Installed apps run their workloads and report the exports of their
+    active generation. Deactivating an app stops it and clears its generation,
+    while stopping it keeps the generation. Activated and started apps run
+    again, the binary app also after a reboot. Removing the apps removes them
+    from the list."""
     assert apps(vm) == {}
 
     install_app(vm, bundle_url(binary_app_bundle))
@@ -84,12 +90,17 @@ def test_app_lifecycle(
             1,
         )
         assert [entry["active"] for entry in info["generations"]] == [True]
+    assert app_info(vm, BINARY_APP)["exports"] == []
+    assert app_info(vm, GENERIC_APP)["exports"] == [
+        {"protocol": "http", "id": "web", "title": "Web", "port": 8080, "path": "/"}
+    ]
     vm.run(["systemctl", "is-active", BINARY_SERVICE], hide=True)
 
     for app in APPS:
         _apps_command(vm, "deactivate", app)
         wait_for_app_state(vm, app, "stopped")
         assert apps(vm)[app].get("generation") is None
+        assert "exports" not in app_info(vm, app)
         assert not exists(vm, _marker(app))
 
         _apps_command(vm, "activate", app, "1")

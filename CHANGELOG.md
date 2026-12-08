@@ -56,6 +56,14 @@
 
 ### Rugix Apps
 
+- Apps declare services that they offer for access from outside the device, such as
+  web interfaces, as `exports` in `app.toml`. `rugix-bundler apps pack` declares them
+  with `--export`, for example `--export id=web,protocol=http,port=8080`, and
+  `rugix-ctrl apps info` reports the exports of the active generation. Rugix Ctrl
+  skips exports that it cannot fully interpret, such as exports with a protocol or a
+  field of a later version, without failing the installation. Earlier versions of
+  Rugix Ctrl ignore `exports`.
+
 - `rugix-ctrl apps rollback` activates the generation that was active most recently,
   and `rugix-ctrl apps gc` keeps the most recently active complete generations.
   Previously, both went by generation number, so after a rollback from 2 to 1 and an

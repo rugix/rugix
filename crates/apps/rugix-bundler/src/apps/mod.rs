@@ -28,6 +28,8 @@ use rugix_bundle::manifest::XzCompression;
 use rugix_chunker::ChunkerAlgorithm;
 use tracing::info;
 
+mod exports;
+
 const CONFIG_SCHEMA_FILE: &str = "config.schema.json";
 const CONFIG_DEFAULT_FILE: &str = "config.default.json";
 
@@ -496,7 +498,10 @@ pub fn pack_binary(cmd: &crate::args::PackBinaryCmd) -> BundleResult<()> {
         let mut archive = tar::Builder::new(archive_file);
         let manifest = append_configuration(
             &mut archive,
-            with_log_format(AppManifest::new("binary".to_owned()), &cmd.logs),
+            exports::with_exports(
+                with_log_format(AppManifest::new("binary".to_owned()), &cmd.logs),
+                &cmd.exports,
+            )?,
             &cmd.configuration,
         )?;
         tar_append_app_toml(&mut archive, &manifest)?;
@@ -557,7 +562,10 @@ pub fn pack_generic(cmd: &crate::args::PackGenericCmd) -> BundleResult<()> {
         let mut archive = tar::Builder::new(archive_file);
         let manifest = append_configuration(
             &mut archive,
-            with_log_format(AppManifest::new("generic".to_owned()), &cmd.logs),
+            exports::with_exports(
+                with_log_format(AppManifest::new("generic".to_owned()), &cmd.logs),
+                &cmd.exports,
+            )?,
             &cmd.configuration,
         )?;
         tar_append_app_toml(&mut archive, &manifest)?;
@@ -714,6 +722,9 @@ mod tests {
                 default: None,
             },
             logs: crate::args::PackLogsArgs { format: None },
+            exports: crate::args::PackExportsArgs {
+                exports: Vec::new(),
+            },
             metadata_file: None,
             output: output.clone(),
         };

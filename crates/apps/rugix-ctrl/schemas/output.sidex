@@ -102,6 +102,33 @@ record AppInfoOutput {
     desired_configuration_revision?: u64,
     /// All generations of the app.
     generations: [GenerationInfoOutput],
+    /// Exports of the active generation that this Rugix Ctrl can fully interpret, in
+    /// the order of its manifest, if a generation is active.
+    exports?: [AppExportOutput],
+}
+
+/// Service of an app's workload offered for access from outside the device.
+///
+/// Later versions add protocols. Readers skip exports with a protocol they do not
+/// know.
+#[json(tag = "protocol", rename_all = "lowercase")]
+variant AppExportOutput {
+    /// HTTP service.
+    Http: AppHttpExportOutput,
+}
+
+/// Export of an HTTP service.
+record AppHttpExportOutput {
+    /// Stable identifier of the export, unique within the app.
+    id: string,
+    /// Name shown to users.
+    title: string,
+    /// Port on which the workload accepts connections on `127.0.0.1`.
+    port: u16,
+    /// Path that clients open.
+    path: string,
+    /// Fields of the export reserved for consumers (`x-*`), as declared.
+    extensions?: [string: JsonValue],
 }
 
 /// Information about a generation.

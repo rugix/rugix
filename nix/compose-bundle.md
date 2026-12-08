@@ -30,6 +30,13 @@ mkComposeBundle {
     ports = [ "127.0.0.1:8080:8080" ];
   };
   images.web = image;
+  exports = [
+    {
+      id = "web";
+      protocol = "http";
+      port = 8080;
+    }
+  ];
 }
 ```
 
@@ -61,6 +68,7 @@ A custom `rugixBundler` package can also be supplied at this step. Set
 | `platform`           | Optional target platform, such as `linux/arm64`.                                  |
 | `healthCheckTimeout` | Seconds to wait for Compose health checks; defaults to 120.                       |
 | `imageLocation`      | Where the device keeps images, `"store"` (default) or `"file"`.                   |
+| `exports`            | Optional list of exports, each an attribute set of `app.toml` export fields.      |
 
 With `"store"`, the device keeps images in its content-addressed store. With
 `"file"`, it writes them as files into the generation directory. Use `"file"` while

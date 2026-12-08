@@ -6,6 +6,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use reportify::ResultExt;
+use rugix_bundle::manifest::app_exports::ManifestExport;
 use tracing::error;
 use tracing::warn;
 
@@ -296,6 +297,12 @@ impl AppManager {
         validate_app_name(app_name)?;
         let manifest = manifest::load(&self.generation_dir_unchecked(app_name, generation))?;
         Ok(manifest.orchestrator.into())
+    }
+
+    /// Return the exports declared by a generation that Rugix Ctrl can fully interpret.
+    pub fn read_exports(&self, app_name: &str, generation: u64) -> AppsResult<Vec<ManifestExport>> {
+        validate_app_name(app_name)?;
+        manifest::load_exports(&self.generation_dir_unchecked(app_name, generation))
     }
 
     /// Remove a generation directory.
