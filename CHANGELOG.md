@@ -9,6 +9,21 @@
 
 ### Signed Updates
 
+- `signatures.policies` can require several signatures of a bundle, for example a
+  classical and a post-quantum signature, or signatures of a vendor and a customer.
+  A policy lists signers, each with its own roots and key algorithms, and is
+  satisfied when each signer is matched by a signature. A bundle is accepted when
+  its signatures satisfy one policy. `--root-cert` cannot replace configured policies.
+
+- Rugix Ctrl checks the signature settings when it loads its configuration. It
+  refuses invalid settings, such as a policy without signers, and unknown settings
+  under `signatures`, as later versions may add settings that restrict policies.
+  `algorithms` without `roots` is an error.
+
+- `rugix-bundler signatures verify --config ctrl.toml` applies the signature
+  settings of a Rugix Ctrl configuration file. On success, the command reports the
+  satisfied policy and the signatures that satisfy it.
+
 - `rugix-bundler signatures verify` applies the same check as Rugix Ctrl. It
   accepts several root certificates and restricts key algorithms with
   `--algorithm`, for example `--algorithm ml-dsa-65`. Previously, it ignored the
