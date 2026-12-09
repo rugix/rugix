@@ -2,7 +2,9 @@
 daemon's policy enables the ``app-lifecycle`` feature.
 
 Root installs the ``hello-config`` app, then a daemon client tries every app
-lifecycle operation. The app keeps its generation, workload, and configuration.
+lifecycle operation with a signed bundle that would otherwise install. The app
+keeps its generation, workload, and configuration. Once the daemon enables the
+feature, the same client installs the bundle with its configuration.
 """
 
 from __future__ import annotations
@@ -17,7 +19,9 @@ from rugix_testkit import Bundler, VMHandle
 
 from support import (
     app_info,
-    install_app,
+    bundle_hash,
+    client_command,
+    enable_daemon_feature,
     refused_for_client,
     setup_daemon_client,
     wait_for_app_state,
@@ -25,6 +29,7 @@ from support import (
 
 APP_NAME = "hello-config"
 CONFIG = "/tmp/app-config.json"
+DEVICE_CONFIG = {"endpoint": "https://device.example.com"}
 
 
 @pytest.fixture
@@ -33,12 +38,13 @@ def boot_system() -> str:
 
 
 @pytest.fixture(scope="module")
-def app_bundle(bundler: Bundler, rugix_project: Path) -> Path:
+def app_bundle(bundler: Bundler, rugix_project: Path, update_keys: Path) -> Path:
+    """The ``hello-config`` app, signed by ``signer.crt``."""
     app_dir = rugix_project / "apps" / "generic-config"
     output = rugix_project / "apps" / "build" / "authorization-config_amd64.rugixb"
     output.parent.mkdir(parents=True, exist_ok=True)
     output.unlink(missing_ok=True)
-    return bundler.apps_pack(
+    unsigned = bundler.apps_pack(
         "generic",
         [
             "--app",
@@ -51,6 +57,12 @@ def app_bundle(bundler: Bundler, rugix_project: Path) -> Path:
         app_dir / "orchestrator",
         output,
     )
+    return bundler.sign(
+        unsigned,
+        update_keys / "signer.crt",
+        update_keys / "signer.key",
+        output.with_name("authorization-config-signed_amd64.rugixb"),
+    )
 
 
 def _app_state(vm: VMHandle) -> Any:
@@ -62,16 +74,25 @@ def _app_state(vm: VMHandle) -> Any:
 
 def test_app_operations_require_the_app_lifecycle_feature(
     vm: VMHandle,
+    bundler: Bundler,
+    update_keys: Path,
     app_bundle: Path,
     bundle_url: Callable[[Path], str],
 ) -> None:
-    """Every app lifecycle operation, including an installation that sets the
-    configuration, is refused for a daemon client and leaves the app as it was."""
+    """Every app lifecycle operation, including installations that set the
+    configuration or use an override, is refused for a daemon client and leaves
+    the app as it was. With the feature enabled, the client installs the app with
+    its configuration."""
     url = bundle_url(app_bundle)
-    install_app(vm, url)
+    vm.upload(update_keys / "root.crt", "/etc/rugix/root.crt")
+    setup_daemon_client(vm)
+    vm.run(
+        ["rugix-ctrl", "apps", "install", url],
+        hide=True,
+        timeout=600,
+    )
     wait_for_app_state(vm, APP_NAME, "running")
-    setup_daemon_client(vm, trust_root=False)
-    vm.run(["sh", "-c", f"echo '{json.dumps({'endpoint': 'x'})}' >{CONFIG}"], hide=True)
+    vm.run(["sh", "-c", f"echo '{json.dumps(DEVICE_CONFIG)}' >{CONFIG}"], hide=True)
     vm.run(["chmod", "644", CONFIG], hide=True)
     before = _app_state(vm)
 
@@ -90,6 +111,21 @@ def test_app_operations_require_the_app_lifecycle_feature(
     ):
         stderr = refused_for_client(vm, command)
         assert "features.app-lifecycle = true" in stderr, command
+    for override in (
+        ["--insecure-skip-bundle-verification"],
+        ["--bundle-hash", bundle_hash(bundler, app_bundle)],
+        ["--root-cert", "/etc/rugix/root.crt"],
+        ["--skip-compatibility-check"],
+    ):
+        stderr = refused_for_client(vm, ["apps", "install", *override, url])
+        assert "dangerously-insecure = true" in stderr, override
 
     assert _app_state(vm) == before
     wait_for_app_state(vm, APP_NAME, "running")
+
+    enable_daemon_feature(vm, "app-lifecycle")
+    client_command(vm, ["apps", "install", "--config", CONFIG, url], check=True)
+    wait_for_app_state(vm, APP_NAME, "running")
+    info, configuration = _app_state(vm)
+    assert len(info["generations"]) == 2
+    assert configuration == DEVICE_CONFIG

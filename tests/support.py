@@ -151,10 +151,9 @@ DAEMON_CLIENT = "rugix-client"
 """User that the daemon client helpers run Rugix Ctrl as."""
 
 
-def setup_daemon_client(vm: VMHandle, *, trust_root: bool = True) -> None:
-    """Create a daemon client user and, unless disabled, trust the test root."""
-    if trust_root:
-        trust_test_root(vm)
+def setup_daemon_client(vm: VMHandle) -> None:
+    """Trust the test root and create a daemon client user."""
+    trust_test_root(vm)
     vm.run(["useradd", "--system", "--gid", "rugix-daemon", DAEMON_CLIENT], hide=True)
     restart_daemon(vm)
 
@@ -167,6 +166,19 @@ def restart_daemon(vm: VMHandle) -> None:
         "the daemon accepts clients",
         timeout=30,
     )
+
+
+def enable_daemon_feature(vm: VMHandle, feature: str) -> None:
+    """Enable *feature* in the daemon's policy and restart the daemon."""
+    vm.run(
+        [
+            "sh",
+            "-c",
+            f"printf '[features]\\n{feature} = true\\n' >/etc/rugix/daemon.toml",
+        ],
+        hide=True,
+    )
+    restart_daemon(vm)
 
 
 def client_command(vm: VMHandle, args: list[str], *, check: bool = False) -> CmdResult:

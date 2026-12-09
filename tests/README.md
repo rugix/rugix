@@ -146,14 +146,18 @@ daemon's policy permits, and Rugix Ctrl's privileged effects take place only
 with evidence of an authorized request. Incremental updates never select a boot
 group.
 
-- System tests: `test_security_authorization.py` refuses every system
-  operation family without its daemon feature and every override without
-  dangerously insecure mode, while an update is on trial: the boot selection, the boot ID, the
-  factory reset flag, and the update script's marker stay unchanged, and the
-  client may commit once the daemon enables the feature.
-  `test_security_authorization_apps.py` refuses every app lifecycle operation
-  and leaves the installed app's generation, workload, and configuration
-  unchanged. `test_ctrl_daemon.py` checks that clients
+- System tests: `test_security_authorization.py` refuses commits, reboots, and
+  factory resets without their daemon feature while an update is on trial, and
+  installations of signed bundles that reboot or use an override without the
+  reboot feature or dangerously insecure mode. The boot selection, the boot ID,
+  the spare partitions, the factory reset and deferred reboot flags, and the
+  update script's marker stay unchanged, and positive controls show that the
+  refused requests would otherwise succeed.
+  `test_security_authorization_apps.py` refuses every app lifecycle operation,
+  including installations of a signed app bundle with a configuration or an
+  override, leaves the installed app's generation, workload, and configuration
+  unchanged, and installs the bundle once the daemon enables the feature.
+  `test_ctrl_daemon.py` checks that clients
   install verified updates within the default policy.
   `test_update_incremental_reboot.py` refuses boot group selections of
   incremental updates and checks that an explicit reboot keeps the boot

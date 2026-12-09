@@ -3,8 +3,8 @@ that the daemon's policy permits.
 
 Members of the ``rugix-daemon`` group are daemon clients. The base layer
 installs the daemon with its default policy, which permits update installation
-but disables insecure operations and all optional features. The tests run while
-an update is on trial, so that a commit or a boot selection would be visible.
+but disables insecure operations and all optional features. Every refused
+request would otherwise succeed, which a positive control shows.
 """
 
 from __future__ import annotations
@@ -16,17 +16,18 @@ import pytest
 from rugix_testkit import Bundler, RugixCtrl, VMHandle
 
 from support import (
+    bundle_hash,
     client_command,
+    enable_daemon_feature,
     exists,
     refused_for_client,
-    restart_daemon,
     setup_daemon_client,
+    spare_partitions,
 )
 
 MARKER = "/tmp/authorization-marker"
 RESET_FLAG = "/run/rugix/state/.rugix/reset-state"
 DEFERRED_REBOOT_FLAG = "/run/rugix/mounts/data/.rugix/deferred-reboot-spare"
-WRONG_BUNDLE_HASH = "sha512-256:" + "0" * 64
 MANIFEST = """\
 update-type = "incremental"
 
@@ -81,69 +82,65 @@ def _boot_id(vm: VMHandle) -> str:
 
 
 def test_system_operations_require_their_daemon_features(
-    trial_vm: VMHandle,
-    rugix: RugixCtrl,
-    script_bundle: Path,
-    bundle_url: Callable[[Path], str],
+    trial_vm: VMHandle, rugix: RugixCtrl
 ) -> None:
-    """Commits, reboots, factory resets, and installations that reboot are
+    """While an update is on trial, commits, reboots, and factory resets are
     refused without their daemon feature, before anything takes effect. With the
     feature enabled, the client may commit."""
     vm = trial_vm
     boot_id = _boot_id(vm)
-    url = bundle_url(script_bundle)
     refusals = {
         "system-commit": [["system", "commit"]],
-        "system-reboot": [
-            ["system", "reboot"],
-            ["system", "reboot", "--spare"],
-            ["update", "install", "--reboot", "yes", url],
-            ["update", "install", "--reboot", "deferred", url],
-        ],
+        "system-reboot": [["system", "reboot"], ["system", "reboot", "--spare"]],
         "factory-reset": [["state", "reset"]],
     }
     for feature, commands in refusals.items():
         for command in commands:
             stderr = refused_for_client(vm, command)
             assert f"features.{feature} = true" in stderr, command
-    assert not exists(vm, MARKER)
     assert not exists(vm, RESET_FLAG)
-    assert not exists(vm, DEFERRED_REBOOT_FLAG)
     assert _boot_id(vm) == boot_id
     rugix.assert_boot(default="a", active="b")
 
-    # With the feature enabled, the same client may commit.
-    vm.run(
-        [
-            "sh",
-            "-c",
-            "printf '[features]\\nsystem-commit = true\\n' >/etc/rugix/daemon.toml",
-        ],
-        hide=True,
-    )
-    restart_daemon(vm)
+    enable_daemon_feature(vm, "system-commit")
     client_command(vm, ["system", "commit"], check=True)
     rugix.assert_boot(default="b", active="b")
 
 
-def test_overrides_require_dangerously_insecure_mode(
-    trial_vm: VMHandle,
+def test_installations_require_their_daemon_features(
+    vm: VMHandle,
     rugix: RugixCtrl,
+    bundler: Bundler,
+    signed_bundle: Path,
     script_bundle: Path,
     bundle_url: Callable[[Path], str],
 ) -> None:
-    """Verification and compatibility overrides are refused for daemon clients
-    unless the daemon runs in dangerously insecure mode."""
-    vm = trial_vm
-    url = bundle_url(script_bundle)
+    """Installations of signed bundles that reboot explicitly or use an override
+    are refused without the reboot feature or dangerously insecure mode, before
+    they take effect. The same client installs the same bundle without them."""
+    setup_daemon_client(vm)
+    boot_id = _boot_id(vm)
+    spare = spare_partitions(vm)
+    system_update = bundle_url(signed_bundle)
+    for reboot in ("yes", "deferred"):
+        stderr = refused_for_client(
+            vm, ["update", "install", "--reboot", reboot, system_update]
+        )
+        assert "features.system-reboot = true" in stderr, reboot
+    script_update = bundle_url(script_bundle)
     for override in (
         ["--insecure-skip-bundle-verification"],
-        ["--bundle-hash", WRONG_BUNDLE_HASH],
-        ["--root-cert", "/etc/rugix/other-root.crt"],
+        ["--bundle-hash", bundle_hash(bundler, script_bundle)],
+        ["--root-cert", "/etc/rugix/root.crt"],
         ["--skip-compatibility-check"],
     ):
-        for command in ("update", "apps"):
-            stderr = refused_for_client(vm, [command, "install", *override, url])
-            assert "dangerously-insecure = true" in stderr, (command, override)
+        stderr = refused_for_client(vm, ["update", "install", *override, script_update])
+        assert "dangerously-insecure = true" in stderr, override
     assert not exists(vm, MARKER)
-    rugix.assert_boot(default="a", active="b")
+    assert not exists(vm, DEFERRED_REBOOT_FLAG)
+    assert spare_partitions(vm) == spare
+    assert _boot_id(vm) == boot_id
+    rugix.assert_boot(default="a", active="a")
+
+    client_command(vm, ["update", "install", script_update], check=True)
+    assert exists(vm, MARKER)
