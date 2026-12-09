@@ -10,6 +10,10 @@
 //!   unpack bundles without trusting them. Nothing converts it into an
 //!   [`AuthenticBundle`].
 
+use std::sync::Arc;
+
+use byte_calc::ByteLen;
+use byte_calc::NumBytes;
 use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
@@ -17,9 +21,6 @@ use si_crypto_hashes::HashAlgorithm;
 use si_crypto_hashes::HashDigest;
 use tracing::info;
 use tracing::warn;
-
-use byte_calc::ByteLen;
-use byte_calc::NumBytes;
 
 use crate::BUNDLE_HEADER_SIZE_LIMIT;
 use crate::BundleError;
@@ -34,7 +35,6 @@ use crate::encryption::envelope::MAX_EMBEDDED_KEY_ENVELOPES;
 use crate::encryption::envelope::decode_embedded;
 use crate::encryption::envelope::resolve_content_key;
 use crate::encryption::envelope::validate_embedded;
-use crate::format::BlockEncoding;
 use crate::format::BundleEncryption;
 use crate::format::BundleHeader;
 use crate::format::KeyEnvelope;
@@ -44,6 +44,10 @@ use crate::format::SealedPayloadHeader;
 use crate::format::Signatures;
 use crate::format::StoredBundleHeader;
 use crate::format::decode::decode_slice;
+use crate::payload::Authentic;
+use crate::payload::Inspected;
+use crate::payload::PayloadVerifier;
+use crate::payload::Trust;
 use crate::signatures::SignatureCheck;
 use crate::signatures::SignaturePolicy;
 use crate::signatures::check_signatures;
@@ -370,45 +374,52 @@ impl InspectedBundle {
 /// Implemented by [`AuthenticBundle`] and [`InspectedBundle`] only, so that bundle
 /// readers can share their plumbing while installers name [`AuthenticBundle`].
 pub trait OpenedBundle: sealed::Sealed {
+    /// Trust marker of the bundle's blocks and payloads.
+    type Trust: Trust;
+
     /// Header of a bundle whose payloads are read.
     fn payload_index_header(&self) -> BundleResult<&BundleHeader>;
 
     /// Check the encoded header of payload `index` against the bundle header, decrypt it
-    /// if the bundle is encrypted, and return its block encoding.
+    /// if the bundle is encrypted, and create the verifier of the payload's blocks.
     ///
     /// Fails for payloads without a block encoding, whose blocks cannot be verified.
-    fn payload_block_encoding(&self, index: usize, encoded: &[u8]) -> BundleResult<BlockEncoding>;
-
-    /// Decrypt the stored block `block` of payload `payload`, if the bundle is
-    /// encrypted.
-    fn decrypt_block(&self, payload: usize, block: u64, stored: Vec<u8>) -> BundleResult<Vec<u8>>;
+    fn payload(
+        &self,
+        index: usize,
+        encoded_header: &[u8],
+    ) -> BundleResult<PayloadVerifier<Self::Trust>>;
 }
 
 impl OpenedBundle for AuthenticBundle {
+    type Trust = Authentic;
+
     fn payload_index_header(&self) -> BundleResult<&BundleHeader> {
         Ok(self.header())
     }
 
-    fn payload_block_encoding(&self, index: usize, encoded: &[u8]) -> BundleResult<BlockEncoding> {
-        self.opened.payload_block_encoding(index, encoded)
-    }
-
-    fn decrypt_block(&self, payload: usize, block: u64, stored: Vec<u8>) -> BundleResult<Vec<u8>> {
-        self.opened.decrypt_block(payload, block, stored)
+    fn payload(
+        &self,
+        index: usize,
+        encoded_header: &[u8],
+    ) -> BundleResult<PayloadVerifier<Authentic>> {
+        self.opened.payload(index, encoded_header)
     }
 }
 
 impl OpenedBundle for InspectedBundle {
+    type Trust = Inspected;
+
     fn payload_index_header(&self) -> BundleResult<&BundleHeader> {
         self.header()
     }
 
-    fn payload_block_encoding(&self, index: usize, encoded: &[u8]) -> BundleResult<BlockEncoding> {
-        self.opened.payload_block_encoding(index, encoded)
-    }
-
-    fn decrypt_block(&self, payload: usize, block: u64, stored: Vec<u8>) -> BundleResult<Vec<u8>> {
-        self.opened.decrypt_block(payload, block, stored)
+    fn payload(
+        &self,
+        index: usize,
+        encoded_header: &[u8],
+    ) -> BundleResult<PayloadVerifier<Inspected>> {
+        self.opened.payload(index, encoded_header)
     }
 }
 
@@ -427,7 +438,7 @@ struct OpenedHeader {
     encryption: Option<BundleEncryption>,
     commitment: Option<KeyCommitment>,
     envelopes: Vec<KeyEnvelope>,
-    keys: Option<BundleKeys>,
+    keys: Option<Arc<BundleKeys>>,
 }
 
 impl OpenedHeader {
@@ -472,11 +483,11 @@ impl OpenedHeader {
             bail!("sealed bundle header uses a different hash algorithm");
         }
         self.header = Some(header);
-        self.keys = Some(keys);
+        self.keys = Some(Arc::new(keys));
         Ok(())
     }
 
-    fn payload_block_encoding(&self, index: usize, encoded: &[u8]) -> BundleResult<BlockEncoding> {
+    fn payload<T: Trust>(&self, index: usize, encoded: &[u8]) -> BundleResult<PayloadVerifier<T>> {
         let Some(header) = &self.header else {
             bail!("bundle is encrypted, its content key is required");
         };
@@ -506,14 +517,13 @@ impl OpenedHeader {
         if self.keys.is_some() && block_encoding.block_sizes.is_none() {
             bail!("encrypted payloads must use a block encoding with block sizes");
         }
-        Ok(block_encoding)
-    }
-
-    fn decrypt_block(&self, payload: usize, block: u64, stored: Vec<u8>) -> BundleResult<Vec<u8>> {
-        match &self.keys {
-            Some(keys) => keys.open_block(payload, block, stored),
-            None => Ok(stored),
-        }
+        PayloadVerifier::new(
+            index,
+            self.keys.clone(),
+            block_encoding,
+            header.hash_algorithm,
+            entry.file_hash.raw.clone(),
+        )
     }
 }
 

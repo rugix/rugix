@@ -14,8 +14,10 @@ use rugix_bundle::reader::BundleSource;
 use rugix_bundle::reader::PayloadReader;
 use rugix_bundle::reader::PayloadTarget;
 use rugix_bundle::reader::ReaderOptions;
+use rugix_bundle_core::Authentic;
 use rugix_bundle_core::AuthenticBundle;
 use rugix_bundle_core::TrustConfig;
+use rugix_bundle_core::VerifiedBlock;
 use serde::Deserialize;
 use serde::Serialize;
 use si_crypto_hashes::HashAlgorithm;
@@ -449,10 +451,7 @@ impl<W: Write> Write for HashWriter<W> {
 /// earlier blocks again. Checking before starting them keeps them from acting on part of
 /// a payload.
 fn require_streamable(payload: &PayloadReader<'_, AuthenticBundle>) -> CtrlResult<()> {
-    if payload
-        .reads_back_blocks()
-        .whatever("unable to read block metadata of payload")?
-    {
+    if payload.reads_back_blocks() {
         bail!(
             "payload {} repeats deduplicated blocks, which cannot be streamed into a handler \
             or a delta update",
@@ -473,9 +472,12 @@ impl BufferedPipeTarget {
     }
 }
 
-impl PayloadTarget for BufferedPipeTarget {
-    fn write(&mut self, bytes: &[u8]) -> rugix_bundle::BundleResult<()> {
-        self.writer.write_all(bytes).whatever("write failed")
+impl PayloadTarget<Authentic> for BufferedPipeTarget {
+    fn write_block(
+        &mut self,
+        block: &VerifiedBlock<'_, Authentic>,
+    ) -> rugix_bundle::BundleResult<()> {
+        self.writer.write_all(block.data()).whatever("write failed")
     }
 
     fn finalize(mut self) -> rugix_bundle::BundleResult<()> {

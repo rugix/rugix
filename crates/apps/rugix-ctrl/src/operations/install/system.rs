@@ -19,7 +19,9 @@ use rugix_bundle::reader::PayloadReader;
 use rugix_bundle::reader::PayloadTarget;
 use rugix_bundle::reader::StoredBlockProvider;
 use rugix_bundle::xdelta::xdelta_decompress;
+use rugix_bundle_core::Authentic;
 use rugix_bundle_core::AuthenticBundle;
+use rugix_bundle_core::VerifiedBlock;
 use tracing::info;
 use tracing::trace;
 use tracing::warn;
@@ -738,14 +740,24 @@ impl Drop for CustomTarget {
     }
 }
 
-impl PayloadTarget for CustomTarget {
-    fn write(&mut self, bytes: &[u8]) -> rugix_bundle::BundleResult<()> {
+impl CustomTarget {
+    /// Write verified payload bytes to the handler's input.
+    fn write_verified(&mut self, bytes: &[u8]) -> rugix_bundle::BundleResult<()> {
         self.child
             .stdin
             .as_mut()
             .ok_or_else(|| whatever!("custom update handler stdin is already closed"))?
             .write_all(bytes)
             .whatever("unable to write payload to custom handler")
+    }
+}
+
+impl PayloadTarget<Authentic> for CustomTarget {
+    fn write_block(
+        &mut self,
+        block: &VerifiedBlock<'_, Authentic>,
+    ) -> rugix_bundle::BundleResult<()> {
+        self.write_verified(block.data())
     }
 
     fn finalize(mut self) -> rugix_bundle::BundleResult<()> {
@@ -777,21 +789,22 @@ mod tests {
     #[test]
     fn failed_payloads_kill_their_update_handler() {
         use rugix_bundle::reader::PayloadTarget;
+        use rugix_bundle_core::Authentic;
 
         let directory = tempfile::tempdir().unwrap();
         let marker = directory.path().join("complete");
         let script = format!("cat > /dev/null && touch {}", marker.display());
         let mut target =
             super::CustomTarget::new(["/bin/sh", "-c", script.as_str()].into_iter()).unwrap();
-        target.write(b"partial payload").unwrap();
+        target.write_verified(b"partial payload").unwrap();
         drop(target);
         std::thread::sleep(std::time::Duration::from_millis(100));
         assert!(!marker.exists());
 
         let mut target =
             super::CustomTarget::new(["/bin/sh", "-c", script.as_str()].into_iter()).unwrap();
-        target.write(b"complete payload").unwrap();
-        target.finalize().unwrap();
+        target.write_verified(b"complete payload").unwrap();
+        PayloadTarget::<Authentic>::finalize(target).unwrap();
         assert!(marker.exists());
     }
 
