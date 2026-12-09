@@ -19,9 +19,10 @@
 //!
 //! # Resource Limits
 //!
-//! Verification and inspection reject more than 32 KiB of CMS metadata (excluding
-//! primitive encapsulated content) or more than 16 signer entries. These limits
-//! bound work on untrusted ASN.1 collections before authentication.
+//! Verification and inspection reject more than 64 KiB of CMS metadata (excluding
+//! primitive encapsulated content), collections with more than 256 elements, or more
+//! than 16 signer entries. These limits bound work on untrusted ASN.1 collections
+//! before authentication.
 //!
 //! # Example
 //!

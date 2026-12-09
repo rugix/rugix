@@ -771,7 +771,8 @@ mod tests {
     /// rejected, while a bundle that also carries an ML-DSA signature is accepted. All
     /// documented algorithm names are accepted. A hybrid policy requires both an ECDSA
     /// and an ML-DSA signature, and an explicit root cannot replace it, even when a
-    /// bundle hash or the insecure bypass skips signature verification.
+    /// bundle hash or the insecure bypass skips signature verification. A signature that
+    /// exceeds the size limit is ignored for system and app bundles.
     #[test]
     fn signature_settings_decide_accepted_signatures() {
         let dir = tempfile::tempdir().unwrap();
@@ -901,6 +902,52 @@ mod tests {
             assert!(start(&options).is_ok());
             options.root_cert = Some(ecdsa_root_pem.clone());
             assert!(start(&options).is_err());
+        }
+
+        // A signature that exceeds the size limit is ignored. The other signatures of
+        // the bundle still decide whether system and app updates are accepted.
+        let oversized = vec![0; rugix_bundle::signature::MAX_CMS_SIGNATURE_SIZE + 1];
+        for (bundle, out) in [
+            ("ecdsa.rugixb", "ecdsa-oversized.rugixb"),
+            ("unsigned.rugixb", "only-oversized.rugixb"),
+        ] {
+            rugix_bundle::signature::add_signature(&path(bundle), oversized.clone(), &path(out))
+                .unwrap();
+        }
+        assert!(verifies(&roots, "ecdsa-oversized.rugixb"));
+        assert!(!verifies(&roots, "only-oversized.rugixb"));
+        let roots_config: Config = toml::from_str(&roots).unwrap();
+        let start = |bundle: &str, options: &BundleInstallOptions, kind: BundleKind| {
+            let source =
+                BundleSource::from_seekable(std::fs::File::open(path(bundle)).unwrap()).unwrap();
+            start_verified_bundle(
+                &roots_config,
+                source,
+                options,
+                kind,
+                ReaderOptions::default(),
+            )
+            .map(|_| ())
+        };
+        for kind in [BundleKind::System, BundleKind::App] {
+            let default = BundleInstallOptions::default();
+            assert!(start("ecdsa-oversized.rugixb", &default, kind).is_ok());
+            assert!(start("only-oversized.rugixb", &default, kind).is_err());
+            let bypasses = [
+                BundleInstallOptions {
+                    insecure_skip_bundle_verification: true,
+                    ..BundleInstallOptions::default()
+                },
+                BundleInstallOptions {
+                    bundle_hash: Some(
+                        rugix_bundle::bundle_hash(&path("only-oversized.rugixb")).unwrap(),
+                    ),
+                    ..BundleInstallOptions::default()
+                },
+            ];
+            for options in bypasses {
+                assert!(start("only-oversized.rugixb", &options, kind).is_ok());
+            }
         }
     }
 

@@ -4,14 +4,24 @@ use cms::content_info::ContentInfo;
 use cms::signed_data::SignedData;
 use const_oid::db::rfc5911::ID_SIGNED_DATA;
 use der::Decode;
+use der::Header;
+use der::Length;
+use der::Reader;
+use der::SliceReader;
+use der::Tag;
 use der::Tagged;
 
 use crate::PkiError;
 use crate::PkiResult;
 
-/// Bound quadratic SET OF sorting in der 0.7 before it sees untrusted input.
-/// Encapsulated content is excluded because its octets require no SET OF sorting.
-const MAX_CMS_METADATA_SIZE: usize = 32 * 1024;
+/// Bound the size of what der 0.7 decodes, excluding encapsulated content, whose
+/// octets require no SET OF sorting. Post-quantum signatures with a certificate chain
+/// need tens of KiB, for example, about 36 KB for ML-DSA-87 with three intermediates.
+const MAX_CMS_METADATA_SIZE: usize = 64 * 1024;
+/// Bound the elements of each SET OF before der 0.7 sorts them, which takes quadratic
+/// time in their number. This keeps decoding linear in the size of the metadata.
+/// Legitimate signatures have at most a few elements per collection.
+const MAX_COLLECTION_ELEMENTS: usize = 256;
 const MAX_SIGNERS: usize = 16;
 
 /// Decode CMS update metadata with bounded parsing and signer verification work.
@@ -44,6 +54,7 @@ pub(crate) fn decode_cms(cms_der: &[u8]) -> PkiResult<SignedData> {
             MAX_CMS_METADATA_SIZE
         )));
     }
+    check_collection_sizes(cms_der)?;
     let signed_data: SignedData = content_info
         .content
         .decode_as()
@@ -55,6 +66,42 @@ pub(crate) fn decode_cms(cms_der: &[u8]) -> PkiResult<SignedData> {
         )));
     }
     Ok(signed_data)
+}
+
+/// Check that no SET OF has more than [`MAX_COLLECTION_ELEMENTS`] elements.
+///
+/// CMS encodes some SET OF values with context-specific tags, such as the certificates
+/// of signed data, so this bounds the elements of all context-specific constructed
+/// values as well. Takes time linear in the size of `der`.
+fn check_collection_sizes(der: &[u8]) -> PkiResult<()> {
+    let invalid = |error: der::Error| PkiError::InvalidCms(format!("invalid DER: {error}"));
+    let mut reader = SliceReader::new(der).map_err(invalid)?;
+    // End, number of elements so far, and whether the number is bounded for each
+    // enclosing constructed value.
+    let mut enclosing: Vec<(Length, usize, bool)> = Vec::new();
+    while !reader.is_finished() {
+        let position = reader.position();
+        while enclosing.last().is_some_and(|(end, ..)| *end <= position) {
+            enclosing.pop();
+        }
+        if let Some((_, elements, bounded)) = enclosing.last_mut() {
+            *elements += 1;
+            if *bounded && *elements > MAX_COLLECTION_ELEMENTS {
+                return Err(PkiError::InvalidCms(format!(
+                    "CMS collection exceeds the {MAX_COLLECTION_ELEMENTS} element limit"
+                )));
+            }
+        }
+        let header = Header::decode(&mut reader).map_err(invalid)?;
+        if header.tag.is_constructed() {
+            let end = (reader.position() + header.length).map_err(invalid)?;
+            let bounded = header.tag == Tag::Set || header.tag.is_context_specific();
+            enclosing.push((end, 0, bounded));
+        } else {
+            reader.read_slice(header.length).map_err(invalid)?;
+        }
+    }
+    Ok(())
 }
 
 /// Opaque collections defer all SET OF decoding until the metadata budget is checked.

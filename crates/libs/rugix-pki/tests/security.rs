@@ -128,7 +128,7 @@ struct RawSignedData {
 fn reject_oversized_metadata_before_set_sorting() {
     let (root, cert, _) = pki(false, None);
     let verifier = CmsVerifier::new(root.as_bytes()).unwrap();
-    let mut algorithms = (0..3000u32)
+    let mut algorithms = (0..4000u32)
         .map(|index| {
             spki::AlgorithmIdentifierOwned {
                 oid: const_oid::db::rfc5912::ID_SHA_256,
@@ -169,6 +169,75 @@ fn reject_oversized_metadata_before_set_sorting() {
             inspect_cms(&cms).unwrap_err(),
         ] {
             assert!(error.to_string().contains("metadata exceeds"), "{error}");
+        }
+    }
+}
+
+/// Encode signed data whose digest algorithms and certificates have the given number
+/// of elements, in reverse DER order.
+fn cms_with_collections(digests: u32, certificates: u32) -> Vec<u8> {
+    let mut algorithms = (0..digests)
+        .map(|index| {
+            spki::AlgorithmIdentifierOwned {
+                oid: const_oid::db::rfc5912::ID_SHA_256,
+                parameters: Some(
+                    Any::encode_from(&OctetString::new(index.to_be_bytes().to_vec()).unwrap())
+                        .unwrap(),
+                ),
+            }
+            .to_der()
+            .unwrap()
+        })
+        .collect::<Vec<_>>();
+    algorithms.sort();
+    algorithms.reverse();
+    let null = Any::null().to_der().unwrap();
+    let raw = RawSignedData {
+        version: 1,
+        digests: Any::new(der::Tag::Set, algorithms.concat()).unwrap(),
+        content: cms::signed_data::EncapsulatedContentInfo {
+            econtent_type: const_oid::db::rfc5911::ID_DATA,
+            econtent: None,
+        },
+        certificates: Some(
+            Any::new(
+                der::Tag::ContextSpecific {
+                    constructed: true,
+                    number: der::TagNumber::N0,
+                },
+                null.repeat(certificates as usize),
+            )
+            .unwrap(),
+        ),
+        crls: None,
+        signers: Any::new(der::Tag::Set, vec![]).unwrap(),
+    };
+    ContentInfo {
+        content_type: const_oid::db::rfc5911::ID_SIGNED_DATA,
+        content: Any::encode_from(&raw).unwrap(),
+    }
+    .to_der()
+    .unwrap()
+}
+
+/// Collections with more than 256 elements are rejected before they are sorted, also
+/// within the size limit and with context-specific tags.
+#[test]
+fn reject_excess_collection_elements_before_set_sorting() {
+    let (root, cert, _) = pki(false, None);
+    let verifier = CmsVerifier::new(root.as_bytes()).unwrap();
+    for (digests, certificates, rejected) in [(256, 256, false), (257, 0, true), (0, 257, true)] {
+        let cms = cms_with_collections(digests, certificates);
+        for error in [
+            verifier.verify(&cms).unwrap_err(),
+            verify_cms_with_certificate(&cms, cert.as_bytes()).unwrap_err(),
+            inspect_cms(&cms).unwrap_err(),
+        ] {
+            assert_eq!(
+                error.to_string().contains("256 element limit"),
+                rejected,
+                "digests={digests} certificates={certificates}: {error}"
+            );
         }
     }
 }

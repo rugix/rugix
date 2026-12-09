@@ -921,10 +921,16 @@ mod tests {
 
     #[test]
     fn signature_metadata_resource_limits() {
+        let max_size = crate::signature::MAX_CMS_SIGNATURE_SIZE;
         for (count, size, accepted) in [
             (16, 16, true),
             (17, 0, false),
-            (1, 16385, false),
+            (1, max_size, true),
+            // Signatures that exceed the size limit are ignored when they are checked.
+            (1, max_size + 1, true),
+            // The signature section is limited to 256 KiB.
+            (3, max_size, true),
+            (4, max_size, false),
             (16, 16384, false),
         ] {
             let signatures = format::Signatures {

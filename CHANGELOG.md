@@ -15,6 +15,27 @@
   satisfied when each signer is matched by a signature. A bundle is accepted when
   its signatures satisfy one policy. `--root-cert` cannot replace configured policies.
 
+- A bundle signature can be up to 64 KiB, so that post-quantum signatures with
+  certificate chains fit, for example, ML-DSA-87 with three intermediate certificates.
+  Previously, the limit was 16 KiB, which only fit ML-DSA-87 without intermediate
+  certificates. CMS collections, such as the certificates of a signature, can have at
+  most 256 elements, which bounds the work of checking a signature before it is
+  verified.
+
+- Rugix Ctrl and `rugix-bundler signatures verify` ignore a signature that exceeds the
+  size limit and log a warning, instead of rejecting the bundle. The other signatures
+  of the bundle decide whether it is accepted, so a later version can raise the limit
+  without making bundles with larger signatures invalid for this version. Installing
+  with `--bundle-hash` or without verification accepts such bundles as well.
+  `rugix-ctrl bundle inspect` reports the signature as ignored. The limits of 16
+  signatures and of 256 KiB for all signatures of a bundle still reject a bundle.
+  `rugix-bundler signatures add` refuses signatures that exceed the size limit.
+
+  **Upgrade guidance:** Rugix Ctrl 1.5.1 and earlier reject a bundle outright if one of
+  its signatures exceeds 16 KiB, even if another signature is valid. Until all devices,
+  including rollback images, run Rugix Ctrl 1.6.0 or later, keep each signature at most
+  16 KiB.
+
 - Rugix Ctrl checks the signature settings when it loads its configuration. It
   refuses invalid settings, such as a policy without signers, and unknown settings
   under `signatures`, as later versions may add settings that restrict policies.

@@ -6,6 +6,10 @@
 //! for each of its signers, a signature verifies against one of the signer's roots and
 //! covers the header the reader has read.
 //!
+//! Signatures larger than [`MAX_CMS_SIGNATURE_SIZE`] are ignored with a warning, so that
+//! the limit can be raised later without making bundles that carry larger signatures
+//! invalid for this version. Other signatures of such a bundle are still checked.
+//!
 //! Rugix Ctrl and Rugix Bundler both use this check, so a bundle that the bundler
 //! accepts is accepted by devices configured with the same signature settings.
 //!
@@ -19,6 +23,7 @@ use reportify::Report;
 use reportify::ResultExt;
 use reportify::bail;
 use rugix_pki::CmsVerifier;
+use tracing::warn;
 
 use self::policy::SignaturePolicy;
 use self::policy::SignerRequirement;
@@ -96,6 +101,15 @@ pub fn check_signatures(reader: &BundleReader, policies: &[SignaturePolicy]) -> 
     let Some(signatures) = reader.signatures() else {
         return SignatureCheck::Unsigned;
     };
+    for (index, signature) in signatures.cms_signatures.iter().enumerate() {
+        if exceeds_size_limit(&signature.raw) {
+            warn!(
+                signature = index,
+                size = signature.raw.len(),
+                "ignoring CMS signature that exceeds the 64 KiB size limit"
+            );
+        }
+    }
     let mut unmatched = Vec::new();
     for (policy_index, policy) in policies.iter().enumerate() {
         let mut matched = Vec::new();
@@ -129,6 +143,13 @@ fn find_matching_signature(
 ) -> Result<usize, Vec<SignatureFailure>> {
     let mut failures = Vec::new();
     for (index, signature) in signatures.iter().enumerate() {
+        if exceeds_size_limit(&signature.raw) {
+            failures.push(SignatureFailure {
+                signature: index,
+                error: BundleError::Limit.report(SIGNATURE_SIZE_EXCEEDED),
+            });
+            continue;
+        }
         match check_signature(reader, &signature.raw, &signer.roots) {
             Ok(()) => return Ok(index),
             Err(error) => failures.push(SignatureFailure {
@@ -156,9 +177,19 @@ fn check_signature(
     Ok(())
 }
 
-/// Maximum DER-encoded CMS message size accepted in a bundle signature section.
-pub const MAX_CMS_SIGNATURE_SIZE: usize = 16 * 1024;
+/// Maximum DER-encoded size of a CMS signature that is checked.
+///
+/// Post-quantum signatures need tens of KiB with their certificates, for example,
+/// about 36 KB for ML-DSA-87 with three intermediate certificates. Larger signatures
+/// are ignored.
+pub const MAX_CMS_SIGNATURE_SIZE: usize = 64 * 1024;
 const MAX_CMS_SIGNATURES: usize = 16;
+const SIGNATURE_SIZE_EXCEEDED: &str = "CMS signature exceeds the 64 KiB size limit and is ignored";
+
+/// Whether a signature exceeds [`MAX_CMS_SIGNATURE_SIZE`] and is therefore ignored.
+pub fn exceeds_size_limit(signature: &[u8]) -> bool {
+    signature.len() > MAX_CMS_SIGNATURE_SIZE
+}
 
 /// Encode the header hash as the metadata to be signed by an external signer.
 pub fn signed_metadata(bundle: &Path) -> BundleResult<Vec<u8>> {
@@ -176,8 +207,8 @@ pub fn signed_metadata(bundle: &Path) -> BundleResult<Vec<u8>> {
 /// [`check_signatures`] does. Run it before [`add_signature`] to catch
 /// a signature of the wrong bundle.
 pub fn check_matches_bundle(bundle: &Path, signature: &[u8]) -> BundleResult<()> {
-    if signature.len() > MAX_CMS_SIGNATURE_SIZE {
-        return Err(BundleError::Limit.report("CMS signature exceeds the 16 KiB size limit"));
+    if exceeds_size_limit(signature) {
+        return Err(BundleError::Limit.report("CMS signature exceeds the 64 KiB size limit"));
     }
     let inspection = rugix_pki::inspect_cms(signature).whatever("invalid CMS signature")?;
     let Some(content) = inspection.content else {
@@ -194,7 +225,8 @@ pub fn check_matches_bundle(bundle: &Path, signature: &[u8]) -> BundleResult<()>
 ///
 /// The input and output must refer to different files. Existing signatures, optional
 /// metadata unknown to this version, and encoded payloads are preserved; this function
-/// stores the supplied signature without checking it. See [`check_matches_bundle`].
+/// stores the supplied signature without checking it, also if it exceeds
+/// [`MAX_CMS_SIGNATURE_SIZE`]. See [`check_matches_bundle`].
 pub fn add_signature(bundle: &Path, signature: Vec<u8>, out: &Path) -> BundleResult<()> {
     if paths_refer_to_same_file(bundle, out)? {
         reportify::bail!("input and output bundle must be different files");
@@ -251,17 +283,13 @@ pub fn add_signature(bundle: &Path, signature: Vec<u8>, out: &Path) -> BundleRes
     })
 }
 
-/// Bound per-signature parsing work and the number of cryptographic attempts.
+/// Bound the number of cryptographic attempts.
+///
+/// The size of each signature is not checked here, as [`check_signatures`] ignores
+/// signatures that exceed [`MAX_CMS_SIGNATURE_SIZE`].
 pub(crate) fn validate_signatures(signatures: &format::Signatures) -> BundleResult<()> {
     if signatures.cms_signatures.len() > MAX_CMS_SIGNATURES {
         return Err(BundleError::Limit.report("bundle exceeds the 16 CMS signature limit"));
-    }
-    if signatures
-        .cms_signatures
-        .iter()
-        .any(|signature| signature.raw.len() > MAX_CMS_SIGNATURE_SIZE)
-    {
-        return Err(BundleError::Limit.report("CMS signature exceeds the 16 KiB size limit"));
     }
     Ok(())
 }
@@ -421,6 +449,68 @@ mod tests {
             check(&signed, &[overlapping]),
             SignatureCheck::Verified { signatures, .. } if signatures == [0, 0]
         ));
+    }
+
+    /// Verifies that a signature exceeding the size limit is ignored, whether it comes
+    /// before or after a valid signature, and that a bundle whose only signature is
+    /// ignored satisfies no policy.
+    #[test]
+    fn oversized_signatures_are_ignored() {
+        let directory = tempfile::tempdir().unwrap();
+        let bundle_dir = directory.path().join("bundle");
+        fs::create_dir_all(bundle_dir.join("payloads")).unwrap();
+        fs::write(bundle_dir.join("payloads/file"), b"payload").unwrap();
+        fs::write(
+            bundle_dir.join("rugix-bundle.toml"),
+            "update-type = \"full\"\n[[payloads]]\nfilename = \"file\"\n\
+             delivery = { type = \"app-file\", app = \"example\", path = \"file\" }\n",
+        )
+        .unwrap();
+        let unsigned = directory.path().join("unsigned.rugixb");
+        crate::builder::pack(&bundle_dir, &unsigned).unwrap();
+        let (ca, signer) = pki();
+        let valid = CmsSigner::new(&signer.cert, &signer.key)
+            .unwrap()
+            .sign(&super::signed_metadata(&unsigned).unwrap())
+            .unwrap();
+        let oversized = vec![0; super::MAX_CMS_SIGNATURE_SIZE + 1];
+        assert!(super::check_matches_bundle(&unsigned, &oversized).is_err());
+        let sign = |bundle: &std::path::Path, signatures: Vec<Vec<u8>>, out: &str| {
+            let mut input = bundle.to_path_buf();
+            for (index, signature) in signatures.into_iter().enumerate() {
+                let output = directory.path().join(format!("{out}-{index}.rugixb"));
+                super::add_signature(&input, signature, &output).unwrap();
+                input = output;
+            }
+            input
+        };
+        let policy = || {
+            [SignaturePolicy::single_signer(vec![
+                CmsVerifier::new(&ca).unwrap(),
+            ])]
+        };
+        let oversized_first = sign(&unsigned, vec![oversized.clone(), valid.clone()], "first");
+        assert!(matches!(
+            check(&oversized_first, &policy()),
+            SignatureCheck::Verified { policy: 0, signatures } if signatures == [1]
+        ));
+        let oversized_last = sign(&unsigned, vec![valid, oversized.clone()], "last");
+        assert!(matches!(
+            check(&oversized_last, &policy()),
+            SignatureCheck::Verified { policy: 0, signatures } if signatures == [0]
+        ));
+        let only_oversized = sign(&unsigned, vec![oversized], "only");
+        match check(&only_oversized, &policy()) {
+            SignatureCheck::Rejected { unmatched } => {
+                let failure = &unmatched[0].failures[0];
+                assert_eq!(
+                    crate::BundleError::of(&failure.error),
+                    crate::BundleError::Limit
+                );
+                assert!(format!("{:?}", failure.error).contains("is ignored"));
+            }
+            check => panic!("unexpected signature check: {check:?}"),
+        }
     }
 
     /// Verifies that adding a signature keeps optional metadata unknown to this version.
