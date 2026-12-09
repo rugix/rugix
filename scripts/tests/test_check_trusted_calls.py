@@ -61,6 +61,17 @@ class TrustedCallTests(unittest.TestCase):
         ]:
             self.assertEqual(len(self.problems(source)), 1, source)
 
+    def test_audited_code_silences_the_lint_only_with_an_expectation(self):
+        """Audited files may only expect the lint for single items."""
+        audited = "crates/apps/rugix-ctrl/src/trust.rs"
+        for source in [
+            "#[allow(clippy::disallowed_methods)]\nfn convert() {}\n",
+            "#![expect(clippy::disallowed_methods, reason = \"example\")]\n",
+            "#[allow(warnings)]\nfn convert() {}\n",
+            "#[expect(clippy::all, reason = \"example\")]\nfn convert() {}\n",
+        ]:
+            self.assertEqual(len(self.problems(source, audited)), 1, source)
+
     def test_only_a_final_test_module_is_exempt(self):
         """Production code after a test module, and test-only items, are not exempt."""
         after_tests = test_module("") + EXCEPTION
@@ -74,6 +85,8 @@ class TrustedCallTests(unittest.TestCase):
         self.assertEqual(len(self.problems(source)), 1)
         mapped = "fn open(source: BundleSource) { BundleReader::start(source).map(BundleReader::inspect); }\n"
         self.assertEqual(len(self.problems(mapped)), 1)
+        parsed = "fn open(parsed: ParsedBundle) { Some(parsed).map(ParsedBundle::inspect); }\n"
+        self.assertEqual(len(self.problems(parsed)), 1)
         self.assertEqual(self.problems(source, CHECK.CTRL_INSPECTION), [])
         self.assertEqual(self.problems(test_module(source)), [])
         self.assertEqual(self.problems(source, "crates/apps/rugix-bundler/src/unpack.rs"), [])

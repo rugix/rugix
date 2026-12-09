@@ -20,26 +20,24 @@ use crate::error::CtrlResult;
 use crate::schema::config::Config;
 use crate::schema::config::DecryptionKeyConfig;
 
-/// Device configuration with the trust anchors it declares, loaded together so that one
-/// operation never mixes two versions of `/etc/rugix/ctrl.toml`.
+/// Snapshot of `/etc/rugix/ctrl.toml`, from which every operation takes both its
+/// configuration and its trust anchors, so that it never mixes two versions of the file.
 pub(crate) struct DeviceConfiguration {
     config: Config,
-    trust: TrustConfig,
 }
 
 impl DeviceConfiguration {
-    /// Load the device configuration and its trust anchors.
+    /// Load the device configuration.
     pub(crate) fn load() -> CtrlResult<Self> {
-        let config = load_ctrl_config()?;
-        let trust = trust_from_config(&config)?;
-        Ok(Self { config, trust })
+        Ok(Self {
+            config: load_ctrl_config()?,
+        })
     }
 
-    /// Device configuration of a test with the trust anchors it declares.
+    /// Device configuration of a test.
     #[cfg(test)]
     pub(crate) fn for_tests(config: Config) -> Self {
-        let trust = trust_for_tests(&config);
-        Self { config, trust }
+        Self { config }
     }
 
     /// The configuration.
@@ -47,9 +45,13 @@ impl DeviceConfiguration {
         &self.config
     }
 
-    /// The trust anchors that the configuration declares.
-    pub(crate) fn trust(&self) -> &TrustConfig {
-        &self.trust
+    /// Load the trust anchors that the configuration declares.
+    ///
+    /// The root certificates and keys are read for each call, so that a running daemon
+    /// picks up replaced files, as it did before, and keeps keys in memory only while
+    /// an operation uses them.
+    pub(crate) fn trust(&self) -> CtrlResult<TrustConfig> {
+        trust_from_config(&self.config)
     }
 }
 

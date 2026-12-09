@@ -72,7 +72,7 @@ pub(crate) fn inspect(
             let output = if parsed.is_encrypted() {
                 let reader = reader
                     .authenticate(
-                        crate::trust::DeviceConfiguration::load()?.trust(),
+                        &crate::trust::DeviceConfiguration::load()?.trust()?,
                         &Overrides::none(),
                         key_envelopes,
                     )

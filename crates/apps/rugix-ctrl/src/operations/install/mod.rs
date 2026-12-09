@@ -498,8 +498,10 @@ fn with_verified_bundle<T>(
         deadline,
         context.cancellation(),
         |source, size_hint, reader_options| {
+            // The trust anchors, including the device's keys, are dropped once the
+            // bundle is authenticated.
             let bundle_reader =
-                start_verified_bundle(context.trust(), source, options, kind, reader_options)?
+                start_verified_bundle(&context.trust()?, source, options, kind, reader_options)?
                     .with_size_hint(size_hint);
             deadline.settle_verified()?;
             install(bundle_reader)
