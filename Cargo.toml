@@ -94,6 +94,7 @@ rugix-bundle = { path = "crates/libs/rugix-bundle" }
 rugix-chunker = { path = "crates/libs/rugix-chunker" }
 rugix-cli = { path = "crates/libs/rugix-cli" }
 rugix-admission = { path = "crates/libs/rugix-admission" }
+rugix-authorization = { path = "crates/libs/rugix-authorization" }
 rugix-component-set = { path = "crates/libs/rugix-component-set" }
 rugix-disk = { path = "crates/libs/rugix-disk" }
 rugix-fs = { path = "crates/libs/rugix-fs" }

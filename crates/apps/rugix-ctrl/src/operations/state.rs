@@ -31,15 +31,23 @@ impl Operation for FactoryReset {
 
     fn execute(
         self,
-        _context: &ExecutionContext<'_>,
+        context: &ExecutionContext<'_>,
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
     ) -> CtrlResult<Self::Output> {
-        factory_reset(self.backup, self.backup_name)
+        let permit = context
+            .authority()
+            .grant_factory_reset()
+            .whatever("factory reset not permitted")?;
+        factory_reset(&permit, self.backup, self.backup_name)
     }
 }
 
-fn factory_reset(backup: bool, backup_name: Option<String>) -> CtrlResult<()> {
+fn factory_reset(
+    _permit: &rugix_authorization::FactoryReset,
+    backup: bool,
+    backup_name: Option<String>,
+) -> CtrlResult<()> {
     if backup_name.is_some() && !backup {
         tracing::warn!("ignoring backup name because state backup is disabled");
     }

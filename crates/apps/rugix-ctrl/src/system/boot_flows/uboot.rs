@@ -1,5 +1,6 @@
 //! The U-Boot boot flows: `rpi-uboot` for Raspberry Pi and the generic `uboot`.
 
+use super::BootSelection;
 use reportify::Report;
 use reportify::ResultExt;
 use reportify::bail;
@@ -38,7 +39,7 @@ impl BootFlow for RpiUboot {
         self.inner.group_from_boot_partition(bootpart)
     }
 
-    fn set_try_next(&self, group: &BootGroup) -> BootFlowResult<()> {
+    fn set_try_next(&self, group: &BootGroup, _selection: BootSelection<'_>) -> BootFlowResult<()> {
         let config_partition = self.inner.require_config_partition()?;
         let spare = self
             .inner
@@ -47,7 +48,10 @@ impl BootFlow for RpiUboot {
     }
 
     fn cancel_try_next(&self) -> BootFlowResult<()> {
-        self.set_try_next(&self.default_boot_group()?)
+        self.set_try_next(
+            &self.default_boot_group()?,
+            BootSelection::restore_default(),
+        )
     }
 
     fn commit(&self, active: &BootGroup) -> BootFlowResult<()> {
@@ -92,7 +96,7 @@ impl BootFlow for Uboot {
         self.inner.group_from_boot_partition(bootpart)
     }
 
-    fn set_try_next(&self, group: &BootGroup) -> BootFlowResult<()> {
+    fn set_try_next(&self, group: &BootGroup, _selection: BootSelection<'_>) -> BootFlowResult<()> {
         let config_partition = self.inner.require_config_partition()?;
         let spare = self
             .inner
@@ -110,7 +114,10 @@ impl BootFlow for Uboot {
     }
 
     fn cancel_try_next(&self) -> BootFlowResult<()> {
-        self.set_try_next(&self.default_boot_group()?)
+        self.set_try_next(
+            &self.default_boot_group()?,
+            BootSelection::restore_default(),
+        )
     }
 
     fn commit(&self, active: &BootGroup) -> BootFlowResult<()> {

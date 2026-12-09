@@ -1,6 +1,7 @@
 //! Boot flow delegating to a user-provided controller script, and the JSON output
 //! the script must produce.
 
+use super::BootSelection;
 use std::path::PathBuf;
 
 use reportify::ResultExt;
@@ -97,12 +98,15 @@ impl BootFlow for CustomBootFlow {
         }
     }
 
-    fn set_try_next(&self, group: &BootGroup) -> BootFlowResult<()> {
+    fn set_try_next(&self, group: &BootGroup, _selection: BootSelection<'_>) -> BootFlowResult<()> {
         self.run_on_group("set_try_next", group)
     }
 
     fn cancel_try_next(&self) -> BootFlowResult<()> {
-        self.set_try_next(&self.default_boot_group()?)
+        self.set_try_next(
+            &self.default_boot_group()?,
+            BootSelection::restore_default(),
+        )
     }
 
     fn commit(&self, active: &BootGroup) -> BootFlowResult<()> {
@@ -228,14 +232,20 @@ esac
             Some(true)
         );
 
-        system_a.boot_flow().set_try_next(b).unwrap();
+        system_a
+            .boot_flow()
+            .set_try_next(b, super::BootSelection::restore_default())
+            .unwrap();
         assert_eq!(system_a.default_boot_group().unwrap(), *b);
         system_a.commit().unwrap();
         assert_eq!(system_a.default_boot_group().unwrap(), *a);
 
         let system_b = system("b", &controller);
         let b = system_b.boot_group("b").unwrap();
-        system_b.boot_flow().set_try_next(b).unwrap();
+        system_b
+            .boot_flow()
+            .set_try_next(b, super::BootSelection::restore_default())
+            .unwrap();
         system_b.commit().unwrap();
         assert_eq!(system_b.default_boot_group().unwrap(), *b);
         system_b.boot_flow().pre_install(b).unwrap();

@@ -25,6 +25,7 @@ Within the environment files, there are three variables:
 
 */
 
+use super::BootSelection;
 use std::path::Path;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -377,13 +378,16 @@ impl BootFlow for MenderGrub {
             .default_boot_group(&boot_env.into_iter().collect())
     }
 
-    fn set_try_next(&self, group: &BootGroup) -> BootFlowResult<()> {
+    fn set_try_next(&self, group: &BootGroup, _selection: BootSelection<'_>) -> BootFlowResult<()> {
         let trial = *group != self.default_boot_group()?;
         self.save(group, trial)
     }
 
     fn cancel_try_next(&self) -> BootFlowResult<()> {
-        self.set_try_next(&self.default_boot_group()?)
+        self.set_try_next(
+            &self.default_boot_group()?,
+            BootSelection::restore_default(),
+        )
     }
 
     fn commit(&self, active: &BootGroup) -> BootFlowResult<()> {
@@ -415,13 +419,16 @@ impl BootFlow for MenderUboot {
         self.inner.default_boot_group(&load_vars()?)
     }
 
-    fn set_try_next(&self, group: &BootGroup) -> BootFlowResult<()> {
+    fn set_try_next(&self, group: &BootGroup, _selection: BootSelection<'_>) -> BootFlowResult<()> {
         let trial = *group != self.default_boot_group()?;
         set_vars(&self.inner.state_values(group, trial)?.into_iter().collect())
     }
 
     fn cancel_try_next(&self) -> BootFlowResult<()> {
-        self.set_try_next(&self.default_boot_group()?)
+        self.set_try_next(
+            &self.default_boot_group()?,
+            BootSelection::restore_default(),
+        )
     }
 
     fn commit(&self, active: &BootGroup) -> BootFlowResult<()> {

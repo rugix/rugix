@@ -1,0 +1,19 @@
+[package]
+name = "rugix-authorization"
+description = "Authorization of privileged Rugix operations."
+edition = "2024"
+authors.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[dependencies]
+reportify.workspace = true
+rugix-admission.workspace = true
+rugix-bundle-core.workspace = true
+si-crypto-hashes.workspace = true
+
+[lints]
+workspace = true

@@ -1,5 +1,9 @@
 //! Operations concerning the Rugix system and its components.
 
+use rugix_authorization::SystemCommit;
+use rugix_authorization::SystemReboot;
+
+use crate::system::boot_flows::BootSelection;
 use reportify::ResultExt;
 use serde::Deserialize;
 use serde::Serialize;
@@ -68,11 +72,15 @@ impl Operation for CommitSystem {
 
     fn execute(
         self,
-        _context: &ExecutionContext<'_>,
+        context: &ExecutionContext<'_>,
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
     ) -> CtrlResult<Self::Output> {
-        commit_system()
+        let permit = context
+            .authority()
+            .grant_system_commit()
+            .whatever("system commit not permitted")?;
+        commit_system(&permit)
     }
 }
 
@@ -89,11 +97,15 @@ impl Operation for RebootSystem {
 
     fn execute(
         self,
-        _context: &ExecutionContext<'_>,
+        context: &ExecutionContext<'_>,
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
     ) -> CtrlResult<Self::Output> {
-        reboot_system(self.spare)
+        let permit = context
+            .authority()
+            .grant_system_reboot()
+            .whatever("system reboot not permitted")?;
+        reboot_system(&permit, self.spare)
     }
 }
 
@@ -106,7 +118,7 @@ fn check_components(apps: &AppManager) -> CtrlResult<ComponentsCheckOutput> {
     Ok(components.check_output())
 }
 
-fn commit_system() -> CtrlResult<()> {
+fn commit_system(_permit: &SystemCommit) -> CtrlResult<()> {
     let system = System::initialize()?;
     if !system.needs_commit()? {
         info!("active boot group is already the default");
@@ -125,14 +137,14 @@ fn commit_system() -> CtrlResult<()> {
         .whatever("unable to run `post-commit` hooks")
 }
 
-fn reboot_system(spare: bool) -> CtrlResult<()> {
+fn reboot_system(permit: &SystemReboot, spare: bool) -> CtrlResult<()> {
     // An install must not change the boot selection or rewrite the spare meanwhile.
     let _update_lock = if spare { Some(lock_update()?) } else { None };
     let system = System::initialize()?;
     if spare && let Some(spare) = system.spare_boot_group()? {
         system
             .boot_flow()
-            .set_try_next(spare)
+            .set_try_next(spare, BootSelection::operator(permit))
             .whatever("unable to set next boot group")?;
     }
     system.reboot()

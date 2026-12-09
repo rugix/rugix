@@ -7,11 +7,14 @@ use std::io::Write;
 use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
+use rugix_admission::AdmissionOverride;
 use rugix_admission::AdmissionPolicy;
 use rugix_admission::Admitted;
 use rugix_admission::Installed;
 use rugix_admission::Rejected;
 use rugix_admission::Scope;
+use rugix_authorization::AuthorizedInstall;
+use rugix_authorization::InstallRequest;
 use rugix_bundle::reader::AdmittedReader;
 use rugix_bundle::reader::AuthenticReader;
 use rugix_bundle::reader::BundleReader;
@@ -22,6 +25,7 @@ use rugix_bundle::reader::ReaderOptions;
 use rugix_bundle_core::AdmittedBundle;
 use rugix_bundle_core::Authentic;
 use rugix_bundle_core::Finished;
+use rugix_bundle_core::Overrides;
 use rugix_bundle_core::TrustConfig;
 use rugix_bundle_core::VerifiedBlock;
 use rugix_bundle_core::VerifiedBundle;
@@ -31,8 +35,6 @@ use si_crypto_hashes::HashDigest;
 use tracing::info;
 use tracing::warn;
 
-use self::overrides::admission_override;
-use self::overrides::verification_overrides;
 use super::EventSink;
 use super::Operation;
 use super::local::ExecutionContext;
@@ -48,6 +50,7 @@ use crate::schema::apps::AppConfiguration;
 use crate::schema::apps::AppOrigin;
 use crate::schema::output::ComponentsCheckOutput;
 use crate::system::System;
+use crate::system::boot_flows::BootSelection;
 use crate::system::boot_groups::BootGroup;
 use crate::system::deferred_reboot::set_deferred_reboot_target;
 use crate::system::process::lock_update;
@@ -76,6 +79,10 @@ impl Operation for InstallBundle {
             target,
             options,
         } = self;
+        let authorized = context
+            .authority()
+            .authorize_install(&install_request(&options, &target))
+            .whatever("installation not permitted")?;
         match target {
             InstallTarget::Apps => {
                 events.emit(BundleInstallEvent::Started);
@@ -85,6 +92,7 @@ impl Operation for InstallBundle {
                         source,
                         input,
                         options,
+                        &authorized,
                         ResolvedInstallTarget::Apps(manager),
                         events,
                     )
@@ -104,6 +112,7 @@ impl Operation for InstallBundle {
                     source,
                     input,
                     options,
+                    &authorized,
                     ResolvedInstallTarget::System {
                         boot_group,
                         reboot,
@@ -183,9 +192,6 @@ pub(crate) struct BundleInstallOptions {
 }
 
 mod apps;
-mod overrides;
-
-pub(crate) use self::overrides::lifecycle_admission_override;
 mod system;
 
 enum ResolvedInstallTarget<'a> {
@@ -275,6 +281,7 @@ fn install_bundle(
     source: InstallSource,
     input: BundleInput,
     options: BundleInstallOptions,
+    authorized: &AuthorizedInstall,
     target: ResolvedInstallTarget<'_>,
     events: &mut dyn EventSink<BundleInstallEvent>,
 ) -> CtrlResult<()> {
@@ -291,11 +298,19 @@ fn install_bundle(
         source,
         input,
         &options,
+        authorized,
         kind,
         |bundle_reader| match &target {
             ResolvedInstallTarget::Apps(manager) => {
                 let policy = context.admission_policy();
-                apps::install_payloads(&policy, manager, bundle_reader, &options, events)?;
+                apps::install_payloads(
+                    &policy,
+                    manager,
+                    bundle_reader,
+                    &options,
+                    authorized,
+                    events,
+                )?;
                 Ok(TargetInstallOutput::Apps)
             }
             ResolvedInstallTarget::System {
@@ -315,7 +330,7 @@ fn install_bundle(
                     &context.admission_policy(),
                     bundle_reader,
                     target.boot_group(),
-                    &options,
+                    authorized,
                     *keep_overlay,
                     events,
                 )?;
@@ -388,8 +403,29 @@ fn try_installed_group(
     );
     system
         .boot_flow()
-        .set_try_next(boot_group)
+        .set_try_next(boot_group, BootSelection::installed(bundle))
         .whatever("unable to set next boot group")
+}
+
+/// Security-relevant parts of an installation with `options` to `target`.
+pub(crate) fn install_request<'options>(
+    options: &'options BundleInstallOptions,
+    target: &InstallTarget,
+) -> InstallRequest<'options> {
+    InstallRequest {
+        bundle_hash: options.bundle_hash,
+        root_cert: options.root_cert.as_deref(),
+        skip_verification: options.insecure_skip_bundle_verification,
+        skip_compatibility_check: options.skip_compatibility_check,
+        explicit_reboot: matches!(
+            target,
+            InstallTarget::System {
+                reboot: Some(SystemRebootMode::Yes | SystemRebootMode::Deferred),
+                ..
+            }
+        ),
+        sets_app_configuration: options.app_configuration.is_some(),
+    }
 }
 
 fn require_update_target<T: Copy>(target: Option<T>, operation: &str) -> CtrlResult<T> {
@@ -495,6 +531,7 @@ fn with_verified_bundle<T>(
     source: InstallSource,
     input: BundleInput,
     options: &BundleInstallOptions,
+    authorized: &AuthorizedInstall,
     kind: BundleKind,
     install: impl FnOnce(AuthenticReader) -> CtrlResult<T>,
 ) -> CtrlResult<BundleSourceResult<T>> {
@@ -507,9 +544,15 @@ fn with_verified_bundle<T>(
         |source, size_hint, reader_options| {
             // The trust anchors, including the device's keys, are dropped once the
             // bundle is authenticated.
-            let bundle_reader =
-                start_verified_bundle(&context.trust()?, source, options, kind, reader_options)?
-                    .with_size_hint(size_hint);
+            let bundle_reader = start_verified_bundle(
+                &context.trust()?,
+                source,
+                authorized.overrides(),
+                &options.key_envelopes,
+                kind,
+                reader_options,
+            )?
+            .with_size_hint(size_hint);
             deadline.settle_verified()?;
             install(bundle_reader)
         },
@@ -517,28 +560,27 @@ fn with_verified_bundle<T>(
 }
 
 /// Admit an authentic bundle for installation if the components after it are consistent
-/// with the `installed` ones, or if the options skip the check.
+/// with the `installed` ones, or if `skip` skips the check.
 ///
 /// The installed components are loaded only if the decision needs them.
 fn admit_bundle(
     reader: AuthenticReader,
     policy: &AdmissionPolicy,
     installed: impl FnOnce() -> CtrlResult<Installed<ComponentLocation>>,
-    options: &BundleInstallOptions,
+    skip: Option<&AdmissionOverride>,
     kind: BundleKind,
     events: &mut dyn EventSink<BundleInstallEvent>,
 ) -> CtrlResult<AdmittedReader> {
-    let skip = admission_override(options);
     let needs_installed = reader
         .bundle()
-        .needs_installed(policy, skip.as_ref())
+        .needs_installed(policy, skip)
         .whatever("unable to check component compatibility")?;
     let installed = needs_installed
         .then(installed)
         .transpose()
         .whatever("unable to load installed components")?;
     let admission = reader
-        .admit(policy, installed.as_ref(), skip.as_ref())
+        .admit(policy, installed.as_ref(), skip)
         .whatever("unable to check component compatibility")?;
     match admission {
         Ok((reader, Admitted::Compatible(_))) => Ok(reader),
@@ -601,7 +643,8 @@ fn require_compatible_components(
 fn start_verified_bundle(
     trust: &TrustConfig,
     source: BundleSource,
-    options: &BundleInstallOptions,
+    overrides: &Overrides,
+    key_envelopes: &[Vec<u8>],
     kind: BundleKind,
     reader_options: ReaderOptions,
 ) -> CtrlResult<AuthenticReader> {
@@ -616,11 +659,7 @@ fn start_verified_bundle(
         BundleKind::System => "refusing to install update",
     };
     reader
-        .authenticate(
-            trust,
-            &verification_overrides(options),
-            &options.key_envelopes,
-        )
+        .authenticate(trust, overrides, key_envelopes)
         .whatever(refusal)
 }
 
@@ -775,7 +814,8 @@ mod tests {
             start_verified_bundle(
                 &trust_for_tests(&config),
                 source,
-                &options,
+                crate::trust::authorized_for_tests(&options).overrides(),
+                &options.key_envelopes,
                 BundleKind::System,
                 ReaderOptions::default(),
             )
@@ -831,7 +871,8 @@ mod tests {
                 start_verified_bundle(
                     &trust_for_tests(&hybrid_config),
                     source,
-                    options,
+                    crate::trust::authorized_for_tests(options).overrides(),
+                    &options.key_envelopes,
                     BundleKind::System,
                     ReaderOptions::default(),
                 )
@@ -861,7 +902,8 @@ mod tests {
             start_verified_bundle(
                 &trust_for_tests(&roots_config),
                 source,
-                options,
+                crate::trust::authorized_for_tests(options).overrides(),
+                &options.key_envelopes,
                 kind,
                 ReaderOptions::default(),
             )
@@ -983,7 +1025,8 @@ mod tests {
                 start_verified_bundle(
                     &trust,
                     source,
-                    &options,
+                    crate::trust::authorized_for_tests(&options).overrides(),
+                    &options.key_envelopes,
                     BundleKind::System,
                     ReaderOptions::default(),
                 )
@@ -1089,10 +1132,8 @@ mod tests {
             start_verified_bundle(
                 &trust_for_tests(&config),
                 source,
-                &BundleInstallOptions {
-                    key_envelopes: vec![envelope.clone()],
-                    ..options
-                },
+                crate::trust::authorized_for_tests(&options).overrides(),
+                std::slice::from_ref(&envelope),
                 BundleKind::System,
                 ReaderOptions::default(),
             )

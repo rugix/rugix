@@ -12,11 +12,13 @@ use crate::error::CtrlResult;
 use crate::http_source::Cancellation;
 use crate::schema::config::Config;
 use crate::trust::DeviceConfiguration;
+use rugix_authorization::Authority;
 use rugix_bundle_core::TrustConfig;
 
 /// Dependencies available to host-side operation implementations.
 pub struct ExecutionContext<'a> {
     device: &'a DeviceConfiguration,
+    authority: &'a Authority,
     app_manager: Option<&'a AppManager>,
     verification_deadline: VerificationDeadline,
     cancellation: Arc<Cancellation>,
@@ -26,6 +28,11 @@ impl ExecutionContext<'_> {
     /// Access the loaded Rugix Ctrl configuration.
     pub(crate) fn config(&self) -> &Config {
         self.device.config()
+    }
+
+    /// Whoever requested the operation.
+    pub(crate) fn authority(&self) -> &Authority {
+        self.authority
     }
 
     /// Admission policy of the loaded Rugix Ctrl configuration.
@@ -66,20 +73,20 @@ impl ExecutionContext<'_> {
 
 /// Executes operations directly on the host.
 ///
-/// This executor assumes that its caller has already authorized the request. A daemon
-/// must enforce its admission policy, including restrictions on insecure install options,
-/// before invoking it. The privileged CLI intentionally executes requests without that
-/// daemon policy.
+/// Operations authorize their privileged effects with the executor's [`Authority`]: the
+/// root operator for the privileged CLI, or a daemon client limited by the daemon's
+/// policy.
 pub struct LocalExecutor<'a> {
     context: ExecutionContext<'a>,
 }
 
 impl<'a> LocalExecutor<'a> {
     /// Create a local executor using the loaded Rugix Ctrl configuration.
-    pub(crate) fn new(device: &'a DeviceConfiguration) -> Self {
+    pub(crate) fn new(device: &'a DeviceConfiguration, authority: &'a Authority) -> Self {
         Self {
             context: ExecutionContext {
                 device,
+                authority,
                 app_manager: None,
                 verification_deadline: VerificationDeadline::default(),
                 cancellation: Arc::default(),

@@ -2,21 +2,23 @@
 
 use std::time::Duration;
 
+use reportify::ResultExt;
 use reportify::bail;
+use rugix_authorization::Authority;
+use rugix_authorization::DaemonPolicy;
+use rugix_authorization::Features;
 
-use super::config::DaemonFeatureSettings;
 use super::config::DaemonSettings;
 use super::protocol::Request;
 use crate::bundle::source::InstallSource;
 use crate::error::CtrlResult;
-use crate::operations::install::BundleInstallOptions;
-use crate::operations::install::InstallTarget;
-use crate::operations::install::SystemRebootMode;
+use crate::operations::install::install_request;
 
+/// Policy for requests that cross the privilege boundary: the daemon's authority and its
+/// resource limits.
 #[derive(Debug, Clone)]
-pub(crate) struct AdmissionPolicy {
-    dangerously_insecure: bool,
-    features: DaemonFeatureSettings,
+pub(crate) struct RequestPolicy {
+    authority: Authority,
     max_http_retry_timeout: Duration,
 }
 
@@ -30,13 +32,32 @@ const MAX_HTTP_BACKOFF: Duration = Duration::from_secs(60);
 /// unreachable server for the whole retry timeout.
 const MIN_HTTP_BACKOFF: Duration = Duration::from_secs(1);
 
-impl AdmissionPolicy {
+impl RequestPolicy {
+    /// Policy of the daemon with `settings`.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the daemon configuration is the source of the daemon policy"
+    )]
     pub(crate) fn new(settings: &DaemonSettings) -> Self {
+        let features = Features {
+            system_reboot: settings.features.system_reboot,
+            factory_reset: settings.features.factory_reset,
+            system_commit: settings.features.system_commit,
+            app_lifecycle: settings.features.app_lifecycle,
+        };
         Self {
-            dangerously_insecure: settings.dangerously_insecure,
-            features: settings.features,
+            authority: Authority::daemon(DaemonPolicy::from_daemon_configuration(
+                settings.dangerously_insecure,
+                features,
+            )),
             max_http_retry_timeout: settings.max_http_retry_timeout,
         }
+    }
+
+    /// Authority of the daemon's clients, which operations use to authorize their
+    /// effects.
+    pub(crate) fn authority(&self) -> &Authority {
+        &self.authority
     }
 
     /// Fail if a client requests HTTP fetch settings beyond the daemon's limits.
@@ -59,63 +80,51 @@ impl AdmissionPolicy {
         Ok(())
     }
 
+    /// Reject requests that the daemon's authority would not authorize, before any of
+    /// their effects. The operations authorize their effects again when they happen.
     pub(crate) fn authorize(&self, request: &Request) -> CtrlResult<()> {
+        let authority = &self.authority;
         match request {
             Request::QueryInfo => {}
             Request::InstallBundle(operation) => {
-                self.authorize_install_options(&operation.options)?;
+                authority
+                    .authorize_install(&install_request(&operation.options, &operation.target))
+                    .whatever("installation not permitted")?;
                 self.authorize_install_source(&operation.source)?;
-                if let InstallTarget::System { reboot, .. } = &operation.target {
-                    let explicitly_reboots = matches!(
-                        reboot,
-                        Some(SystemRebootMode::Yes | SystemRebootMode::Deferred)
-                    );
-                    if explicitly_reboots {
-                        self.require_feature(
-                            self.features.system_reboot,
-                            "system-reboot",
-                            "explicit system update reboot",
-                        )?;
-                    }
-                }
             }
-            Request::FactoryReset(_) => self.require_feature(
-                self.features.factory_reset,
-                "factory-reset",
-                "factory reset",
-            )?,
-            Request::CommitSystem(_) => self.require_feature(
-                self.features.system_commit,
-                "system-commit",
-                "system commit",
-            )?,
-            Request::RebootSystem(_) => self.require_feature(
-                self.features.system_reboot,
-                "system-reboot",
-                "system reboot",
-            )?,
+            Request::FactoryReset(_) => {
+                authority
+                    .grant_factory_reset()
+                    .whatever("factory reset not permitted")?;
+            }
+            Request::CommitSystem(_) => {
+                authority
+                    .grant_system_commit()
+                    .whatever("system commit not permitted")?;
+            }
+            Request::RebootSystem(_) => {
+                authority
+                    .grant_system_reboot()
+                    .whatever("system reboot not permitted")?;
+            }
             Request::ActivateApp(operation) => {
-                self.require_app_lifecycle()?;
-                self.authorize_compatibility_override(operation.skip_compatibility_check)?;
+                authorize_app_lifecycle(authority, operation.skip_compatibility_check)?;
             }
             Request::DeactivateApp(operation) => {
-                self.require_app_lifecycle()?;
-                self.authorize_compatibility_override(operation.skip_compatibility_check)?;
+                authorize_app_lifecycle(authority, operation.skip_compatibility_check)?;
+            }
+            Request::RollbackApp(operation) => {
+                authorize_app_lifecycle(authority, operation.skip_compatibility_check)?;
+            }
+            Request::RemoveApp(operation) => {
+                authorize_app_lifecycle(authority, operation.skip_compatibility_check)?;
             }
             Request::StartApp(_)
             | Request::StopApp(_)
             | Request::GarbageCollectApps(_)
             | Request::QueryAppConfiguration(_)
             | Request::QueryAppLogs(_)
-            | Request::SetAppConfiguration(_) => self.require_app_lifecycle()?,
-            Request::RollbackApp(operation) => {
-                self.require_app_lifecycle()?;
-                self.authorize_compatibility_override(operation.skip_compatibility_check)?;
-            }
-            Request::RemoveApp(operation) => {
-                self.require_app_lifecycle()?;
-                self.authorize_compatibility_override(operation.skip_compatibility_check)?;
-            }
+            | Request::SetAppConfiguration(_) => authorize_app_lifecycle(authority, false)?,
             Request::QuerySystem(_)
             | Request::CheckComponents(_)
             | Request::ListApps(_)
@@ -124,63 +133,16 @@ impl AdmissionPolicy {
         }
         Ok(())
     }
+}
 
-    fn authorize_install_options(&self, options: &BundleInstallOptions) -> CtrlResult<()> {
-        let BundleInstallOptions {
-            bundle_hash,
-            root_cert,
-            insecure_skip_bundle_verification,
-            skip_compatibility_check,
-            app_configuration,
-            // The origin is recorded without being interpreted, and an inactive
-            // generation can already be activated by the same clients.
-            app_origin: _,
-            skip_app_activation: _,
-            // Key envelopes are neither secret nor trusted: the daemon accepts a content
-            // key from them only if it matches the bundle's signed key commitment.
-            key_envelopes: _,
-        } = options;
-        let has_security_override = bundle_hash.is_some()
-            || root_cert.is_some()
-            || *insecure_skip_bundle_verification
-            || *skip_compatibility_check;
-        if has_security_override && !self.dangerously_insecure {
-            bail!(
-                "daemon installation security overrides are disabled; set `dangerously-insecure = true` in /etc/rugix/daemon.toml to enable them"
-            );
-        }
-        // Supplying a configuration sets it, as `apps configuration set` does.
-        if app_configuration.is_some() {
-            self.require_app_lifecycle()?;
-        }
-        Ok(())
-    }
-
-    fn authorize_compatibility_override(&self, skip_compatibility_check: bool) -> CtrlResult<()> {
-        if skip_compatibility_check && !self.dangerously_insecure {
-            bail!(
-                "daemon compatibility overrides are disabled; set `dangerously-insecure = true` in /etc/rugix/daemon.toml to enable them"
-            );
-        }
-        Ok(())
-    }
-
-    fn require_app_lifecycle(&self) -> CtrlResult<()> {
-        self.require_feature(
-            self.features.app_lifecycle,
-            "app-lifecycle",
-            "application lifecycle management",
-        )
-    }
-
-    fn require_feature(&self, enabled: bool, feature: &str, operation: &str) -> CtrlResult<()> {
-        if !enabled {
-            bail!(
-                "daemon {operation} operations are disabled; set `features.{feature} = true` in /etc/rugix/daemon.toml to enable them"
-            );
-        }
-        Ok(())
-    }
+fn authorize_app_lifecycle(
+    authority: &Authority,
+    skip_compatibility_check: bool,
+) -> CtrlResult<()> {
+    authority
+        .authorize_app_lifecycle(skip_compatibility_check)
+        .whatever("app operation not permitted")?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -192,7 +154,7 @@ mod tests {
     use si_crypto_hashes::HashAlgorithm;
     use si_crypto_hashes::HashDigest;
 
-    use super::AdmissionPolicy;
+    use super::RequestPolicy;
     use crate::bundle::source::InstallSource;
     use crate::daemon::config::DaemonFeatureSettings;
     use crate::daemon::config::DaemonSettings;
@@ -494,8 +456,8 @@ mod tests {
         }
     }
 
-    fn policy(dangerously_insecure: bool, features: DaemonFeatureSettings) -> AdmissionPolicy {
-        AdmissionPolicy::new(&DaemonSettings {
+    fn policy(dangerously_insecure: bool, features: DaemonFeatureSettings) -> RequestPolicy {
+        RequestPolicy::new(&DaemonSettings {
             socket_path: PathBuf::from("/tmp/rugix-test.sock"),
             socket_group: None,
             max_control_frame_size: 1024,

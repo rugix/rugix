@@ -13,6 +13,7 @@ use reportify::bail;
 use reportify::whatever;
 use rugix_admission::AdmissionPolicy;
 use rugix_admission::Scope;
+use rugix_authorization::AuthorizedInstall;
 use rugix_bundle::block_encoding::block_index::BlockIndex;
 use rugix_bundle::format;
 use rugix_bundle::reader::AuthenticReader;
@@ -34,7 +35,6 @@ use xscript::vars;
 
 use super::BufferedPipeTarget;
 use super::BundleInstallEvent;
-use super::BundleInstallOptions;
 use super::BundleKind;
 use super::ObservedWriter;
 use super::ProgressCursors;
@@ -62,7 +62,7 @@ pub(crate) fn install_payloads(
     admission_policy: &AdmissionPolicy,
     bundle_reader: AuthenticReader,
     boot_group: Option<&BootGroup>,
-    options: &BundleInstallOptions,
+    authorized: &AuthorizedInstall,
     keep_overlay: bool,
     events: &mut dyn EventSink<BundleInstallEvent>,
 ) -> CtrlResult<(SystemRebootMode, VerifiedBundle)> {
@@ -80,7 +80,7 @@ pub(crate) fn install_payloads(
             let apps = crate::apps::open_manager().whatever("unable to open app manager")?;
             crate::components::load_installed(&apps)
         },
-        options,
+        authorized.admission_override(),
         BundleKind::System,
         events,
     )?;
@@ -885,7 +885,7 @@ mod tests {
             &crate::trust::DeviceConfiguration::for_tests(Config::default()).admission_policy(),
             reader,
             None,
-            &options,
+            &crate::trust::authorized_for_tests(&options),
             true,
             &mut IgnoreEvents,
         )
@@ -897,7 +897,6 @@ mod tests {
     #[test]
     fn undeclared_system_updates_do_not_load_installed_components() {
         let (_directory, bytes, hash) = execute_bundle();
-        let options = BundleInstallOptions::default();
         for (required, admitted) in [(false, true), (true, false)] {
             let reader = BundleReader::start(BundleSource::StreamSource(Box::new(
                 io::Cursor::new(bytes.clone()),
@@ -913,7 +912,7 @@ mod tests {
                 reader,
                 &policy,
                 || panic!("installed components were loaded"),
-                &options,
+                None,
                 super::BundleKind::System,
                 &mut IgnoreEvents,
             );

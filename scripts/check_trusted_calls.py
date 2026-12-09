@@ -34,13 +34,18 @@ BANNED = (
     "rugix_admission::Installed::loaded",
     "rugix_admission::GenerationComponents::loaded",
     "rugix_admission::Locked::loaded",
+    "rugix_authorization::Authority::root_operator",
+    "rugix_authorization::DaemonPolicy::from_daemon_configuration",
 )
 
 # Audited conversion points, which may call the banned constructors.
 AUDITED = (
+    "crates/libs/rugix-authorization/src/lib.rs",
     "crates/apps/rugix-ctrl/src/trust.rs",
-    "crates/apps/rugix-ctrl/src/operations/install/overrides.rs",
     "crates/apps/rugix-ctrl/src/components/installed.rs",
+    "crates/apps/rugix-ctrl/src/daemon/policy.rs",
+    "crates/apps/rugix-ctrl/src/cli/exec.rs",
+    "crates/apps/rugix-ctrl/src/init/mod.rs",
 )
 
 # The only module of Rugix Ctrl that may open bundles for inspection.

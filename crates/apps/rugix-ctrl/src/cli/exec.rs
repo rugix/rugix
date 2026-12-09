@@ -25,6 +25,7 @@ use crate::schema::events::CompatibilityCheckSkippedEvent;
 use crate::schema::events::Event;
 use crate::schema::events::UpdateProgressEvent;
 use crate::trust::DeviceConfiguration;
+use rugix_authorization::Authority;
 
 pub(crate) fn execute_operation<O>(operation: O, input: O::Input) -> CtrlResult<O::Output>
 where
@@ -47,7 +48,7 @@ where
 {
     if crate::daemon::is_privileged() {
         let device = DeviceConfiguration::load()?;
-        LocalExecutor::new(&device).execute(operation, input, events)
+        LocalExecutor::new(&device, &root_operator()).execute(operation, input, events)
     } else {
         DaemonClient::new(crate::daemon::load_daemon_settings()?).execute(operation, input, events)
     }
@@ -207,6 +208,15 @@ fn operation_event_as_cli_event(event: &BundleInstallEvent) -> Option<Event> {
         ),
         BundleInstallEvent::CompatibilityCheckFailed { .. } => None,
     }
+}
+
+/// Authority of root, who invokes Rugix Ctrl directly.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "root invokes Rugix Ctrl directly and may request every operation"
+)]
+fn root_operator() -> Authority {
+    Authority::root_operator()
 }
 
 #[cfg(test)]

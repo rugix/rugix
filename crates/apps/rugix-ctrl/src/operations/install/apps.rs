@@ -18,6 +18,7 @@ use reportify::whatever;
 use rugix_admission::AdmissionPolicy;
 use rugix_admission::AppChange;
 use rugix_admission::Scope;
+use rugix_authorization::AuthorizedInstall;
 use rugix_bundle::format;
 use rugix_bundle::reader::AuthenticReader;
 use rugix_bundle::reader::PayloadReader;
@@ -41,7 +42,6 @@ use super::BundleInstallOptions;
 use super::BundleKind;
 use super::ObservedWriter;
 use super::admit_bundle;
-use super::overrides::admission_override;
 use super::require_compatible_components;
 use super::require_streamable;
 use crate::apps::files::GenerationFiles;
@@ -56,6 +56,7 @@ pub(crate) fn install_payloads(
     app_manager: &AppManager,
     bundle_reader: AuthenticReader,
     options: &BundleInstallOptions,
+    authorized: &AuthorizedInstall,
     events: &mut dyn EventSink<BundleInstallEvent>,
 ) -> CtrlResult<()> {
     let header = bundle_reader.authentic_header();
@@ -73,7 +74,7 @@ pub(crate) fn install_payloads(
         bundle_reader,
         admission_policy,
         || crate::components::load_installed(app_manager),
-        options,
+        authorized.admission_override(),
         BundleKind::App,
         events,
     )?;
@@ -203,7 +204,7 @@ pub(crate) fn install_payloads(
         &mut activation,
         &app_name,
         AppChange::Activate(generation),
-        admission_override(options),
+        authorized.admission_override(),
         |report| require_compatible_components(report, events),
     )?;
     // Resolving configuration before activation means a document that does not satisfy

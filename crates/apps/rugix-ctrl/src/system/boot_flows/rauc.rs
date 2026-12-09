@@ -1,5 +1,6 @@
 //! RAUC-compatible boot flows.
 
+use super::BootSelection;
 use hashbrown::HashMap;
 use reportify::bail;
 use sidex::types::Str;
@@ -158,7 +159,7 @@ impl BootFlow for RaucUboot {
             .ok_or_else(|| reportify::whatever!("unable to determine the default boot group"))
     }
 
-    fn set_try_next(&self, group: &BootGroup) -> BootFlowResult<()> {
+    fn set_try_next(&self, group: &BootGroup, _selection: BootSelection<'_>) -> BootFlowResult<()> {
         if *group != self.default_boot_group()? {
             let rauc_name = self.inner.rauc_name(group)?;
             let boot_env = load_vars()?;
@@ -236,7 +237,7 @@ impl BootFlow for RaucGrub {
             .ok_or_else(|| reportify::whatever!("unable to determine the default boot group"))
     }
 
-    fn set_try_next(&self, group: &BootGroup) -> BootFlowResult<()> {
+    fn set_try_next(&self, group: &BootGroup, _selection: BootSelection<'_>) -> BootFlowResult<()> {
         if *group != self.default_boot_group()? {
             let rauc_name = self.inner.rauc_name(group)?;
             let boot_env = load_vars()?;

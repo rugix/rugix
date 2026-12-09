@@ -4,6 +4,7 @@
 //! which boot entry is selected by systemd-boot. All state changes are atomic
 //! EFI variable writes performed by `bootctl`.
 
+use super::BootSelection;
 use std::path::Path;
 
 use reportify::ResultExt;
@@ -126,7 +127,7 @@ impl BootFlow for SystemdBootFlow {
         Ok(self.entries[0].0.clone())
     }
 
-    fn set_try_next(&self, group: &BootGroup) -> BootFlowResult<()> {
+    fn set_try_next(&self, group: &BootGroup, _selection: BootSelection<'_>) -> BootFlowResult<()> {
         let entry_id = self.entry_id_for_group(group)?;
         run_bootctl("set-oneshot", entry_id, |action, entry_id| {
             read_str!(["bootctl", action, entry_id])
@@ -136,7 +137,10 @@ impl BootFlow for SystemdBootFlow {
     }
 
     fn cancel_try_next(&self) -> BootFlowResult<()> {
-        self.set_try_next(&self.default_boot_group()?)
+        self.set_try_next(
+            &self.default_boot_group()?,
+            BootSelection::restore_default(),
+        )
     }
 
     fn commit(&self, active: &BootGroup) -> BootFlowResult<()> {

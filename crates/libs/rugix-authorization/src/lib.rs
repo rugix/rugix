@@ -1,0 +1,310 @@
+//! Authorization of privileged Rugix operations.
+//!
+//! An [`Authority`] stands for whoever requests an operation: the root operator, who may
+//! do everything, or a client of the Rugix Ctrl daemon, whose requests the daemon's
+//! [`DaemonPolicy`] limits. Operations with security-relevant effects need a value that
+//! only an authority creates:
+//!
+//! - installations need an [`AuthorizedInstall`], which also carries the verification and
+//!   compatibility overrides the request may use;
+//! - app lifecycle changes need an [`AppLifecycle`], which carries the compatibility
+//!   override the request may use;
+//! - factory resets, system commits, and operator reboots need a [`FactoryReset`],
+//!   [`SystemCommit`], or [`SystemReboot`] permit.
+//!
+//! This crate performs no I/O.
+
+#![forbid(unsafe_code)]
+
+use reportify::Report;
+use reportify::bail;
+use rugix_admission::AdmissionOverride;
+use rugix_bundle_core::Overrides;
+use si_crypto_hashes::HashDigest;
+
+/// Error of the authorization crate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AuthorizationError;
+
+impl reportify::Error for AuthorizationError {
+    fn message(&self) -> Option<&dyn std::fmt::Display> {
+        None
+    }
+}
+
+impl reportify::Whatever for AuthorizationError {
+    fn new() -> Self {
+        AuthorizationError
+    }
+}
+
+/// Result with [`AuthorizationError`] as error type.
+pub type AuthorizationResult<T> = Result<T, Report<AuthorizationError>>;
+
+/// Privileged operation families that the daemon offers to its clients.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Features {
+    /// Explicit reboots, also after updates.
+    pub system_reboot: bool,
+    /// Factory resets.
+    pub factory_reset: bool,
+    /// Committing the active system.
+    pub system_commit: bool,
+    /// Managing apps beyond installing them.
+    pub app_lifecycle: bool,
+}
+
+/// What the daemon permits its clients.
+#[derive(Debug, Clone)]
+pub struct DaemonPolicy {
+    dangerously_insecure: bool,
+    features: Features,
+}
+
+impl DaemonPolicy {
+    /// Policy from the daemon configuration.
+    ///
+    /// Rugix Ctrl creates the policy only where it loads the daemon configuration, which
+    /// Clippy's `disallowed-methods` lint enforces.
+    pub fn from_daemon_configuration(dangerously_insecure: bool, features: Features) -> Self {
+        Self {
+            dangerously_insecure,
+            features,
+        }
+    }
+}
+
+/// Whoever requests an operation.
+#[derive(Debug, Clone)]
+pub struct Authority {
+    daemon: Option<DaemonPolicy>,
+}
+
+impl Authority {
+    /// The root operator, who may request every operation and override.
+    ///
+    /// Rugix Ctrl creates this authority only where root invokes it directly, which
+    /// Clippy's `disallowed-methods` lint enforces.
+    pub fn root_operator() -> Self {
+        Self { daemon: None }
+    }
+
+    /// A client of the daemon, limited by `policy`.
+    pub fn daemon(policy: DaemonPolicy) -> Self {
+        Self {
+            daemon: Some(policy),
+        }
+    }
+
+    /// Authorize an installation as `request` describes it.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "authorization converts the overrides it permits"
+    )]
+    pub fn authorize_install(
+        &self,
+        request: &InstallRequest<'_>,
+    ) -> AuthorizationResult<AuthorizedInstall> {
+        let has_override = request.bundle_hash.is_some()
+            || request.root_cert.is_some()
+            || request.skip_verification
+            || request.skip_compatibility_check;
+        if let Some(policy) = &self.daemon {
+            if has_override && !policy.dangerously_insecure {
+                bail!(
+                    "daemon installation security overrides are disabled; set `dangerously-insecure = true` in /etc/rugix/daemon.toml to enable them"
+                );
+            }
+            // Supplying a configuration sets it, as `apps configuration set` does.
+            if request.sets_app_configuration {
+                require_app_lifecycle(policy)?;
+            }
+            if request.explicit_reboot {
+                require_feature(
+                    policy.features.system_reboot,
+                    "system-reboot",
+                    "explicit system update reboot",
+                )?;
+            }
+        }
+        let mut overrides = Overrides::none();
+        if let Some(hash) = request.bundle_hash {
+            overrides = overrides.trust_header_hash(hash);
+        }
+        if let Some(root_cert) = request.root_cert {
+            overrides = overrides.replace_roots(root_cert.to_vec());
+        }
+        if request.skip_verification {
+            overrides = overrides.skip_verification();
+        }
+        Ok(AuthorizedInstall {
+            overrides,
+            admission_override: request
+                .skip_compatibility_check
+                .then(AdmissionOverride::skip_compatibility_check),
+        })
+    }
+
+    /// Authorize managing apps beyond installing them, skipping the compatibility check
+    /// of lifecycle changes if `skip_compatibility_check` is set.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "authorization converts the overrides it permits"
+    )]
+    pub fn authorize_app_lifecycle(
+        &self,
+        skip_compatibility_check: bool,
+    ) -> AuthorizationResult<AppLifecycle> {
+        if let Some(policy) = &self.daemon {
+            require_app_lifecycle(policy)?;
+            if skip_compatibility_check && !policy.dangerously_insecure {
+                bail!(
+                    "daemon compatibility overrides are disabled; set `dangerously-insecure = true` in /etc/rugix/daemon.toml to enable them"
+                );
+            }
+        }
+        Ok(AppLifecycle {
+            admission_override: skip_compatibility_check
+                .then(AdmissionOverride::skip_compatibility_check),
+        })
+    }
+
+    /// Permit a factory reset.
+    pub fn grant_factory_reset(&self) -> AuthorizationResult<FactoryReset> {
+        if let Some(policy) = &self.daemon {
+            require_feature(
+                policy.features.factory_reset,
+                "factory-reset",
+                "factory reset",
+            )?;
+        }
+        Ok(FactoryReset { _private: () })
+    }
+
+    /// Permit committing the active system.
+    pub fn grant_system_commit(&self) -> AuthorizationResult<SystemCommit> {
+        if let Some(policy) = &self.daemon {
+            require_feature(
+                policy.features.system_commit,
+                "system-commit",
+                "system commit",
+            )?;
+        }
+        Ok(SystemCommit { _private: () })
+    }
+
+    /// Permit rebooting the system, also into the spare boot group.
+    pub fn grant_system_reboot(&self) -> AuthorizationResult<SystemReboot> {
+        if let Some(policy) = &self.daemon {
+            require_feature(
+                policy.features.system_reboot,
+                "system-reboot",
+                "system reboot",
+            )?;
+        }
+        Ok(SystemReboot { _private: () })
+    }
+}
+
+fn require_app_lifecycle(policy: &DaemonPolicy) -> AuthorizationResult<()> {
+    require_feature(
+        policy.features.app_lifecycle,
+        "app-lifecycle",
+        "application lifecycle management",
+    )
+}
+
+fn require_feature(enabled: bool, feature: &str, operation: &str) -> AuthorizationResult<()> {
+    if !enabled {
+        bail!(
+            "daemon {operation} operations are disabled; set `features.{feature} = true` in /etc/rugix/daemon.toml to enable them"
+        );
+    }
+    Ok(())
+}
+
+/// Security-relevant parts of an installation request.
+#[derive(Debug, Clone, Default)]
+pub struct InstallRequest<'request> {
+    /// Hash of the bundle header to trust instead of its signatures.
+    pub bundle_hash: Option<HashDigest>,
+    /// Root certificate to trust instead of the configured roots.
+    pub root_cert: Option<&'request [u8]>,
+    /// Whether to skip the verification of an unencrypted bundle.
+    pub skip_verification: bool,
+    /// Whether to skip the compatibility check.
+    pub skip_compatibility_check: bool,
+    /// Whether the request explicitly reboots after the update.
+    pub explicit_reboot: bool,
+    /// Whether the request sets the configuration of the installed app.
+    pub sets_app_configuration: bool,
+}
+
+/// Authorized installation with the overrides it may use.
+///
+/// Created only by [`Authority::authorize_install`].
+///
+/// ```compile_fail,E0451
+/// fn forge() -> rugix_authorization::AuthorizedInstall {
+///     rugix_authorization::AuthorizedInstall {
+///         overrides: rugix_bundle_core::Overrides::none(),
+///         admission_override: None,
+///     }
+/// }
+/// ```
+#[derive(Debug)]
+pub struct AuthorizedInstall {
+    overrides: Overrides,
+    admission_override: Option<AdmissionOverride>,
+}
+
+impl AuthorizedInstall {
+    /// Verification overrides of the installation.
+    pub fn overrides(&self) -> &Overrides {
+        &self.overrides
+    }
+
+    /// Override of the compatibility check, if the installation skips it.
+    pub fn admission_override(&self) -> Option<&AdmissionOverride> {
+        self.admission_override.as_ref()
+    }
+}
+
+/// Permission to manage apps, with the compatibility override the request may use.
+///
+/// Created only by [`Authority::authorize_app_lifecycle`].
+#[derive(Debug)]
+pub struct AppLifecycle {
+    admission_override: Option<AdmissionOverride>,
+}
+
+impl AppLifecycle {
+    /// Override of the compatibility check, if the request skips it.
+    pub fn admission_override(&self) -> Option<&AdmissionOverride> {
+        self.admission_override.as_ref()
+    }
+}
+
+/// Permission to reset the device to its factory state.
+///
+/// ```compile_fail,E0451
+/// fn forge() -> rugix_authorization::FactoryReset {
+///     rugix_authorization::FactoryReset { _private: () }
+/// }
+/// ```
+#[derive(Debug)]
+pub struct FactoryReset {
+    _private: (),
+}
+
+/// Permission to commit the active system as the default.
+#[derive(Debug)]
+pub struct SystemCommit {
+    _private: (),
+}
+
+/// Permission to reboot the system, also into the spare boot group.
+#[derive(Debug)]
+pub struct SystemReboot {
+    _private: (),
+}

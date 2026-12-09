@@ -55,6 +55,7 @@ use crate::schema::system::SystemConfig;
 use crate::state::load_state_config;
 use crate::system::System;
 use crate::system::boot_flows::BootFlowCapabilities;
+use crate::system::boot_flows::BootSelection;
 use crate::system::config::load_system_config;
 use crate::system::data_partition::DriverContext;
 use crate::system::data_partition::resolve_driver;
@@ -940,9 +941,12 @@ fn check_deferred_spare_reboot(system: &System) -> CtrlResult<()> {
         let target = system
             .boot_group(target_name)
             .ok_or_else(|| reportify::whatever!("deferred reboot target disappeared"))?;
+        let permit = boot_operator()
+            .grant_system_reboot()
+            .whatever("deferred reboot not permitted")?;
         system
             .boot_flow()
-            .set_try_next(target)
+            .set_try_next(target, BootSelection::operator(&permit))
             .whatever("unable to set deferred reboot target")?;
         clear_flag(DEFERRED_SPARE_REBOOT_FLAG)?;
         system.reboot()?;
@@ -996,6 +1000,16 @@ fn default_search_path(path: Option<&str>) -> String {
         }
     }
     paths.join(":")
+}
+
+/// Authority of the init process, which root runs at boot to apply a deferred reboot that
+/// a verified installation scheduled.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "init runs as root at boot and applies reboots that root scheduled"
+)]
+fn boot_operator() -> rugix_authorization::Authority {
+    rugix_authorization::Authority::root_operator()
 }
 
 #[cfg(test)]

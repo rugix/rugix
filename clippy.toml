@@ -3,12 +3,14 @@
 # `scripts/check_trusted_calls.py` checks that such exceptions appear nowhere else.
 disallowed-methods = [
     { path = "rugix_bundle_core::TrustConfig::from_device_configuration", reason = "trust anchors come only from the device configuration, see `rugix-ctrl/src/trust.rs`" },
-    { path = "rugix_bundle_core::Overrides::trust_header_hash", reason = "verification overrides are explicit root decisions, see `rugix-ctrl/src/operations/install/overrides.rs`" },
-    { path = "rugix_bundle_core::Overrides::replace_roots", reason = "verification overrides are explicit root decisions, see `rugix-ctrl/src/operations/install/overrides.rs`" },
-    { path = "rugix_bundle_core::Overrides::skip_verification", reason = "verification overrides are explicit root decisions, see `rugix-ctrl/src/operations/install/overrides.rs`" },
+    { path = "rugix_bundle_core::Overrides::trust_header_hash", reason = "verification overrides are authorized decisions, see `rugix-authorization`" },
+    { path = "rugix_bundle_core::Overrides::replace_roots", reason = "verification overrides are authorized decisions, see `rugix-authorization`" },
+    { path = "rugix_bundle_core::Overrides::skip_verification", reason = "verification overrides are authorized decisions, see `rugix-authorization`" },
+    { path = "rugix_authorization::Authority::root_operator", reason = "only root's direct invocations act as the root operator, see `rugix-ctrl/src/authority.rs`" },
+    { path = "rugix_authorization::DaemonPolicy::from_daemon_configuration", reason = "the daemon policy comes only from the daemon configuration, see `rugix-ctrl/src/authority.rs`" },
     { path = "rugix_admission::AdmissionPolicy::from_device_configuration", reason = "the admission policy comes only from the device configuration, see `rugix-ctrl/src/trust.rs`" },
     { path = "rugix_admission::GenerationComponents::loaded", reason = "activations must be checked against everything a generation declares, see `rugix-ctrl/src/components/installed.rs`" },
     { path = "rugix_admission::Locked::loaded", reason = "app changes are decided against components loaded under the lock, see `rugix-ctrl/src/components/installed.rs`" },
     { path = "rugix_admission::Installed::loaded", reason = "admission must see every installed component, see `rugix-ctrl/src/components/installed.rs`" },
-    { path = "rugix_admission::AdmissionOverride::skip_compatibility_check", reason = "skipping the compatibility check is an explicit root decision, see `rugix-ctrl/src/operations/install/overrides.rs`" },
+    { path = "rugix_admission::AdmissionOverride::skip_compatibility_check", reason = "skipping the compatibility check is an authorized decision, see `rugix-authorization`" },
 ]

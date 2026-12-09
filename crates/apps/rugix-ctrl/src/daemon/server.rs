@@ -31,7 +31,9 @@ use tracing::info;
 use tracing::warn;
 
 use super::config::DaemonSettings;
-use super::policy::AdmissionPolicy;
+use rugix_authorization::Authority;
+
+use super::policy::RequestPolicy;
 use super::protocol::ErrorKind;
 use super::protocol::Request;
 use super::protocol::read_request;
@@ -94,7 +96,7 @@ pub(crate) fn serve(settings: DaemonSettings) -> CtrlResult<()> {
         .field("socket", settings.socket_path.clone())?;
     let _socket_guard = SocketGuard::new(settings.socket_path.clone());
     let device = Arc::new(DeviceConfiguration::load()?);
-    let policy = AdmissionPolicy::new(&settings);
+    let policy = RequestPolicy::new(&settings);
     let daemon_info = settings.info();
     info!(socket = %settings.socket_path.display(), "Rugix Ctrl daemon listening");
 
@@ -137,7 +139,7 @@ pub(crate) fn serve(settings: DaemonSettings) -> CtrlResult<()> {
 fn handle_connection(
     mut socket: UnixStream,
     device: &DeviceConfiguration,
-    policy: &AdmissionPolicy,
+    policy: &RequestPolicy,
     daemon_info: &DaemonInfo,
     limits: ConnectionLimits,
 ) -> CtrlResult<()> {
@@ -192,7 +194,14 @@ fn handle_connection(
         operation,
         "admitted daemon request"
     );
-    dispatch(request, socket, device, daemon_info, limits)
+    dispatch(
+        request,
+        socket,
+        device,
+        policy.authority(),
+        daemon_info,
+        limits,
+    )
 }
 
 /// Limits of one connection, taken from the daemon's settings.
@@ -217,11 +226,12 @@ fn dispatch(
     request: Request,
     mut socket: UnixStream,
     device: &DeviceConfiguration,
+    authority: &Authority,
     daemon_info: &DaemonInfo,
     limits: ConnectionLimits,
 ) -> CtrlResult<()> {
     let max_frame_size = limits.max_frame_size;
-    let executor = LocalExecutor::new(device);
+    let executor = LocalExecutor::new(device, authority);
     match request {
         Request::QueryInfo => write_output(&mut socket, max_frame_size, daemon_info),
         Request::InstallBundle(operation) => {
@@ -734,7 +744,7 @@ mod tests {
     use crate::bundle::source::VerificationDeadline;
     use crate::daemon::config::DaemonFeatureSettings;
     use crate::daemon::config::DaemonSettings;
-    use crate::daemon::policy::AdmissionPolicy;
+    use crate::daemon::policy::RequestPolicy;
     use crate::daemon::protocol::Request;
     use crate::daemon::protocol::Response;
     use crate::daemon::protocol::decode_response;
@@ -829,7 +839,7 @@ mod tests {
             dangerously_insecure: false,
             features: DaemonFeatureSettings::default(),
         };
-        let policy = AdmissionPolicy::new(&settings);
+        let policy = RequestPolicy::new(&settings);
         let device = crate::trust::DeviceConfiguration::for_tests(Config::default());
 
         std::thread::scope(|scope| {

@@ -1,12 +1,14 @@
 //! Boot flows for atomic system updates.
 
 use std::fmt::Debug;
+use std::marker::PhantomData;
 use std::sync::Arc;
 
 use custom::CustomBootFlow;
 use reportify::Report;
 use reportify::ResultExt;
 use reportify::bail;
+use rugix_authorization::SystemReboot;
 use rugix_bundle_core::VerifiedBundle;
 
 use super::ConfigPartition;
@@ -41,6 +43,38 @@ reportify::new_whatever_type! {
 
 pub type BootFlowResult<T> = Result<T, Report<BootFlowError>>;
 
+/// Why a boot group may be selected for the next boot.
+///
+/// Its constructors take the evidence: a bundle installed to the group, or an operator's
+/// permit. Boot flows select their default group again with a private constructor.
+#[derive(Debug, Clone, Copy)]
+pub struct BootSelection<'a> {
+    _evidence: PhantomData<&'a ()>,
+}
+
+impl<'a> BootSelection<'a> {
+    /// The group was installed from `bundle`.
+    pub fn installed(_bundle: &'a VerifiedBundle) -> Self {
+        Self {
+            _evidence: PhantomData,
+        }
+    }
+
+    /// An operator with `permit` selects the group.
+    pub fn operator(_permit: &'a SystemReboot) -> Self {
+        Self {
+            _evidence: PhantomData,
+        }
+    }
+
+    /// A boot flow selects its default group again to cancel a trial.
+    fn restore_default() -> Self {
+        Self {
+            _evidence: PhantomData,
+        }
+    }
+}
+
 /// Implementation of a boot flow.
 ///
 /// A boot flow receives everything it needs from the system when it is created, see
@@ -74,9 +108,11 @@ pub trait BootFlow: Debug + Send + Sync {
     /// Set the boot group to try on the next boot.
     ///
     /// If booting fails, the bootloader should fall back to the previous default.
+    /// `selection` shows why the group may be selected: it was installed from a verified
+    /// bundle, or an authorized operator selects it.
     ///
     /// Note that this function may change the default boot group.
-    fn set_try_next(&self, group: &BootGroup) -> BootFlowResult<()>;
+    fn set_try_next(&self, group: &BootGroup, selection: BootSelection<'_>) -> BootFlowResult<()>;
 
     /// Cancel a trial that [`set_try_next`](Self::set_try_next) scheduled, so that the
     /// next boot uses the default boot group again.
@@ -155,7 +191,11 @@ impl BootFlow for NoBootFlow {
         bail!("no boot flow is configured")
     }
 
-    fn set_try_next(&self, _group: &BootGroup) -> BootFlowResult<()> {
+    fn set_try_next(
+        &self,
+        _group: &BootGroup,
+        _selection: BootSelection<'_>,
+    ) -> BootFlowResult<()> {
         bail!("no boot flow is configured")
     }
 

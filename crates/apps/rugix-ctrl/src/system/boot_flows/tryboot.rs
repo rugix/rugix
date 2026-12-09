@@ -1,5 +1,6 @@
 //! The `rpi-tryboot` boot flow, which uses the Raspberry Pi firmware's tryboot mechanism.
 
+use super::BootSelection;
 use std::io;
 
 use reportify::ResultExt;
@@ -79,7 +80,7 @@ impl BootFlow for RpiTryboot {
         bail!("unable to determine partition set from `autoboot.txt`");
     }
 
-    fn set_try_next(&self, group: &BootGroup) -> BootFlowResult<()> {
+    fn set_try_next(&self, group: &BootGroup, _selection: BootSelection<'_>) -> BootFlowResult<()> {
         if self
             .inner
             .should_set_spare(&self.default_boot_group()?, group)?
@@ -92,7 +93,10 @@ impl BootFlow for RpiTryboot {
     }
 
     fn cancel_try_next(&self) -> BootFlowResult<()> {
-        self.set_try_next(&self.default_boot_group()?)
+        self.set_try_next(
+            &self.default_boot_group()?,
+            BootSelection::restore_default(),
+        )
     }
 
     fn commit(&self, active: &BootGroup) -> BootFlowResult<()> {

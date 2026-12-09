@@ -1,5 +1,6 @@
 //! The `grub` boot flow for EFI systems booting with GRUB.
 
+use super::BootSelection;
 use std::collections::HashMap;
 
 use reportify::Report;
@@ -45,7 +46,7 @@ impl BootFlow for GrubEfi {
         self.inner.group_from_boot_partition(bootpart)
     }
 
-    fn set_try_next(&self, group: &BootGroup) -> BootFlowResult<()> {
+    fn set_try_next(&self, group: &BootGroup, _selection: BootSelection<'_>) -> BootFlowResult<()> {
         let config_partition = self.inner.require_config_partition()?;
         if self
             .inner
@@ -59,7 +60,10 @@ impl BootFlow for GrubEfi {
     }
 
     fn cancel_try_next(&self) -> BootFlowResult<()> {
-        self.set_try_next(&self.default_boot_group()?)
+        self.set_try_next(
+            &self.default_boot_group()?,
+            BootSelection::restore_default(),
+        )
     }
 
     fn commit(&self, active: &BootGroup) -> BootFlowResult<()> {

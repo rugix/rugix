@@ -1588,6 +1588,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rugix-authorization"
+version = "0.1.0"
+dependencies = [
+ "reportify",
+ "rugix-admission",
+ "rugix-bundle-core",
+ "si-crypto-hashes",
+]
+
+[[package]]
 name = "rugix-boot"
 version = "0.1.0"
 dependencies = [
@@ -1730,6 +1740,7 @@ dependencies = [
  "nix",
  "reportify",
  "rugix-admission",
+ "rugix-authorization",
  "rugix-boot",
  "rugix-bundle",
  "rugix-bundle-core",
