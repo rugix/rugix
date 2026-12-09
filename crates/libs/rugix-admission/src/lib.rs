@@ -52,6 +52,8 @@ pub use self::admission::needs_installed;
 pub use self::app_change::AppChange;
 pub use self::app_change::AppChangeAdmitted;
 pub use self::app_change::AppChangeDecision;
+pub use self::app_change::GenerationComponents;
+pub use self::app_change::Locked;
 pub use self::app_change::admit_app_change;
 pub use self::inventory::ComponentSource;
 pub use self::inventory::Entry;

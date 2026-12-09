@@ -60,7 +60,7 @@ impl AdmissionOverride {
 /// Components installed on the device, as its audited loader found them.
 #[derive(Debug)]
 pub struct Installed<S> {
-    inventory: Inventory<S>,
+    pub(crate) inventory: Inventory<S>,
 }
 
 impl<S> Installed<S> {

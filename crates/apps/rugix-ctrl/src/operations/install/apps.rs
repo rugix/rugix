@@ -195,12 +195,12 @@ pub(crate) fn install_payloads(
     // Other apps may have changed since the first check. Checking again under the
     // activation lock keeps concurrent app operations from activating conflicting
     // components.
-    let activation = app_manager
+    let mut activation = app_manager
         .lock_activation(&lock)
         .whatever("unable to lock app activation")?;
     let admitted = crate::operations::apps::admit_app_change(
         app_manager,
-        &activation,
+        &mut activation,
         &app_name,
         AppChange::Activate(generation),
         admission_override(options),

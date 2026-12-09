@@ -47,30 +47,32 @@ fn write_configuration(manager: &AppManager, app: &str, revision: u64, content: 
 /// Activate a generation the way a caller without an explicit document does.
 fn activate(manager: &AppManager, lock: &AppLock, generation: u64) -> super::AppsResult<()> {
     let target = manager.prepare_configuration(lock, generation, None)?;
-    let activation = manager.lock_activation(lock)?;
-    let admitted = app_change_for_tests(&activation, lock.app(), AppChange::Activate(generation));
+    let mut activation = manager.lock_activation(lock)?;
+    let admitted =
+        app_change_for_tests(&mut activation, lock.app(), AppChange::Activate(generation));
     manager.activate_deployment(lock, target, admitted)
 }
 
 /// Deactivate the app of `lock` with an admitted change.
 fn deactivate(manager: &AppManager, lock: &AppLock) -> super::AppsResult<()> {
-    let activation = manager.lock_activation(lock)?;
-    let admitted = app_change_for_tests(&activation, lock.app(), AppChange::Deactivate);
+    let mut activation = manager.lock_activation(lock)?;
+    let admitted = app_change_for_tests(&mut activation, lock.app(), AppChange::Deactivate);
     manager.deactivate(lock, admitted)
 }
 
 /// Remove the app of `lock` with an admitted deactivation.
 fn remove(manager: &AppManager, lock: &AppLock) -> super::AppsResult<()> {
-    let activation = manager.lock_activation(lock)?;
-    let admitted = app_change_for_tests(&activation, lock.app(), AppChange::Deactivate);
+    let mut activation = manager.lock_activation(lock)?;
+    let admitted = app_change_for_tests(&mut activation, lock.app(), AppChange::Deactivate);
     manager.remove_app(lock, Some(admitted))
 }
 
 /// Roll the app of `lock` back with an admitted activation.
 fn rollback(manager: &AppManager, lock: &AppLock) -> super::AppsResult<()> {
     let generation = manager.rollback_target_generation(lock.app())?;
-    let activation = manager.lock_activation(lock)?;
-    let admitted = app_change_for_tests(&activation, lock.app(), AppChange::Activate(generation));
+    let mut activation = manager.lock_activation(lock)?;
+    let admitted =
+        app_change_for_tests(&mut activation, lock.app(), AppChange::Activate(generation));
     manager.rollback(lock, admitted)
 }
 
@@ -731,8 +733,8 @@ fn activating_a_generation_with_a_stricter_schema_requires_a_matching_document()
         .prepare_configuration(&lock, 2, Some(&migrated))
         .unwrap();
     assert_eq!(target, AppDeployment::new(2, Some(2)));
-    let activation = manager.lock_activation(&lock).unwrap();
-    let admitted = app_change_for_tests(&activation, "example", AppChange::Activate(2));
+    let mut activation = manager.lock_activation(&lock).unwrap();
+    let admitted = app_change_for_tests(&mut activation, "example", AppChange::Activate(2));
     manager
         .activate_deployment(&lock, target, admitted)
         .unwrap();
@@ -1494,4 +1496,38 @@ fn other_orchestrators_do_not_take_over_workloads() {
     ));
     // Recovery tried to stop generation 1 before activating generation 2.
     assert!(manager.app_dir("example").join("stopped").exists());
+}
+
+/// Verifies that the app manager refuses proofs for another app or change before it
+/// changes any state.
+#[test]
+fn mismatched_app_change_proofs_are_refused() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = test_manager(&tempdir);
+    setup_generation(&manager, "example", 1, "#!/bin/sh\nexit 0\n");
+    setup_generation(&manager, "example", 2, "#!/bin/sh\nexit 0\n");
+    let lock = manager.lock_app("example").unwrap();
+    activate(&manager, &lock, 1).unwrap();
+    let state = || format!("{:?}", manager.read_state("example").unwrap());
+    let before = state();
+
+    for (app, change) in [
+        ("other", AppChange::Activate(2)),
+        ("example", AppChange::Activate(1)),
+        ("example", AppChange::Deactivate),
+    ] {
+        let target = manager.prepare_configuration(&lock, 2, None).unwrap();
+        let mut activation = manager.lock_activation(&lock).unwrap();
+        let admitted = app_change_for_tests(&mut activation, app, change);
+        assert!(
+            manager
+                .activate_deployment(&lock, target, admitted)
+                .is_err()
+        );
+    }
+    let mut activation = manager.lock_activation(&lock).unwrap();
+    let admitted = app_change_for_tests(&mut activation, "example", AppChange::Activate(2));
+    assert!(manager.deactivate(&lock, admitted).is_err());
+    drop(activation);
+    assert_eq!(state(), before);
 }

@@ -121,13 +121,12 @@ pub(crate) fn admitted_for_tests(
     reason = "tests admit the app changes they make"
 )]
 pub(crate) fn app_change_for_tests<'guard>(
-    activation: &'guard crate::apps::manager::ActivationLock,
+    activation: &'guard mut crate::apps::manager::ActivationLock,
     app: &str,
     change: rugix_admission::AppChange,
 ) -> rugix_admission::AppChangeAdmitted<'guard, crate::apps::manager::ActivationLock> {
     rugix_admission::admit_app_change::<_, ()>(
-        activation,
-        None,
+        rugix_admission::Locked::without_components(activation),
         app,
         change,
         None,

@@ -6,6 +6,7 @@ use reportify::bail;
 use rugix_admission::AdmissionOverride;
 use rugix_admission::AppChange;
 use rugix_admission::AppChangeAdmitted;
+use rugix_admission::Locked;
 use rugix_bundle::manifest::AppExport;
 use rugix_bundle::manifest::app_exports::ManifestExport;
 use serde::Deserialize;
@@ -528,12 +529,12 @@ fn activate_app(
     };
     // The check holds until the activation, as no other app changes its components
     // meanwhile.
-    let activation_lock = manager
+    let mut activation_lock = manager
         .lock_activation(&lock)
         .whatever("unable to lock app activation")?;
     let admitted = admit_app_change(
         manager,
-        &activation_lock,
+        &mut activation_lock,
         &app,
         AppChange::Activate(generation),
         lifecycle_admission_override(skip_compatibility_check),
@@ -567,7 +568,7 @@ fn deactivate_app(
     events: &mut dyn EventSink<AppLifecycleEvent>,
 ) -> CtrlResult<()> {
     let lock = manager.lock_app(app).whatever("unable to lock app")?;
-    let activation = manager
+    let mut activation = manager
         .lock_activation(&lock)
         .whatever("unable to lock app activation")?;
     if manager
@@ -579,7 +580,7 @@ fn deactivate_app(
     }
     let admitted = admit_app_change(
         manager,
-        &activation,
+        &mut activation,
         app,
         AppChange::Deactivate,
         lifecycle_admission_override(skip_compatibility_check),
@@ -611,7 +612,7 @@ fn rollback_app(
     events: &mut dyn EventSink<AppLifecycleEvent>,
 ) -> CtrlResult<()> {
     let lock = manager.lock_app(app).whatever("unable to lock app")?;
-    let activation = manager
+    let mut activation = manager
         .lock_activation(&lock)
         .whatever("unable to lock app activation")?;
     let generation = manager
@@ -619,7 +620,7 @@ fn rollback_app(
         .whatever("unable to determine rollback target generation")?;
     let admitted = admit_app_change(
         manager,
-        &activation,
+        &mut activation,
         app,
         AppChange::Activate(generation),
         lifecycle_admission_override(skip_compatibility_check),
@@ -637,7 +638,7 @@ fn remove_app(
     events: &mut dyn EventSink<AppLifecycleEvent>,
 ) -> CtrlResult<()> {
     let lock = manager.lock_app(app).whatever("unable to lock app")?;
-    let activation = manager
+    let mut activation = manager
         .lock_activation(&lock)
         .whatever("unable to lock app activation")?;
     let is_active = manager
@@ -648,7 +649,7 @@ fn remove_app(
         .then(|| {
             admit_app_change(
                 manager,
-                &activation,
+                &mut activation,
                 app,
                 AppChange::Deactivate,
                 lifecycle_admission_override(skip_compatibility_check),
@@ -733,34 +734,30 @@ fn resolve_app_status(
 /// rejected change and fails.
 pub(crate) fn admit_app_change<'guard>(
     manager: &AppManager,
-    activation: &'guard ActivationLock,
+    activation: &'guard mut ActivationLock,
     app: &str,
     change: AppChange,
     skip: Option<AdmissionOverride>,
     report: impl FnOnce(ComponentsCheckOutput) -> CtrlResult<()>,
 ) -> CtrlResult<AppChangeAdmitted<'guard, ActivationLock>> {
-    let (installed, generation) = match (&skip, change) {
+    let (locked, generation) = match (&skip, change) {
         (Some(_), _) => {
             warn!("skipping app compatibility check");
-            (None, None)
+            (Locked::without_components(activation), None)
         }
         (None, AppChange::Activate(generation)) => (
-            Some(crate::components::load_installed(manager)?),
+            crate::components::load_installed_locked(manager, activation)?,
             Some(crate::components::load_generation_components(
                 manager, app, generation,
             )?),
         ),
-        (None, AppChange::Deactivate) => (Some(crate::components::load_installed(manager)?), None),
+        (None, AppChange::Deactivate) => (
+            crate::components::load_installed_locked(manager, activation)?,
+            None,
+        ),
     };
-    match rugix_admission::admit_app_change(
-        activation,
-        installed.as_ref(),
-        app,
-        change,
-        generation,
-        skip.as_ref(),
-    )
-    .whatever("unable to check app compatibility")?
+    match rugix_admission::admit_app_change(locked, app, change, generation, skip.as_ref())
+        .whatever("unable to check app compatibility")?
     {
         Ok(admitted) => Ok(admitted),
         Err(candidate) => {

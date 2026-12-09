@@ -5,12 +5,14 @@
 //! admission, so it is part of Rugix's audited critical path.
 
 use reportify::ResultExt;
-use rugix_admission::Entry;
+use rugix_admission::GenerationComponents;
 use rugix_admission::Installed;
+use rugix_admission::Locked;
 
 use super::ComponentLocation;
 use super::InstalledComponents;
 use super::load_root_components;
+use crate::apps::manager::ActivationLock;
 use crate::apps::manager::AppManager;
 use crate::error::CtrlResult;
 
@@ -29,14 +31,38 @@ pub(crate) fn load_installed(apps: &AppManager) -> CtrlResult<Installed<Componen
 /// Load the components that `generation` of `app` declares, from its
 /// `.rugix/components` directory, which the installation wrote from the authenticated
 /// bundle.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the loader of installed components is their only source"
+)]
 pub(crate) fn load_generation_components(
     apps: &AppManager,
     app: &str,
     generation: u64,
-) -> CtrlResult<(ComponentLocation, Vec<Entry<ComponentLocation>>)> {
+) -> CtrlResult<GenerationComponents<ComponentLocation>> {
     let root = apps
         .generation_dir(app, generation)
         .whatever("invalid app name")?
         .join(".rugix/components");
-    load_root_components(ComponentLocation::app(app.to_owned(), generation, root))
+    let (root, components) =
+        load_root_components(ComponentLocation::app(app.to_owned(), generation, root))?;
+    Ok(GenerationComponents::loaded(
+        app, generation, root, components,
+    ))
+}
+
+/// Load the installed components while `activation` is held, for deciding on a change of
+/// an app's active generation.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the loader of installed components is their only source"
+)]
+pub(crate) fn load_installed_locked<'guard>(
+    apps: &AppManager,
+    activation: &'guard mut ActivationLock,
+) -> CtrlResult<Locked<'guard, ActivationLock, ComponentLocation>> {
+    Ok(Locked::loaded(
+        activation,
+        InstalledComponents::load(apps)?.inventory(),
+    ))
 }

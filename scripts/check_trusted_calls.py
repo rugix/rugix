@@ -32,6 +32,8 @@ BANNED = (
     "rugix_admission::AdmissionPolicy::from_device_configuration",
     "rugix_admission::AdmissionOverride::skip_compatibility_check",
     "rugix_admission::Installed::loaded",
+    "rugix_admission::GenerationComponents::loaded",
+    "rugix_admission::Locked::loaded",
 )
 
 # Audited conversion points, which may call the banned constructors.

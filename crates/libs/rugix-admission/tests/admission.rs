@@ -14,8 +14,10 @@ use rugix_admission::AppChange;
 use rugix_admission::ComponentSource;
 use rugix_admission::Decision;
 use rugix_admission::Entry;
+use rugix_admission::GenerationComponents;
 use rugix_admission::Installed;
 use rugix_admission::Inventory;
+use rugix_admission::Locked;
 use rugix_admission::Origin;
 use rugix_admission::Rejected;
 use rugix_admission::Scope;
@@ -273,38 +275,47 @@ fn installed_components_are_needed_only_for_checks() {
 }
 
 /// Verifies that app activations and deactivations are admitted only if the components
-/// after them are consistent, unless the override skips the check.
+/// after them are consistent, unless the override skips the check, and that activations
+/// are checked against the components of the activated generation.
 #[test]
 fn app_changes_must_keep_requirements_satisfied() {
-    let installed = installed();
-    let guard = ();
-    let generation = |version: &str| {
-        let file = format!("id = \"system\"\n[[provides]]\nid = \"os\"\nversion = \"{version}\"\n");
-        let declared = declared_components(&[("system.toml", file.as_bytes())]).unwrap();
-        let components = declared
+    fn locked(guard: &mut ()) -> Locked<'_, (), Source> {
+        Locked::loaded(guard, installed().inventory().clone())
+    }
+    fn generation(number: u64) -> GenerationComponents<Source> {
+        let file = b"id = \"system\"\n".as_slice();
+        let components = declared_components(&[("system.toml", file)])
+            .unwrap()
             .into_iter()
             .map(|(_, component)| Entry {
                 source: Source::App("platform"),
                 component,
             })
             .collect::<Vec<_>>();
-        (Source::App("platform"), components)
-    };
-    // A generation that declares a component the system declares already is rejected.
-    let duplicate = admit_app_change(
-        &guard,
-        Some(&installed),
-        "platform",
-        AppChange::Activate(1),
-        Some(generation("1.0.0")),
-        None,
-    )
-    .unwrap();
-    assert!(duplicate.is_err());
+        GenerationComponents::loaded("platform", number, Source::App("platform"), components)
+    }
+    fn activate(
+        guard: &mut (),
+        number: u64,
+        components: Option<GenerationComponents<Source>>,
+    ) -> rugix_admission::AdmissionResult<rugix_admission::AppChangeDecision<'_, (), Source>> {
+        admit_app_change(
+            locked(guard),
+            "platform",
+            AppChange::Activate(number),
+            components,
+            None,
+        )
+    }
+    // A generation declaring a component that the system declares already is rejected.
+    assert!(activate(&mut (), 1, Some(generation(1))).unwrap().is_err());
+    // Components of another generation cannot stand in for the activated one.
+    assert!(activate(&mut (), 2, Some(generation(1))).is_err());
+    assert!(activate(&mut (), 2, None).is_err());
 
+    let mut guard = ();
     let admitted = admit_app_change(
-        &guard,
-        Some(&installed),
+        locked(&mut guard),
         "other",
         AppChange::Deactivate,
         None,
@@ -316,31 +327,13 @@ fn app_changes_must_keep_requirements_satisfied() {
     assert_eq!(admitted.change(), AppChange::Deactivate);
 
     let skip = AdmissionOverride::skip_compatibility_check();
+    let (mut first, mut second) = ((), ());
+    let skipped = Locked::<(), Source>::without_components(&mut first);
     assert!(
-        admit_app_change::<_, Source>(
-            &guard,
-            None,
-            "web",
-            AppChange::Deactivate,
-            None,
-            Some(&skip)
-        )
-        .unwrap()
-        .is_ok()
+        admit_app_change(skipped, "web", AppChange::Deactivate, None, Some(&skip))
+            .unwrap()
+            .is_ok()
     );
-    assert!(
-        admit_app_change::<_, Source>(&guard, None, "web", AppChange::Deactivate, None, None)
-            .is_err()
-    );
-    assert!(
-        admit_app_change(
-            &guard,
-            Some(&installed),
-            "web",
-            AppChange::Activate(2),
-            None,
-            None
-        )
-        .is_err()
-    );
+    let unchecked = Locked::<(), Source>::without_components(&mut second);
+    assert!(admit_app_change(unchecked, "web", AppChange::Deactivate, None, None).is_err());
 }
