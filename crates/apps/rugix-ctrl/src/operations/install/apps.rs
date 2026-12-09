@@ -186,7 +186,8 @@ pub(crate) fn install_payloads(
             .with_staged(options.skip_app_activation.then_some(true)),
         )
         .whatever("unable to write generation metadata")?;
-    AppManager::finalize_generation(&app_name, &generation_dir, &verified_bundle)
+    let finalized = app_manager
+        .finalize_generation(&lock, generation, &verified_bundle)
         .whatever("unable to finalize app generation")?;
     if options.skip_app_activation {
         info!(app = %app_name, generation, "installed app generation without activating it");
@@ -223,11 +224,11 @@ pub(crate) fn install_payloads(
     let target = app_manager
         .prepare_configuration(&lock, generation, configuration)
         .whatever("unable to prepare app configuration")?;
-    let activation = authorized
-        .app_activation(&verified_bundle)
-        .ok_or_else(|| whatever!("only app bundles activate apps"))?;
+    let permit = finalized
+        .activation(authorized)
+        .ok_or_else(|| whatever!("activating the installed generation is not permitted"))?;
     app_manager
-        .activate_deployment(&lock, target, admitted, activation)
+        .activate_deployment(&lock, target, admitted, permit)
         .whatever("unable to activate app generation")?;
 
     Ok(())

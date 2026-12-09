@@ -1,9 +1,11 @@
 //! Activation, start and stop, rollback, and recovery of app deployments.
 
+use std::marker::PhantomData;
+use std::path::PathBuf;
+
 use reportify::ResultExt;
 use rugix_admission::AppChange;
 use rugix_admission::AppChangeAdmitted;
-use rugix_authorization::AppActivation;
 use rugix_authorization::AppLifecycle;
 use tracing::error;
 use tracing::info;
@@ -25,6 +27,39 @@ use crate::schema::apps::AppStateError;
 use crate::schema::apps::AppStateStarting;
 use crate::schema::apps::AppStateStopping;
 use crate::schema::apps::AppStateSwitching;
+
+/// Permission to activate an app generation.
+///
+/// An operator's [`AppLifecycle`] permits any generation, an installation only the
+/// generation it finalized, see
+/// [`FinalizedGeneration::activation`](super::generations::FinalizedGeneration::activation).
+#[derive(Debug)]
+pub struct Activation<'a> {
+    scope: ActivationScope<'a>,
+}
+
+#[derive(Debug)]
+enum ActivationScope<'a> {
+    Any(PhantomData<&'a AppLifecycle>),
+    /// Directory of the only generation that may be activated.
+    Generation(PathBuf),
+}
+
+impl<'a> Activation<'a> {
+    /// Activation of any generation by an operator with `lifecycle` permission.
+    pub fn operator(_lifecycle: &'a AppLifecycle) -> Self {
+        Self {
+            scope: ActivationScope::Any(PhantomData),
+        }
+    }
+
+    /// Activation of only the generation in `dir`.
+    pub(super) fn generation(dir: PathBuf) -> Self {
+        Self {
+            scope: ActivationScope::Generation(dir),
+        }
+    }
+}
 
 impl AppManager {
     /// Check for and recover any interrupted transition for a single app.
@@ -220,16 +255,23 @@ impl AppManager {
     ///
     /// If rollback also fails, the app enters the `error` state.
     ///
-    /// Requires the admitted change and the requester's permission to activate the app.
+    /// Requires the admitted change and the requester's permission to activate the
+    /// generation.
     pub fn activate_deployment(
         &self,
         lock: &AppLock,
         target: AppDeployment,
         admitted: AppChangeAdmitted<'_, ActivationLock>,
-        activation: AppActivation<'_>,
+        activation: Activation<'_>,
     ) -> AppsResult<()> {
-        if !activation.permits(lock.app()) {
-            reportify::bail!("activating app {} is not permitted", lock.app());
+        if let ActivationScope::Generation(dir) = &activation.scope
+            && *dir != self.generation_dir_unchecked(lock.app(), target.generation)
+        {
+            reportify::bail!(
+                "activating generation {} of app {} is not permitted",
+                target.generation,
+                lock.app()
+            );
         }
         require_admitted(
             self,

@@ -22,6 +22,7 @@ use super::NoEvent;
 use super::Operation;
 use super::local::ExecutionContext;
 use crate::apps::logs::LogQuery;
+use crate::apps::manager::Activation;
 use crate::apps::manager::ActivationLock;
 use crate::apps::manager::AppManager;
 use crate::error::CtrlResult;
@@ -553,7 +554,8 @@ fn activate_app(
             configuration.map(|configuration| (configuration, lifecycle.configuration_change())),
         )
         .whatever("unable to prepare app configuration")?;
-    let activation = manager.activate_deployment(&lock, target, admitted, lifecycle.activation());
+    let activation =
+        manager.activate_deployment(&lock, target, admitted, Activation::operator(lifecycle));
     let state = manager
         .read_state(&app)
         .whatever("unable to read activation result")?;

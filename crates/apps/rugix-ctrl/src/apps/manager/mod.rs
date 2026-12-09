@@ -27,6 +27,8 @@ use crate::schema::output::AppLogRecord;
 mod gc;
 mod generations;
 mod lifecycle;
+
+pub use lifecycle::Activation;
 mod revisions;
 mod state;
 

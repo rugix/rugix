@@ -6,6 +6,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use reportify::ResultExt;
+use rugix_authorization::AuthorizedInstall;
 use rugix_bundle::manifest::app_exports::ManifestExport;
 use rugix_bundle_core::Authentic;
 use rugix_bundle_core::VerifiedBundle;
@@ -13,6 +14,7 @@ use rugix_bundle_core::VerifiedPayload;
 use tracing::error;
 use tracing::warn;
 
+use super::Activation;
 use super::ActivationOrder;
 use super::AppLock;
 use super::AppManager;
@@ -25,6 +27,27 @@ use crate::apps::files::GenerationFiles;
 use crate::apps::manifest;
 use crate::payload_db::PayloadState;
 use crate::schema::apps::AppGeneration;
+
+/// Generation that a verified app bundle was installed into and that is complete.
+///
+/// Created only by [`AppManager::finalize_generation`].
+#[derive(Debug)]
+pub struct FinalizedGeneration<'a> {
+    app: String,
+    dir: PathBuf,
+    bundle: &'a VerifiedBundle,
+}
+
+impl FinalizedGeneration<'_> {
+    /// Permission to activate this generation, if the installation that `authorized`
+    /// permits installed it.
+    pub fn activation(&self, authorized: &AuthorizedInstall) -> Option<Activation<'static>> {
+        authorized
+            .app_activation(self.bundle)
+            .filter(|permit| permit.permits(&self.app))
+            .map(|_| Activation::generation(self.dir.clone()))
+    }
+}
 
 impl AppManager {
     /// Allocate the next generation number and create its directory.
@@ -115,23 +138,31 @@ impl AppManager {
 
     /// Synchronize a generation tree and only then create its durable completion marker.
     ///
-    /// Requiring the [`VerifiedBundle`] of `app` keeps a generation from being marked
+    /// Requiring the [`VerifiedBundle`] of the app keeps a generation from being marked
     /// complete unless every payload of the bundle installed into it was verified.
-    pub fn finalize_generation(
-        app: &str,
-        gen_dir: &Path,
-        bundle: &VerifiedBundle,
-    ) -> AppsResult<()> {
+    pub fn finalize_generation<'a>(
+        &self,
+        lock: &AppLock,
+        generation: u64,
+        bundle: &'a VerifiedBundle,
+    ) -> AppsResult<FinalizedGeneration<'a>> {
+        let app = lock.app();
         if bundle.scope() != &rugix_admission::Scope::App(app.to_owned()) {
             reportify::bail!("bundle did not install app {app:?}");
         }
+        let gen_dir = self.generation_dir_unchecked(app, generation);
         finalize_generation_with(
             || {
-                rugix_fs::durable::sync_tree(gen_dir)
+                rugix_fs::durable::sync_tree(&gen_dir)
                     .whatever("unable to synchronize app generation")
             },
-            || Self::write_complete_marker(gen_dir),
-        )
+            || Self::write_complete_marker(&gen_dir),
+        )?;
+        Ok(FinalizedGeneration {
+            app: app.to_owned(),
+            dir: gen_dir,
+            bundle,
+        })
     }
 
     /// Check whether a generation is complete (fully installed).

@@ -10,10 +10,10 @@
 //!   happens after the update;
 //! - app lifecycle changes need an [`AppLifecycle`], which carries the compatibility
 //!   override the request may use;
-//! - activating an app generation needs an [`AppActivation`], which an [`AppLifecycle`]
-//!   creates for any app and an [`AuthorizedInstall`] for the app of an installed app
-//!   bundle, and setting an app's configuration a [`ConfigurationChange`], which either
-//!   creates;
+//! - activating the generation an installation installed needs an [`AppActivation`] for
+//!   its app, and setting an app's configuration a [`ConfigurationChange`], which an
+//!   [`AppLifecycle`] creates for any app and an [`AuthorizedInstall`] for the app of an
+//!   installed app bundle;
 //! - factory resets, system commits, and operator reboots need a [`FactoryReset`],
 //!   [`SystemCommit`], or [`SystemReboot`] permit.
 //!
@@ -315,7 +315,7 @@ impl AuthorizedInstall {
     /// installed, if it is an app bundle.
     pub fn app_activation<'a>(&'a self, bundle: &'a VerifiedBundle) -> Option<AppActivation<'a>> {
         match bundle.scope() {
-            Scope::App(app) => Some(AppActivation { app: Some(app) }),
+            Scope::App(app) => Some(AppActivation { app }),
             Scope::System | Scope::Incremental => None,
         }
     }
@@ -357,23 +357,22 @@ impl PostInstall<'_> {
     }
 }
 
-/// Permission to activate a generation of an app.
+/// Permission to activate a generation of the app that an installation installed.
 ///
 /// ```compile_fail,E0451
 /// fn forge() -> rugix_authorization::AppActivation<'static> {
-///     rugix_authorization::AppActivation { app: None }
+///     rugix_authorization::AppActivation { app: "app" }
 /// }
 /// ```
 #[derive(Debug, Clone, Copy)]
 pub struct AppActivation<'a> {
-    /// App that may be activated, or `None` for any app.
-    app: Option<&'a str>,
+    app: &'a str,
 }
 
 impl AppActivation<'_> {
     /// Whether the permission covers `app`.
     pub fn permits(&self, app: &str) -> bool {
-        self.app.is_none_or(|permitted| permitted == app)
+        self.app == app
     }
 }
 
@@ -403,11 +402,6 @@ impl AppLifecycle {
     /// Override of the compatibility check, if the request skips it.
     pub fn admission_override(&self) -> Option<&AdmissionOverride> {
         self.admission_override.as_ref()
-    }
-
-    /// Permission to activate a generation of any app.
-    pub fn activation(&self) -> AppActivation<'_> {
-        AppActivation { app: None }
     }
 
     /// Permission to set the configuration of any app.

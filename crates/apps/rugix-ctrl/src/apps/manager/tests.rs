@@ -10,6 +10,7 @@ use rugix_store::DEFAULT_CHUNKER;
 use rugix_store::DEFAULT_HASH_ALGORITHM;
 use rugix_store::Store;
 
+use super::Activation;
 use super::AppDeployment;
 use super::AppLock;
 use super::AppManager;
@@ -51,7 +52,12 @@ fn activate(manager: &AppManager, lock: &AppLock, generation: u64) -> super::App
     let mut activation = manager.lock_activation(lock)?;
     let admitted =
         app_change_for_tests(&mut activation, lock.app(), AppChange::Activate(generation));
-    manager.activate_deployment(lock, target, admitted, lifecycle_for_tests().activation())
+    manager.activate_deployment(
+        lock,
+        target,
+        admitted,
+        Activation::operator(&lifecycle_for_tests()),
+    )
 }
 
 /// Deactivate the app of `lock` with an admitted change.
@@ -748,7 +754,12 @@ fn activating_a_generation_with_a_stricter_schema_requires_a_matching_document()
     let mut activation = manager.lock_activation(&lock).unwrap();
     let admitted = app_change_for_tests(&mut activation, "example", AppChange::Activate(2));
     manager
-        .activate_deployment(&lock, target, admitted, lifecycle_for_tests().activation())
+        .activate_deployment(
+            &lock,
+            target,
+            admitted,
+            Activation::operator(&lifecycle_for_tests()),
+        )
         .unwrap();
     drop(activation);
 
@@ -1599,7 +1610,12 @@ fn mismatched_app_change_proofs_are_refused() {
         let admitted = app_change_for_tests(&mut activation, app, change);
         assert!(
             manager
-                .activate_deployment(&lock, target, admitted, lifecycle_for_tests().activation())
+                .activate_deployment(
+                    &lock,
+                    target,
+                    admitted,
+                    Activation::operator(&lifecycle_for_tests())
+                )
                 .is_err()
         );
     }
@@ -1632,7 +1648,7 @@ fn app_change_proofs_are_bound_to_their_app_manager() {
                 &second_lock,
                 target,
                 admitted,
-                lifecycle_for_tests().activation()
+                Activation::operator(&lifecycle_for_tests())
             )
             .is_err()
     );
@@ -1671,7 +1687,16 @@ fn install_permits_cover_only_the_installed_app() {
     let target = manager.prepare_configuration(&lock, 1, None).unwrap();
     let mut activation = manager.lock_activation(&lock).unwrap();
     let admitted = app_change_for_tests(&mut activation, "example", AppChange::Activate(1));
-    let permit = authorized.app_activation(&other).unwrap();
+    assert!(
+        authorized
+            .app_activation(&other)
+            .is_some_and(|permit| !permit.permits("example"))
+    );
+    // A finalized generation permits activating only itself.
+    setup_generation(&manager, "example", 2, "#!/bin/sh\nexit 0\n");
+    let example = crate::trust::verified_app_bundle_for_tests("example");
+    let finalized = manager.finalize_generation(&lock, 2, &example).unwrap();
+    let permit = finalized.activation(&authorized).unwrap();
     assert!(
         manager
             .activate_deployment(&lock, target, admitted, permit)
