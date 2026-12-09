@@ -161,7 +161,6 @@ pub(crate) struct BundleInstallOptions {
     pub(crate) bundle_hash: Option<HashDigest>,
     pub(crate) root_cert: Option<Vec<u8>>,
     pub(crate) insecure_skip_bundle_verification: bool,
-    pub(crate) insecure_allow_missing_block_index: bool,
     pub(crate) skip_compatibility_check: bool,
     /// Device-specific configuration for the app installed by the bundle.
     pub(crate) app_configuration: Option<AppConfiguration>,
@@ -801,7 +800,8 @@ mod tests {
         std::fs::write(
             path("bundle/rugix-bundle.toml"),
             "update-type = \"full\"\n[[payloads]]\nfilename = \"data\"\n\
-             delivery = { type = \"execute\", handler = [\"true\"] }\n",
+             delivery = { type = \"execute\", handler = [\"true\"] }\n\
+         block-encoding = { chunker = \"fixed-64\" }\n",
         )
         .unwrap();
         rugix_bundle::builder::pack(&path("bundle"), &path("unsigned.rugixb")).unwrap();

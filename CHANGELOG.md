@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Block Indices
+
+- Every payload needs a block encoding, so that devices verify every block before
+  using it. Rugix Bundler refuses to build a payload without `block-encoding` in the
+  bundle manifest, and Rugix Ctrl and Rugix Bundler reject bundles with such payloads
+  when they install, unpack, or inspect payloads. The
+  `--insecure-allow-missing-block-index` option of `rugix-ctrl update install` and
+  `rugix-ctrl apps install` and its daemon request field are removed. Rugix Bakery
+  and `rugix-bundler apps pack` already set a block encoding for every payload;
+  rebuild other bundles that lack one.
+
 ### Encrypted Bundles
 
 - Bundles can be encrypted, so that their payloads stay confidential wherever the bundle

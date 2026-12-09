@@ -301,7 +301,8 @@ mod tests {
         fs::write(
             bundle_dir.join("rugix-bundle.toml"),
             "update-type = \"full\"\n[[payloads]]\nfilename = \"file\"\n\
-             delivery = { type = \"app-file\", app = \"example\", path = \"file\" }\n",
+             delivery = { type = \"app-file\", app = \"example\", path = \"file\" }\n\
+             block-encoding = { chunker = \"fixed-64\" }\n",
         )
         .unwrap();
         let unsigned = directory.path().join("unsigned.rugixb");
@@ -408,7 +409,8 @@ mod tests {
         fs::write(
             bundle_dir.join("rugix-bundle.toml"),
             "update-type = \"full\"\n[[payloads]]\nfilename = \"file\"\n\
-             delivery = { type = \"app-file\", app = \"example\", path = \"file\" }\n",
+             delivery = { type = \"app-file\", app = \"example\", path = \"file\" }\n\
+             block-encoding = { chunker = \"fixed-64\" }\n",
         )
         .unwrap();
         let unsigned = directory.path().join("unsigned.rugixb");
@@ -475,7 +477,8 @@ mod tests {
         fs::write(
             bundle_dir.join("rugix-bundle.toml"),
             "update-type = \"full\"\n[[payloads]]\nfilename = \"file\"\n\
-             delivery = { type = \"app-file\", app = \"example\", path = \"file\" }\n",
+             delivery = { type = \"app-file\", app = \"example\", path = \"file\" }\n\
+             block-encoding = { chunker = \"fixed-64\" }\n",
         )
         .unwrap();
         let packed = directory.path().join("packed.rugixb");

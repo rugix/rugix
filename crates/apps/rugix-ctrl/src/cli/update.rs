@@ -18,7 +18,6 @@ pub(crate) fn run(update_cmd: &UpdateCommand) -> CtrlResult<()> {
         UpdateCommand::Install {
             bundle,
             insecure_skip_bundle_verification,
-            insecure_allow_missing_block_index,
             skip_compatibility_check,
             root_cert,
             bundle_hash,
@@ -40,7 +39,6 @@ pub(crate) fn run(update_cmd: &UpdateCommand) -> CtrlResult<()> {
                     bundle_hash: *bundle_hash,
                     root_cert: read_explicit_root_certificate(root_cert.as_deref())?,
                     insecure_skip_bundle_verification: *insecure_skip_bundle_verification,
-                    insecure_allow_missing_block_index: *insecure_allow_missing_block_index,
                     skip_compatibility_check: *skip_compatibility_check,
                     key_envelopes: read_key_envelopes(key_envelopes)?,
                     ..BundleInstallOptions::default()

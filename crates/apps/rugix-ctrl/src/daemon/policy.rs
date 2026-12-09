@@ -130,7 +130,6 @@ impl AdmissionPolicy {
             bundle_hash,
             root_cert,
             insecure_skip_bundle_verification,
-            insecure_allow_missing_block_index,
             skip_compatibility_check,
             app_configuration,
             // The origin is recorded without being interpreted, and an inactive
@@ -144,7 +143,6 @@ impl AdmissionPolicy {
         let has_security_override = bundle_hash.is_some()
             || root_cert.is_some()
             || *insecure_skip_bundle_verification
-            || *insecure_allow_missing_block_index
             || *skip_compatibility_check;
         if has_security_override && !self.dangerously_insecure {
             bail!(
@@ -377,10 +375,6 @@ mod tests {
 
         let mut options = secure_options();
         options.insecure_skip_bundle_verification = true;
-        overrides.push(options);
-
-        let mut options = secure_options();
-        options.insecure_allow_missing_block_index = true;
         overrides.push(options);
 
         let mut options = secure_options();

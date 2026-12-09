@@ -100,16 +100,15 @@ pub fn pack_with(
     let mut prepared_payloads = Vec::new();
     let mut prepared_tempfiles = Vec::new();
     for (payload_idx, payload) in manifest.payloads.iter().enumerate() {
-        if sealing.is_some() && payload.block_encoding.is_none() {
+        // Devices verify every block before they use it, which requires a block encoding.
+        let Some(block_encoding) = &payload.block_encoding else {
             bail!(
-                "payload {:?} of an encrypted bundle requires a block encoding",
+                "payload {:?} has no block encoding, set `block-encoding` for it in the \
+                bundle manifest, for example `block-encoding = {{ chunker = \"fixed-64\" }}`",
                 payload.filename
             );
-        }
-        let deduplicate = payload
-            .block_encoding
-            .as_ref()
-            .is_some_and(|encoding| encoding.deduplicate == Some(true));
+        };
+        let deduplicate = block_encoding.deduplicate == Some(true);
         // Devices stream these payloads into a handler or a patch decoder, which cannot
         // provide earlier blocks again.
         if deduplicate && matches!(payload.delivery, manifest::DeliveryConfig::Execute(_)) {
@@ -129,34 +128,23 @@ pub fn pack_with(
             bail!("bundle output must not overwrite an input payload");
         }
         // The payload hash is computed from the same bytes that end up in the bundle.
-        let (payload_header, payload_data, payload_file_hash, unencoded_hash) =
-            if let Some(block_encoding) = &payload.block_encoding {
-                let temporary = tempfile::NamedTempFile::new()
-                    .whatever("unable to create temporary encoded payload file")?;
-                let payload_data = temporary.path().to_owned();
-                let (encoding, hash) = encode_payload_file(
-                    block_encoding,
-                    &payload_file,
-                    &payload_data,
-                    hash_algorithm,
-                    sealing.as_ref().map(|sealing| BlockSealing {
-                        keys: &sealing.keys,
-                        payload: payload_idx,
-                    }),
-                )?;
-                prepared_tempfiles.push(temporary);
-                let header = PayloadHeader {
-                    block_encoding: Some(encoding),
-                };
-                (header, payload_data, hash, None)
-            } else {
-                let hash = hash_file(hash_algorithm, &payload_file)
-                    .whatever("unable to hash payload file")?;
-                let header = PayloadHeader {
-                    block_encoding: None,
-                };
-                (header, payload_file.clone(), hash, Some(hash))
-            };
+        let temporary = tempfile::NamedTempFile::new()
+            .whatever("unable to create temporary encoded payload file")?;
+        let payload_data = temporary.path().to_owned();
+        let (encoding, payload_file_hash) = encode_payload_file(
+            block_encoding,
+            &payload_file,
+            &payload_data,
+            hash_algorithm,
+            sealing.as_ref().map(|sealing| BlockSealing {
+                keys: &sealing.keys,
+                payload: payload_idx,
+            }),
+        )?;
+        prepared_tempfiles.push(temporary);
+        let payload_header = PayloadHeader {
+            block_encoding: Some(encoding),
+        };
         let mut payload_header =
             format::encode::to_vec(&payload_header, format::tags::PAYLOAD_HEADER);
         if let Some(sealing) = &sealing {
@@ -240,7 +228,6 @@ pub fn pack_with(
         prepared_payloads.push(PreparedPayload {
             payload_header,
             payload_data,
-            unencoded_hash,
         })
     }
     let mut bundle_header = format::encode::to_vec(&bundle_header, format::tags::BUNDLE_HEADER);
@@ -282,12 +269,7 @@ pub fn pack_with(
             .whatever("unable to write payload data header")?;
             let payload_data = std::fs::File::open(&prepared.payload_data)
                 .whatever("unable to open prepared payload")?;
-            copy_payload_data(
-                payload_data,
-                data_size,
-                prepared.unencoded_hash,
-                bundle_file,
-            )?;
+            copy_payload_data(payload_data, data_size, bundle_file)?;
             write_segment_end(bundle_file, format::tags::PAYLOAD)
                 .whatever("unable to finish payload segment")?;
         }
@@ -344,8 +326,6 @@ impl BundleSealing {
 struct PreparedPayload {
     payload_header: Vec<u8>,
     payload_data: PathBuf,
-    /// Hash of a payload without block encoding, which is checked while copying it.
-    unencoded_hash: Option<HashDigest>,
 }
 
 fn load_bundle_components(path: &Path) -> BundleResult<Option<format::BundleComponents>> {
@@ -422,17 +402,15 @@ fn collect_bundle_component_files(
     Ok(())
 }
 
-/// Copy exactly `size` bytes of payload data, checking them against `hash` if given.
+/// Copy exactly `size` bytes of encoded payload data.
 ///
-/// Fails if the payload changed since it was hashed or measured.
+/// Fails if the encoded payload changed since it was measured.
 fn copy_payload_data(
     data: std::fs::File,
     size: u64,
-    hash: Option<HashDigest>,
     output: &mut dyn std::io::Write,
 ) -> BundleResult<()> {
     let mut data = BufReader::new(data.take(size));
-    let mut hasher = hash.map(|hash| hash.algorithm().hasher());
     let mut copied = 0u64;
     loop {
         let buffer = data.fill_buf().whatever("unable to read payload data")?;
@@ -442,31 +420,14 @@ fn copy_payload_data(
         output
             .write_all(buffer)
             .whatever("unable to write payload data")?;
-        if let Some(hasher) = &mut hasher {
-            hasher.update(buffer);
-        }
         copied += buffer.len() as u64;
         let consumed = buffer.len();
         data.consume(consumed);
     }
-    if copied != size || hasher.is_some_and(|hasher| Some(hasher.finalize()) != hash) {
+    if copied != size {
         bail!("payload file changed while the bundle was written");
     }
     Ok(())
-}
-
-fn hash_file(algorithm: HashAlgorithm, path: &Path) -> std::io::Result<HashDigest> {
-    let mut hasher = algorithm.hasher();
-    let mut reader = BufReader::new(std::fs::File::open(path)?);
-    loop {
-        let buffer = reader.fill_buf()?;
-        if buffer.is_empty() {
-            break Ok(hasher.finalize());
-        }
-        hasher.update(buffer);
-        let consumed = buffer.len();
-        reader.consume(consumed);
-    }
 }
 
 fn normalize_bundle_component_path(root: &Path, path: &Path) -> BundleResult<String> {
@@ -508,6 +469,34 @@ mod tests {
     use crate::manifest::ChunkerAlgorithm;
     use crate::reader::BundleReader;
     use crate::reader::BundleSource;
+
+    /// Verifies that the builder refuses payloads without a block encoding, plain or
+    /// encrypted, and names the setting that is missing.
+    #[test]
+    fn payloads_require_a_block_encoding() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::create_dir(directory.path().join("payloads")).unwrap();
+        std::fs::write(directory.path().join("payloads/system.img"), b"system").unwrap();
+        std::fs::write(
+            directory.path().join("rugix-bundle.toml"),
+            "update-type = \"full\"\n[[payloads]]\nfilename = \"system.img\"\n\
+            delivery = { type = \"slot\", slot = \"system\" }\n",
+        )
+        .unwrap();
+        let bundle = directory.path().join("bundle.rugixb");
+        let encryption = crate::builder::Encryption {
+            key: crate::encryption::ContentKey::generate().unwrap(),
+            cipher: crate::encryption::Cipher::Aes256Gcm,
+        };
+        for encryption in [None, Some(&encryption)] {
+            let error = super::pack_with(directory.path(), &bundle, encryption).unwrap_err();
+            assert!(
+                format!("{error:?}").contains("set `block-encoding`"),
+                "{error:?}"
+            );
+        }
+        assert!(!bundle.exists());
+    }
 
     #[test]
     fn pack_embeds_bundle_components_in_header() {

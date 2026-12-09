@@ -133,7 +133,9 @@ pub(crate) fn extract(unpack_cmd: &ExtractCmd) -> BundleResult<()> {
 
 #[cfg(test)]
 mod tests {
+    use rugix_bundle::manifest::BlockEncoding;
     use rugix_bundle::manifest::BundleManifest;
+    use rugix_bundle::manifest::ChunkerAlgorithm;
     use rugix_bundle::manifest::DeliveryConfig;
     use rugix_bundle::manifest::Payload;
     use rugix_bundle::manifest::SlotDeliveryConfig;
@@ -262,6 +264,9 @@ mod tests {
             DeliveryConfig::Slot(SlotDeliveryConfig::new(slot.to_owned())),
             filename.to_owned(),
         )
+        .with_block_encoding(Some(BlockEncoding::new(ChunkerAlgorithm::Fixed {
+            block_size_kib: 64,
+        })))
     }
 
     #[cfg(unix)]
