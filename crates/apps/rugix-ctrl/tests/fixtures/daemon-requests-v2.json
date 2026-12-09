@@ -63,7 +63,8 @@
           "port": 8080
         },
         "app_origin": null,
-        "skip_app_activation": false
+        "skip_app_activation": false,
+        "key_envelopes": []
       }
     }
   },
@@ -80,7 +81,8 @@
         "skip_compatibility_check": false,
         "app_configuration": null,
         "app_origin": null,
-        "skip_app_activation": false
+        "skip_app_activation": false,
+        "key_envelopes": []
       }
     }
   },

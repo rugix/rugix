@@ -36,3 +36,10 @@ path = "fuzz_targets/boot_env.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "key_envelope"
+path = "fuzz_targets/key_envelope.rs"
+test = false
+doc = false
+bench = false

@@ -1,5 +1,7 @@
-//! Bundles: opening them from their sources and inspecting them without installing.
+//! Bundles: opening them from their sources, decrypting them, and inspecting them
+//! without installing.
 
+pub(crate) mod decryption;
 pub(crate) mod inspect;
 pub(crate) mod source;
 

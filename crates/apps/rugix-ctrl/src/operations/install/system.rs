@@ -63,8 +63,11 @@ pub(crate) fn install_payloads(
     run_compatibility_check(options, BundleKind::System, events, |events| {
         check_system_update_compatibility(config, &bundle_reader, events)
     })?;
-    let compute_missing_block_indices =
-        auto_index_enabled(config, bundle_reader.header().is_incremental);
+    let is_incremental = bundle_reader
+        .header()
+        .whatever("unable to read bundle header")?
+        .is_incremental;
+    let compute_missing_block_indices = auto_index_enabled(config, is_incremental);
 
     let update_hooks = HooksLoader::default()
         .load_hooks("update-install")
@@ -73,7 +76,15 @@ pub(crate) fn install_payloads(
         RUGIX_BOOT_GROUP = boot_group.map(|group| group.name()).unwrap_or(""),
     };
     let payload_destinations = prepare_system_update(
-        || preflight_system_payloads(bundle_reader.header(), system, boot_group),
+        || {
+            preflight_system_payloads(
+                bundle_reader
+                    .header()
+                    .whatever("unable to read bundle header")?,
+                system,
+                boot_group,
+            )
+        },
         || {
             update_hooks
                 .run_hooks("pre-update", hook_vars.clone(), &Default::default())
@@ -99,7 +110,7 @@ pub(crate) fn install_payloads(
                 clear_flag(DEFERRED_SPARE_REBOOT_FLAG)
                     .whatever("unable to cancel the deferred reboot")?;
             }
-            if !bundle_reader.header().is_incremental {
+            if !is_incremental {
                 let boot_group = boot_group
                     .ok_or_else(|| whatever!("full update requires a target boot group"))?;
                 system
@@ -203,7 +214,7 @@ pub(crate) fn install_payloads(
     drop(progress);
     emit_progress(100.0, latest_bytes_read, latest_bytes_total);
 
-    let reboot_mode = prepare_boot(system, bundle_reader.header().is_incremental, boot_group)?;
+    let reboot_mode = prepare_boot(system, is_incremental, boot_group)?;
     update_hooks
         .run_hooks("post-update", hook_vars, &Default::default())
         .whatever("error running `post-update` hooks")?;
@@ -509,7 +520,10 @@ fn check_system_update_compatibility(
     bundle_reader: &BundleReader,
     events: &mut dyn EventSink<BundleInstallEvent>,
 ) -> CtrlResult<()> {
-    let Some(bundle_components) = bundle_reader.header().components.as_ref() else {
+    let header = bundle_reader
+        .header()
+        .whatever("unable to read bundle header")?;
+    let Some(bundle_components) = header.components.as_ref() else {
         enforce_bundle_component_policy(config, false, "update")?;
         report_compatibility_skip(
             "system",
@@ -521,7 +535,7 @@ fn check_system_update_compatibility(
     let apps = crate::apps::open_manager().whatever("unable to open app manager")?;
     let installed = crate::components::InstalledComponents::load(&apps)
         .whatever("unable to load installed components")?;
-    let output = if bundle_reader.header().is_incremental {
+    let output = if header.is_incremental {
         installed
             .check_incremental_update(bundle_components)
             .whatever("unable to check incremental update compatibility")?

@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+// `define_tags!` recurses once per bundle format tag.
+#![recursion_limit = "256"]
 
 //! Create, inspect, and consume Rugix update bundles.
 //!
@@ -14,6 +16,7 @@
 //!   tools.
 //! - [`block_encoding`] builds encoded payloads and block indices.
 //! - [`compression`] compresses and decompresses blocks with bounded memory.
+//! - [`encryption`] encrypts bundles and wraps their content keys in key envelopes.
 //! - [`signature`] creates and checks bundle signatures.
 //! - [`schema`] contains the types generated from the Sidex schemas.
 //! - [`xdelta`] integrates Xdelta compression and decompression.
@@ -29,8 +32,7 @@ use std::io::Write;
 use std::path::Path;
 
 use byte_calc::NumBytes;
-use format::BundleHeader;
-use format::decode::decode_slice;
+use format::StoredBundleHeader;
 use reader::expect_start;
 use reader::read_into_vec;
 use reportify::Report;
@@ -43,8 +45,10 @@ use crate::format::stlv::SeekReader;
 pub mod block_encoding;
 pub mod builder;
 pub mod compression;
+pub mod encryption;
 pub mod format;
 pub mod manifest;
+mod metadata;
 pub mod reader;
 pub mod schema;
 pub mod signature;
@@ -148,8 +152,7 @@ pub fn bundle_hash(bundle: &Path) -> BundleResult<HashDigest> {
         start,
         BUNDLE_HEADER_SIZE_LIMIT,
     )?;
-    let bundle_header = decode_slice::<BundleHeader>(&header_bytes)?;
-    let hash_algorithm = bundle_header.hash_algorithm;
+    let hash_algorithm = StoredBundleHeader::decode(&header_bytes)?.hash_algorithm();
     Ok(hash_algorithm.hash(&header_bytes))
 }
 

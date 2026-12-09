@@ -143,7 +143,13 @@ pub fn pack(cmd: &crate::args::PackDockerComposeCmd) -> BundleResult<()> {
         });
     }
 
-    finalize_bundle(bundle_dir.path(), &cmd.output, &cmd.app, payloads)
+    finalize_bundle(
+        bundle_dir.path(),
+        &cmd.output,
+        &cmd.app,
+        payloads,
+        &cmd.encryption,
+    )
 }
 
 /// Parse Compose environment projections from `NAME=JSON_POINTER` arguments.

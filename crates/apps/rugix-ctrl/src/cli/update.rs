@@ -4,6 +4,7 @@ use crate::cli::args::UpdateCommand;
 use crate::cli::args::UpdateRebootType;
 use crate::cli::exec::execute_operation;
 use crate::cli::source::read_explicit_root_certificate;
+use crate::cli::source::read_key_envelopes;
 use crate::cli::source::resolve_cli_bundle_source;
 use crate::error::CtrlResult;
 use crate::operations::install::BundleInstallOptions;
@@ -21,6 +22,7 @@ pub(crate) fn run(update_cmd: &UpdateCommand) -> CtrlResult<()> {
             skip_compatibility_check,
             root_cert,
             bundle_hash,
+            key_envelopes,
             reboot: reboot_type,
             keep_overlay,
             boot_group,
@@ -40,6 +42,7 @@ pub(crate) fn run(update_cmd: &UpdateCommand) -> CtrlResult<()> {
                     insecure_skip_bundle_verification: *insecure_skip_bundle_verification,
                     insecure_allow_missing_block_index: *insecure_allow_missing_block_index,
                     skip_compatibility_check: *skip_compatibility_check,
+                    key_envelopes: read_key_envelopes(key_envelopes)?,
                     ..BundleInstallOptions::default()
                 },
             };

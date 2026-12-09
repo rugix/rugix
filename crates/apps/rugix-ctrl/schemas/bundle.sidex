@@ -16,6 +16,28 @@ record BundleInspectOutput {
     /// Embedded manifest as parsed JSON, retaining unknown fields and original names.
     /// Omitted when absent or when it cannot be read as a JSON object.
     manifest?: BundleManifestOutput,
+    /// Encryption of an encrypted bundle.
+    encryption?: BundleEncryptionOutput,
+}
+
+/// Encryption of an encrypted bundle.
+record BundleEncryptionOutput {
+    /// Encryption scheme.
+    scheme: u32,
+    cipher: BundleCipherOutput,
+    /// Hex-encoded commitment to the content key, which key envelopes name.
+    key_commitment: string,
+    /// Number of key envelopes embedded in the bundle.
+    embedded_key_envelopes: u32,
+}
+
+/// Cipher of an encrypted bundle.
+#[json(tagged = externally)]
+variant BundleCipherOutput {
+    #[json(name = "aes-256-gcm")]
+    Aes256Gcm,
+    #[json(name = "chacha20-poly1305")]
+    ChaCha20Poly1305,
 }
 
 #[json(tagged = externally, rename_all = "lowercase")]

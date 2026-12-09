@@ -1594,9 +1594,12 @@ dependencies = [
 name = "rugix-bundle"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "byte-calc",
  "flume",
  "hashbrown 0.15.5",
+ "hex",
+ "pem-rfc7468",
  "rcgen",
  "reportify",
  "rugix-chunker",
@@ -1612,6 +1615,7 @@ dependencies = [
  "toml",
  "tracing",
  "xz2",
+ "zeroize",
 ]
 
 [[package]]

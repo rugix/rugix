@@ -30,6 +30,7 @@ use super::EventSink;
 use super::Operation;
 use super::local::ExecutionContext;
 use crate::apps::manager::AppManager;
+use crate::bundle::decryption::unseal_bundle;
 use crate::bundle::source::BundleInput;
 use crate::bundle::source::BundleSourceResult;
 use crate::bundle::source::InstallSource;
@@ -170,6 +171,9 @@ pub(crate) struct BundleInstallOptions {
     /// Install the app's generation without activating it.
     #[serde(default)]
     pub(crate) skip_app_activation: bool,
+    /// Key envelopes that may wrap the content key of an encrypted bundle.
+    #[serde(default)]
+    pub(crate) key_envelopes: Vec<Vec<u8>>,
 }
 
 mod apps;
@@ -566,7 +570,7 @@ fn start_verified_bundle(
     reader_options: ReaderOptions,
 ) -> CtrlResult<BundleReader> {
     check_explicit_root(config, options.root_cert.as_deref())?;
-    let bundle_reader = match kind {
+    let mut bundle_reader = match kind {
         BundleKind::App => {
             BundleReader::start_with_options(source, options.bundle_hash, reader_options)
                 .whatever("unable to read app bundle")?
@@ -592,6 +596,9 @@ fn start_verified_bundle(
             }
         }
     }
+    // The signatures, or the expected hash, authenticate the key commitment that
+    // selects the content key.
+    unseal_bundle(config, &mut bundle_reader, &options.key_envelopes)?;
     Ok(bundle_reader)
 }
 

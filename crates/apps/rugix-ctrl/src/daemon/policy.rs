@@ -137,6 +137,9 @@ impl AdmissionPolicy {
             // generation can already be activated by the same clients.
             app_origin: _,
             skip_app_activation: _,
+            // Key envelopes are neither secret nor trusted: the daemon accepts a content
+            // key from them only if it matches the bundle's signed key commitment.
+            key_envelopes: _,
         } = options;
         let has_security_override = bundle_hash.is_some()
             || root_cert.is_some()

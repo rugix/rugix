@@ -9,9 +9,12 @@ homepage.workspace = true
 publish = false
 
 [dependencies]
+aws-lc-rs.workspace = true
 byte-calc.workspace = true
 flume.workspace = true
 hashbrown.workspace = true
+hex.workspace = true
+pem-rfc7468.workspace = true
 reportify.workspace = true
 rugix-chunker.workspace = true
 rugix-fs.workspace = true
@@ -25,6 +28,7 @@ thiserror.workspace = true
 toml.workspace = true
 tracing.workspace = true
 xz2.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 rcgen.workspace = true

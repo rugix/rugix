@@ -235,4 +235,36 @@ define_tags! {
     SIGNED_METADATA = 0x61d0871e,
     /// Signed metadata header hash.
     SIGNED_METADATA_HEADER_HASH = 0x1f992dfc,
+
+    /// Encryption parameters of an encrypted bundle, which seal its header.
+    BUNDLE_HEADER_ENCRYPTION = 0x61fa340e,
+    /// Encryption scheme, which fixes key derivation, commitment, and nonces.
+    ENCRYPTION_SCHEME = 0x1af923ca,
+    /// Cipher encrypting the sealed header, payload headers, and blocks.
+    ENCRYPTION_CIPHER = 0x392f761e,
+    /// Random salt of the bundle's key derivation.
+    ENCRYPTION_SALT = 0x0bae1451,
+    /// Commitment to the content key.
+    ENCRYPTION_KEY_COMMITMENT = 0x3e080e16,
+    /// Encrypted bundle header.
+    ENCRYPTION_SEALED_HEADER = 0x3b8a4f95,
+    /// Encrypted payload header.
+    PAYLOAD_HEADER_SEALED = 0x7e8c9173,
+
+    /// Key envelopes embedded in a bundle.
+    KEY_ENVELOPES = 0xd2ea8fdc?,
+    /// Encoded key envelope embedded in a bundle, as stored in a key envelope file.
+    KEY_ENVELOPES_ENTRY = 0x44bb44e9,
+    /// Key envelope, wrapping a content key for recipients.
+    KEY_ENVELOPE = 0x0612001c,
+    /// Key envelope format version.
+    KEY_ENVELOPE_VERSION = 0x2d449443,
+    /// Commitment to the content key that a key envelope wraps.
+    KEY_ENVELOPE_KEY_COMMITMENT = 0x5bca9a3a,
+    /// Recipient holding a pre-shared key. Readers skip recipient types they do not know.
+    KEY_ENVELOPE_PSK_RECIPIENT = 0xe38fa57c?,
+    /// Identifier of a pre-shared key.
+    PSK_RECIPIENT_KEY_ID = 0x5f434a05,
+    /// Content key wrapped with a pre-shared key.
+    PSK_RECIPIENT_WRAPPED_KEY = 0x58381850,
 }

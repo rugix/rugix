@@ -184,6 +184,11 @@ pub enum UpdateCommand {
         /// Expected bundle hash.
         #[clap(long)]
         bundle_hash: Option<HashDigest>,
+        /// Key envelope that may wrap the content key of an encrypted bundle.
+        ///
+        /// May be repeated. Envelopes embedded in the bundle are used as well.
+        #[clap(long = "key-envelope", value_name = "FILE")]
+        key_envelopes: Vec<PathBuf>,
         /// Control how to reboot the system.
         #[clap(long)]
         reboot: Option<UpdateRebootType>,
@@ -231,6 +236,11 @@ pub enum BundleCommand {
         /// Output compact JSON instead of pretty-printed JSON.
         #[clap(long)]
         json: bool,
+        /// Key envelope that may wrap the content key of an encrypted bundle.
+        ///
+        /// May be repeated. Envelopes embedded in the bundle are used as well.
+        #[clap(long = "key-envelope", value_name = "FILE")]
+        key_envelopes: Vec<PathBuf>,
         #[clap(flatten)]
         http: HttpOptions,
     },
@@ -383,6 +393,11 @@ pub enum AppsCommand {
         /// Expected bundle hash.
         #[clap(long)]
         bundle_hash: Option<HashDigest>,
+        /// Key envelope that may wrap the content key of an encrypted bundle.
+        ///
+        /// May be repeated. Envelopes embedded in the bundle are used as well.
+        #[clap(long = "key-envelope", value_name = "FILE")]
+        key_envelopes: Vec<PathBuf>,
         #[clap(flatten)]
         http: HttpOptions,
     },

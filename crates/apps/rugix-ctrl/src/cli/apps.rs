@@ -20,6 +20,7 @@ use crate::cli::args::AppsSystemdCommand;
 use crate::cli::exec::execute_operation;
 use crate::cli::exec::execute_operation_with;
 use crate::cli::source::read_explicit_root_certificate;
+use crate::cli::source::read_key_envelopes;
 use crate::cli::source::resolve_cli_bundle_source;
 use crate::error::CtrlResult;
 use crate::operations::apps::ActivateApp;
@@ -55,6 +56,7 @@ pub(crate) fn run(cmd: &AppsCommand) -> CtrlResult<()> {
             skip_compatibility_check,
             root_cert,
             bundle_hash,
+            key_envelopes,
             http,
         } => {
             let (source, input) =
@@ -68,6 +70,7 @@ pub(crate) fn run(cmd: &AppsCommand) -> CtrlResult<()> {
                     insecure_skip_bundle_verification: *insecure_skip_bundle_verification,
                     insecure_allow_missing_block_index: *insecure_allow_missing_block_index,
                     skip_compatibility_check: *skip_compatibility_check,
+                    key_envelopes: read_key_envelopes(key_envelopes)?,
                     app_configuration: config.as_deref().map(read_app_configuration).transpose()?,
                     app_origin: origin.clone(),
                     skip_app_activation: *no_activate,

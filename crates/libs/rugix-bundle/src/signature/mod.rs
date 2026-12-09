@@ -16,7 +16,6 @@
 //! External signers sign the [`signed_metadata`] of a bundle. [`check_matches_bundle`]
 //! checks that a signature signs a given bundle and [`add_signature`] appends it.
 
-use std::io::BufReader;
 use std::path::Path;
 
 use reportify::Report;
@@ -27,24 +26,15 @@ use tracing::warn;
 
 use self::policy::SignaturePolicy;
 use self::policy::SignerRequirement;
-use crate::BUNDLE_HEADER_SIZE_LIMIT;
 use crate::BundleError;
 use crate::BundleResult;
-use crate::SIGNATURES_SIZE_LIMIT;
-use crate::atomic_output;
 use crate::bundle_hash;
 use crate::format;
 use crate::format::Bytes;
 use crate::format::SignedMetadata;
 use crate::format::decode::decode_slice;
-use crate::format::stlv::SeekReader;
-use crate::format::stlv::write_segment_start;
-use crate::paths_refer_to_same_file;
+use crate::metadata::rewrite_optional_metadata;
 use crate::reader::BundleReader;
-use crate::reader::expect_start;
-use crate::reader::read_into_vec;
-use crate::reader::read_optional_metadata;
-use crate::reader::read_until_start;
 
 pub mod policy;
 
@@ -228,57 +218,12 @@ pub fn check_matches_bundle(bundle: &Path, signature: &[u8]) -> BundleResult<()>
 /// stores the supplied signature without checking it, also if it exceeds
 /// [`MAX_CMS_SIGNATURE_SIZE`]. See [`check_matches_bundle`].
 pub fn add_signature(bundle: &Path, signature: Vec<u8>, out: &Path) -> BundleResult<()> {
-    if paths_refer_to_same_file(bundle, out)? {
-        reportify::bail!("input and output bundle must be different files");
-    }
-    let bundle_file =
-        BufReader::new(std::fs::File::open(bundle).whatever("unable to open bundle file")?);
-    let mut source = SeekReader::new(bundle_file)?;
-    let _ = expect_start(&mut source, format::tags::BUNDLE)?;
-    // Copy the header and unknown optional metadata as is.
-    let mut leading_metadata = Vec::new();
-    let start = read_until_start(
-        &mut source,
-        format::tags::BUNDLE_HEADER,
-        Some(&mut leading_metadata),
-    )?;
-    let mut header_bytes = Vec::new();
-    read_into_vec(
-        &mut source,
-        &mut header_bytes,
-        start,
-        BUNDLE_HEADER_SIZE_LIMIT,
-    )?;
-    let mut trailing_metadata = Vec::new();
-    let mut signatures =
-        read_optional_metadata(&mut source, Some(&mut trailing_metadata))?.unwrap_or_default();
-    signatures.cms_signatures.push(Bytes { raw: signature });
-    validate_signatures(&signatures)?;
-    let signature_bytes = format::encode::to_vec(&signatures, format::tags::SIGNATURES);
-    if signature_bytes.len() as u64 > SIGNATURES_SIZE_LIMIT.get() {
-        return Err(BundleError::Limit.report("signature section exceeds the 256 KiB size limit"));
-    }
-    atomic_output(out, |bundle_file| {
-        write_segment_start(bundle_file, format::tags::BUNDLE)
-            .whatever("unable to write bundle root")?;
-        bundle_file
-            .write_all(&leading_metadata)
-            .whatever("unable to write bundle metadata")?;
-        bundle_file
-            .write_all(&header_bytes)
-            .whatever("unable to write bundle header")?;
-        bundle_file
-            .write_all(&signature_bytes)
-            .whatever("unable to write signatures")?;
-        bundle_file
-            .write_all(&trailing_metadata)
-            .whatever("unable to write bundle metadata")?;
-        // At this point, we are in the payloads section in the source file.
-        write_segment_start(bundle_file, format::tags::PAYLOADS)
-            .whatever("unable to write payload section")?;
-        // Closing tags are copied as well.
-        std::io::copy(&mut source.into_inner(), bundle_file)
-            .whatever("unable to copy bundle data")?;
+    rewrite_optional_metadata(bundle, out, |_, metadata| {
+        metadata
+            .signatures
+            .get_or_insert_with(Default::default)
+            .cms_signatures
+            .push(Bytes { raw: signature });
         Ok(())
     })
 }

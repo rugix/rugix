@@ -9,6 +9,30 @@ record Config {
     compatibility?: CompatibilityConfig,
     /// Installation settings.
     install?: InstallConfig,
+    /// Decryption of encrypted bundles.
+    encryption?: EncryptionConfig,
+}
+
+/// Decryption of encrypted bundles.
+#[json(rename_all = "kebab-case")]
+record EncryptionConfig {
+    /// Keys with which Rugix Ctrl unwraps the content keys of encrypted bundles from
+    /// key envelopes.
+    keys?: [DecryptionKeyConfig],
+}
+
+/// Key with which Rugix Ctrl unwraps content keys.
+#[json(tag = "type", rename_all = "kebab-case")]
+variant DecryptionKeyConfig {
+    /// Pre-shared key.
+    PreShared: PreSharedKeyConfig,
+}
+
+/// Pre-shared key.
+#[json(rename_all = "kebab-case")]
+record PreSharedKeyConfig {
+    /// Path to the PEM file of the key.
+    path: string,
 }
 
 #[json(rename_all = "kebab-case")]
