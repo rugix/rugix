@@ -21,6 +21,23 @@
 //! - [`encryption`] defines the encryption scheme, its keys, and key envelopes.
 //! - [`compression`] decompresses metadata and blocks with bounded output.
 //! - [`schema`] contains the signature settings generated from the Sidex schemas.
+//!
+//! # Trust Boundary
+//!
+//! Code outside this crate reaches bundle content only through the values it creates.
+//! The values that widen what a device trusts come from constructors that the
+//! workspace's `clippy.toml` bans everywhere except in audited places, which are
+//! reviewed together with this crate:
+//!
+//! - [`TrustConfig::from_device_configuration`] in Rugix Ctrl's `src/trust.rs`, which
+//!   loads the trust configuration from `/etc/rugix/ctrl.toml`.
+//! - [`Overrides::trust_header_hash`], [`Overrides::replace_roots`], and
+//!   [`Overrides::skip_verification`] in Rugix Ctrl's
+//!   `src/operations/install/overrides.rs`, which converts the verification options of
+//!   root or of an admitted daemon request.
+//!
+//! The workspace lints make the ban an error, and `scripts/check_trusted_calls.py`
+//! checks that no other code silences it.
 
 use byte_calc::NumBytes;
 use reportify::Report;
