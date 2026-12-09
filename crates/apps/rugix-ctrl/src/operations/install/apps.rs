@@ -90,7 +90,7 @@ pub(crate) fn install_payloads(
         number: generation,
         dir: &generation_dir,
     };
-    let mut payload_states: HashMap<String, payload_db::PayloadState> = HashMap::new();
+    let mut app_files: HashMap<String, usize> = HashMap::new();
     let mut verified_payloads = Vec::new();
     let mut progress = |_source: &_| {};
 
@@ -105,18 +105,13 @@ pub(crate) fn install_payloads(
             let mode = type_app_file.mode;
             let store = type_app_file.store == Some(true);
             let verified = install_app_file(&new_generation, &payload_path, mode, store, payload)?;
-            payload_states.insert(payload_path.as_str().to_owned(), payload_state(&verified));
+            // A later payload replaces an earlier one at the same path.
+            app_files.insert(payload_path.as_str().to_owned(), verified_payloads.len());
             verified_payloads.push(verified);
             continue;
         }
 
         if let Some(format::PayloadDelivery::AppArchive(_)) = payload_entry.delivery() {
-            if payload_entry.delta_encoding.is_some() {
-                bail!(
-                    "app archive payload {} must not be a delta payload",
-                    payload.idx()
-                );
-            }
             info!(
                 app = app_name,
                 "extracting app archive payload {}",
@@ -161,6 +156,10 @@ pub(crate) fn install_payloads(
         .finish(&verified_payloads)
         .whatever("bundle was not installed completely")?;
 
+    let payload_states = app_files
+        .into_iter()
+        .map(|(path, index)| (path, &verified_payloads[index]))
+        .collect();
     AppManager::save_payload_states(&generation_dir, &payload_states)
         .whatever("unable to save app payload states")?;
     // Validating before the generation is complete keeps a generation that cannot be
@@ -363,17 +362,6 @@ fn install_app_file(
     Ok(verified)
 }
 
-/// Recorded state of an installed app file, which later delta payloads apply to.
-fn payload_state(payload: &VerifiedPayload<Authentic>) -> payload_db::PayloadState {
-    payload_db::PayloadState {
-        hashes: [(payload.hash().algorithm(), payload.hash())]
-            .into_iter()
-            .collect(),
-        size: Some(payload.size()),
-        updated_at: Some(jiff::Timestamp::now()),
-    }
-}
-
 /// Collect local block candidates for an `app-file` payload.
 ///
 /// Candidates come from indexed copies of the file in earlier generations and from
@@ -569,6 +557,14 @@ fn validate_app_bundle_header(header: &format::BundleHeader) -> CtrlResult<Strin
         {
             bail!("app bundle payload {payload_idx} declares a file mode for a stored file");
         }
+        if entry.delta_encoding.is_some()
+            && matches!(
+                entry.delivery(),
+                Some(format::PayloadDelivery::AppArchive(_))
+            )
+        {
+            bail!("app archive payload {payload_idx} must not be a delta payload");
+        }
     }
     Ok(validate_app_deliveries(&deliveries)?.to_owned())
 }
@@ -713,7 +709,7 @@ mod tests {
             hashes: [(hash.algorithm(), hash)].into_iter().collect(),
             ..PayloadState::default()
         };
-        AppManager::save_payload_states(
+        AppManager::save_payload_states_for_tests(
             &old_dir,
             &HashMap::from([(path.as_str().to_owned(), state)]),
         )
@@ -766,7 +762,7 @@ mod tests {
             hashes: [(old_hash.algorithm(), old_hash)].into_iter().collect(),
             ..PayloadState::default()
         };
-        AppManager::save_payload_states(
+        AppManager::save_payload_states_for_tests(
             &old_dir,
             &HashMap::from([(path.as_str().to_owned(), state)]),
         )

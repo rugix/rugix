@@ -16,6 +16,8 @@ use rugix_bundle::block_encoding::block_index::compute_block_index;
 use rugix_bundle::manifest::ChunkerAlgorithm;
 use rugix_bundle::reader::StoredBlock;
 use rugix_bundle::reader::StoredBlockProvider;
+use rugix_bundle_core::Authentic;
+use rugix_bundle_core::VerifiedPayload;
 use rugix_store::Store;
 use rugix_store::StoreBlockProvider;
 use si_crypto_hashes::HashAlgorithm;
@@ -40,6 +42,19 @@ pub struct PayloadState {
     /// When the payload was installed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<jiff::Timestamp>,
+}
+
+impl PayloadState {
+    /// State of an installed payload with its verified hash and size.
+    pub fn recorded(payload: &VerifiedPayload<Authentic>) -> Self {
+        Self {
+            hashes: [(payload.hash().algorithm(), payload.hash())]
+                .into_iter()
+                .collect(),
+            size: Some(payload.size()),
+            updated_at: Some(jiff::Timestamp::now()),
+        }
+    }
 }
 
 /// Stored block index.
@@ -349,8 +364,23 @@ pub fn get_stored_state(slot: &str) -> CtrlResult<Option<PayloadState>> {
 }
 
 /// Save the slot state.
-pub fn save_slot_state(slot: &str, state: &PayloadState) -> CtrlResult<()> {
-    let state_json = serde_json::to_string(state).whatever("unable to encode slot state")?;
+///
+/// The content hash and size, which select the slot as a delta source, are recorded only
+/// if the slot keeps its content.
+pub fn save_slot_state(
+    slot: &str,
+    payload: &VerifiedPayload<Authentic>,
+    keeps_content: bool,
+) -> CtrlResult<()> {
+    let state = if keeps_content {
+        PayloadState::recorded(payload)
+    } else {
+        PayloadState {
+            updated_at: Some(jiff::Timestamp::now()),
+            ..PayloadState::default()
+        }
+    };
+    let state_json = serde_json::to_string(&state).whatever("unable to encode slot state")?;
     rugix_fs::durable::atomic_write(
         &db_dir().join(slot).join("state.json"),
         state_json.as_bytes(),

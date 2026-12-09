@@ -453,6 +453,10 @@ impl<T> DeltaOutputVerifier<T> {
 /// Payload whose content was verified: its blocks have their declared hashes and its
 /// content has its declared hash.
 ///
+/// For a delta payload, the blocks are those of the patch, which was verified like any
+/// other payload, and the content is the output of applying the patch, which has the
+/// hash declared for it. The output itself has no per-block hashes.
+///
 /// Created only by [`PayloadVerifier::finish`] and, for delta payloads, by
 /// [`DeltaOutputVerifier::finish`].
 #[derive(Debug)]
