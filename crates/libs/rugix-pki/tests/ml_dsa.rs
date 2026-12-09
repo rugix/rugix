@@ -125,7 +125,9 @@ impl TestPki {
             Some(allowed) => verifier.with_allowed_key_algorithms(allowed),
             None => verifier,
         };
-        verifier.verify(signature).map(|result| result.content)
+        verifier
+            .verify(signature, std::time::SystemTime::now())
+            .map(|result| result.content)
     }
 }
 
@@ -174,7 +176,7 @@ fn rugix_signatures_verify_with_rugix_and_openssl() {
 
         let result = CmsVerifier::new(&pki.root_cert_pem)
             .unwrap()
-            .verify(&signature)
+            .verify(&signature, std::time::SystemTime::now())
             .unwrap_or_else(|error| panic!("{name}: {error}"));
         assert_eq!(result.content, b"post-quantum update");
         assert_eq!(result.certificate_chain.len(), 2);
@@ -387,7 +389,7 @@ fn ml_dsa_87_signature_with_intermediates_verifies() {
     let result = CmsVerifier::new(&read("root.crt"))
         .unwrap()
         .with_allowed_key_algorithms(&[KeyAlgorithm::MlDsa87])
-        .verify(&signature)
+        .verify(&signature, std::time::SystemTime::now())
         .unwrap();
     assert_eq!(result.content, b"post-quantum update");
 }

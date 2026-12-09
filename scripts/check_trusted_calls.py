@@ -11,8 +11,9 @@ the lint locally, directly or through a lint group. This check fails if:
 - an attribute allows or expects the lint, or a group containing it, anywhere but in
   the audited conversion points and in test code,
 - an audited conversion point silences the lint other than with
-  `#[expect(clippy::disallowed_methods, reason = "...")]`, or
-- Rugix Ctrl opens bundles for inspection outside its inspection module.
+  `#[expect(clippy::disallowed_methods, reason = "...")]`,
+- Rugix Ctrl opens bundles for inspection outside its inspection module, or
+- `rugix-pki` or `rugix-bundle-core` read the clock, which their callers pass in.
 
 Test code is an integration test below a `tests` directory or the body of a module
 declared right after `#[cfg(test)]` that ends the source file.
@@ -51,6 +52,16 @@ AUDITED = (
 # The only module of Rugix Ctrl that may open bundles for inspection.
 CTRL_SOURCES = "crates/apps/rugix-ctrl/src/"
 CTRL_INSPECTION = "crates/apps/rugix-ctrl/src/bundle/inspect.rs"
+
+# Crates that never read the clock, outside comments and tests.
+CLOCK_FREE = (
+    "crates/libs/rugix-pki/src/",
+    "crates/libs/rugix-bundle-core/src/",
+)
+CLOCK = re.compile(
+    r"\b(SystemTime|Instant|Timestamp|Utc|Local|OffsetDateTime|Zoned)::now(_utc|_local)?\b"
+)
+COMMENT = re.compile(r"//[^\n]*")
 
 # Lints whose exceptions silence `disallowed_methods`.
 SILENCING = r"(clippy::)?disallowed_methods|clippy::(all|style)|warnings"
@@ -108,6 +119,10 @@ def find_problems(project: Path) -> list[str]:
                     f"{relative}:{line(usage.start())}: "
                     "bundle opened for inspection outside the inspection module"
                 )
+        if relative.startswith(CLOCK_FREE):
+            code = COMMENT.sub(lambda comment: " " * len(comment.group()), text)
+            for usage in CLOCK.finditer(code, 0, production):
+                problems.append(f"{relative}:{line(usage.start())}: clock read in a clock-free crate")
     return problems
 
 

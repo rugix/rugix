@@ -6,6 +6,7 @@
 )]
 
 use std::collections::BTreeMap;
+use std::time::SystemTime;
 
 use rugix_bundle_core::Overrides;
 use rugix_bundle_core::ParsedBundle;
@@ -138,11 +139,21 @@ pub fn parse(header: &[u8], signatures: Option<&[u8]>, envelopes: Option<&[u8]>)
 
 /// Trust configuration with signature settings `settings` in the TOML syntax of
 /// `/etc/rugix/ctrl.toml`, whose root paths name the PEM certificates in `roots`.
+pub fn trust(settings: &str, roots: &[(&str, &[u8])], keys: Vec<PreSharedKey>) -> TrustConfig {
+    trust_at(settings, roots, keys, SystemTime::now())
+}
+
+/// Trust configuration like [`trust`] whose certificates must be valid at `time`.
 #[expect(
     clippy::disallowed_methods,
     reason = "tests create their own trust anchors"
 )]
-pub fn trust(settings: &str, roots: &[(&str, &[u8])], keys: Vec<PreSharedKey>) -> TrustConfig {
+pub fn trust_at(
+    settings: &str,
+    roots: &[(&str, &[u8])],
+    keys: Vec<PreSharedKey>,
+    time: SystemTime,
+) -> TrustConfig {
     let settings = toml::from_str::<SignaturesConfig>(settings).unwrap();
     let roots = roots
         .iter()
@@ -151,6 +162,7 @@ pub fn trust(settings: &str, roots: &[(&str, &[u8])], keys: Vec<PreSharedKey>) -
     TrustConfig::from_device_configuration(
         DeviceSignatures::from_settings(Some(&settings), &roots).unwrap(),
         keys,
+        time,
     )
 }
 

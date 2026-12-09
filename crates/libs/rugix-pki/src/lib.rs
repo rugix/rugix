@@ -52,7 +52,7 @@
 //! let signature = signer.sign(b"Hello, World!").unwrap();
 //!
 //! let verifier = CmsVerifier::new(ca_cert_pem).unwrap();
-//! let result = verifier.verify(&signature).unwrap();
+//! let result = verifier.verify(&signature, std::time::SystemTime::now()).unwrap();
 //! assert_eq!(result.content, b"Hello, World!");
 //! ```
 

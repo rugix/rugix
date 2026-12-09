@@ -232,9 +232,12 @@ fn verified_bundle_with_delivery_for_tests(
 fn trust_from_config(config: &Config) -> CtrlResult<TrustConfig> {
     let signatures = load_device_signatures(config.signatures.as_ref())
         .whatever("unable to load signature settings")?;
+    // The only clock read of bundle authentication: signer certificates must be valid
+    // now.
     Ok(TrustConfig::from_device_configuration(
         signatures,
         configured_keys(config),
+        std::time::SystemTime::now(),
     ))
 }
 

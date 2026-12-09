@@ -181,8 +181,7 @@ impl CmsSigner {
             econtent: Some(econtent_any),
         };
 
-        let signing_time = self.signing_time.unwrap_or_else(SystemTime::now);
-        let signed_attrs = build_signed_attributes(data, digest_algorithm.oid, signing_time)?;
+        let signed_attrs = build_signed_attributes(data, digest_algorithm.oid, self.signing_time)?;
         let signed_attrs_der = encode_signed_attrs_for_signature(&signed_attrs)?;
 
         let signature = self.create_signature(&signed_attrs_der)?;
@@ -499,9 +498,10 @@ impl CmsSignerBuilder {
         self
     }
 
-    /// Set a fixed signing time to include in the signed attributes.
+    /// Set the signing time to include in the signed attributes.
     ///
-    /// By default, each call to [`CmsSigner::sign`] uses the current system time.
+    /// Without it, signatures carry no signing time. This crate never reads the clock,
+    /// so callers that want the current time pass it here.
     pub fn with_signing_time(mut self, time: SystemTime) -> Self {
         self.signing_time = Some(time);
         self
@@ -586,7 +586,7 @@ fn encode_signed_attrs_for_signature(
 fn build_signed_attributes(
     content: &[u8],
     digest_oid: ObjectIdentifier,
-    signing_time: SystemTime,
+    signing_time: Option<SystemTime>,
 ) -> PkiResult<cms::signed_data::SignedAttributes> {
     let digest = compute_digest(content, &digest_oid).ok_or_else(|| {
         PkiError::SigningFailed(format!("unsupported digest algorithm: {}", digest_oid))
@@ -627,6 +627,26 @@ fn build_signed_attributes(
         values: digest_values,
     };
 
+    let mut attrs = SetOfVec::new();
+    attrs.insert(content_type_attr).map_err(|e| {
+        PkiError::SigningFailed(format!("failed to insert content-type attribute: {}", e))
+    })?;
+    attrs.insert(digest_attr).map_err(|e| {
+        PkiError::SigningFailed(format!("failed to insert message-digest attribute: {}", e))
+    })?;
+    if let Some(signing_time) = signing_time {
+        attrs
+            .insert(signing_time_attribute(signing_time)?)
+            .map_err(|e| {
+                PkiError::SigningFailed(format!("failed to insert signing-time attribute: {}", e))
+            })?;
+    }
+
+    Ok(attrs)
+}
+
+/// Signing-time attribute for `signing_time`.
+fn signing_time_attribute(signing_time: SystemTime) -> PkiResult<Attribute> {
     // RFC 5652 Section 11.3: signing-time attribute, encoded as UTCTime from 1950 to
     // 2049 and as GeneralizedTime otherwise.
     let time_der = match UtcTime::from_system_time(signing_time) {
@@ -644,23 +664,10 @@ fn build_signed_attributes(
         PkiError::SigningFailed(format!("failed to insert signing-time value: {}", e))
     })?;
 
-    let signing_time_attr = Attribute {
+    Ok(Attribute {
         oid: ID_SIGNING_TIME,
         values: time_values,
-    };
-
-    let mut attrs = SetOfVec::new();
-    attrs.insert(content_type_attr).map_err(|e| {
-        PkiError::SigningFailed(format!("failed to insert content-type attribute: {}", e))
-    })?;
-    attrs.insert(digest_attr).map_err(|e| {
-        PkiError::SigningFailed(format!("failed to insert message-digest attribute: {}", e))
-    })?;
-    attrs.insert(signing_time_attr).map_err(|e| {
-        PkiError::SigningFailed(format!("failed to insert signing-time attribute: {}", e))
-    })?;
-
-    Ok(attrs)
+    })
 }
 
 /// Build RSA-PSS algorithm parameters.

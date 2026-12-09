@@ -103,3 +103,19 @@ class TrustedCallTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_clock_free_crates_do_not_read_the_clock(self):
+        """Clock reads in the PKI and bundle core are reported outside comments and tests."""
+        path = "crates/libs/rugix-pki/src/verify.rs"
+        for source in [
+            "fn now() -> SystemTime { SystemTime::now() }\n",
+            "fn now() { std::time::Instant::now(); }\n",
+            "fn now() { jiff::Timestamp::now(); }\n",
+        ]:
+            self.assertEqual(len(self.problems(source, path)), 1, source)
+        for source in [
+            "//! let time = SystemTime::now();\nfn code() {}\n",
+            test_module("fn now() { SystemTime::now(); }\n"),
+        ]:
+            self.assertEqual(self.problems(source, path), [], source)
+        self.assertEqual(self.problems("fn now() { SystemTime::now(); }\n"), [])

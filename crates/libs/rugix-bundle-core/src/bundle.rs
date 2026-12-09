@@ -14,6 +14,8 @@ use std::sync::Arc;
 
 use byte_calc::ByteLen;
 use byte_calc::NumBytes;
+use std::time::SystemTime;
+
 use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
@@ -198,11 +200,12 @@ impl ParsedBundle {
             }
             Some(Authentication::TrustedHash)
         } else if self.is_encrypted() || !overrides.skip_verification {
+            let time = trust.verification_time;
             match &overrides.root_cert {
                 Some(root) => self
-                    .verify_signatures(&trust.signatures.with_replaced_root(root)?)
+                    .verify_signatures(&trust.signatures.with_replaced_root(root)?, time)
                     .map(|_| Authentication::ReplacementRoot),
-                None => self.verify_signatures(trust.signatures.policies()),
+                None => self.verify_signatures(trust.signatures.policies(), time),
             }
         } else {
             None
@@ -242,14 +245,23 @@ impl ParsedBundle {
         }
     }
 
-    /// Check the signatures against `policies` and log the outcome.
-    fn verify_signatures(&self, policies: &[SignaturePolicy]) -> Option<Authentication> {
+    /// Check the signatures against `policies` with certificates valid at `time` and log
+    /// the outcome.
+    fn verify_signatures(
+        &self,
+        policies: &[SignaturePolicy],
+        time: Option<SystemTime>,
+    ) -> Option<Authentication> {
         if policies.is_empty() {
             warn!("no signature roots or policies configured");
             return None;
         }
+        let Some(time) = time else {
+            warn!("no verification time for signer certificates");
+            return None;
+        };
         info!(policy_count = policies.len(), "checking bundle signatures");
-        match check_signatures(&self.header_raw, self.signatures.as_ref(), policies) {
+        match check_signatures(&self.header_raw, self.signatures.as_ref(), policies, time) {
             SignatureCheck::Verified { policy, signatures } => {
                 info!(policy, ?signatures, "bundle signatures satisfy policy");
                 Some(Authentication::Signatures { policy })
@@ -487,9 +499,19 @@ impl InspectedBundle {
         self.signatures.as_ref()
     }
 
-    /// Check the embedded signatures against `policies`.
-    pub fn check_signatures(&self, policies: &[SignaturePolicy]) -> SignatureCheck {
-        check_signatures(&self.opened.header_raw, self.signatures.as_ref(), policies)
+    /// Check the embedded signatures against `policies` with certificates valid at
+    /// `time`.
+    pub fn check_signatures(
+        &self,
+        policies: &[SignaturePolicy],
+        time: SystemTime,
+    ) -> SignatureCheck {
+        check_signatures(
+            &self.opened.header_raw,
+            self.signatures.as_ref(),
+            policies,
+            time,
+        )
     }
 
     /// Encryption parameters of an encrypted bundle.
