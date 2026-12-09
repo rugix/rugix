@@ -740,7 +740,6 @@ mod tests {
     /// Verifies that a delta app file payload is installed only if the file it
     /// reconstructs has the hash that the bundle declares for it.
     #[test]
-    #[ignore = "requires the xdelta3 executable"]
     fn delta_app_files_are_installed_only_with_their_declared_output() {
         let tempdir = tempfile::tempdir().unwrap();
         let manager = AppManager::new(

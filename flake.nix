@@ -96,6 +96,8 @@
                 pkg-config
                 openssl
                 xz
+                # Unit tests of delta updates run `xdelta3`.
+                xdelta
               ]
               ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ podman ];
           };
