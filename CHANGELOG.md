@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+### Encrypted Bundles
+
+- Bundles can be encrypted, so that their payloads stay confidential wherever the bundle
+  file goes. `rugix-bundler bundle --encrypt-with CONTENT_KEY` encrypts the bundle
+  header, the payload headers with their block hashes, and every payload block. Apart
+  from its signatures, the bundle reveals only the number and sizes of its payloads.
+  Streaming installation,
+  block-wise verification, deduplication, compression, and delta updates work as
+  before. `--cipher chacha20-poly1305` selects ChaCha20-Poly1305 instead of the default
+  AES-256-GCM, for devices without AES instructions. `rugix-bundler apps pack` and
+  `rugix-bundler delta` take the same options.
+
+- A bundle does not say who may decrypt it. A key envelope wraps its content key for
+  the holders of pre-shared keys and is delivered separately as a `.rugixk` file or
+  embedded with `rugix-bundler encryption embed-envelope`. Neither changes the bundle
+  hash or its signatures, so one bundle serves any number of audiences. `rugix-bundler
+  encryption` creates content keys, pre-shared keys, and key envelopes.
+
+- Rugix Ctrl decrypts bundles with the pre-shared keys configured under
+  `encryption.keys` in `/etc/rugix/ctrl.toml`. `rugix-ctrl update install`,
+  `rugix-ctrl apps install`, and `rugix-ctrl bundle inspect` take key envelopes with
+  `--key-envelope`. Rugix Ctrl decrypts a bundle only once its signatures satisfy the
+  signature settings or its hash is given with `--bundle-hash`, and accepts a content
+  key only if it matches the commitment in the signed header.
+  `--insecure-skip-bundle-verification` does not apply to encrypted bundles, and
+  `rugix-ctrl bundle inspect` shows the content of an encrypted bundle only if its
+  signatures satisfy the signature settings.
+
+- Earlier versions of Rugix Ctrl reject encrypted bundles. Keep shipping unencrypted
+  bundles until all devices, including the systems they may roll back to, run a
+  version that supports encryption.
+
 ### Packaging
 
 - Rugix Util moved to Rugix Bakery, its only user. Rugix's binary archives and Nix

@@ -1,7 +1,8 @@
 //! Pack manifest directories, payload files, and component metadata into bundles.
 //!
 //! [`pack`] encodes payloads, assembles their hashes and delivery metadata, and writes
-//! the completed bundle atomically, returning its header hash.
+//! the completed bundle atomically, returning its header hash. [`pack_with`] also
+//! encrypts the bundle.
 
 use std::io::BufRead;
 use std::io::BufReader;
@@ -23,11 +24,21 @@ use crate::BUNDLE_HEADER_SIZE_LIMIT;
 use crate::BundleResult;
 use crate::PAYLOAD_HEADER_SIZE_LIMIT;
 use crate::atomic_output;
+use crate::block_encoding::BlockSealing;
 use crate::block_encoding::encode_payload_file;
+use crate::encryption::BundleKeys;
+use crate::encryption::Cipher;
+use crate::encryption::ContentKey;
+use crate::encryption::KeyCommitment;
+use crate::encryption::SALT_SIZE;
+use crate::encryption::SCHEME_V1;
 use crate::format::BundleComponentFile;
+use crate::format::BundleEncryption;
 use crate::format::Bytes;
 use crate::format::PayloadEntry;
 use crate::format::PayloadHeader;
+use crate::format::SealedBundleHeader;
+use crate::format::SealedPayloadHeader;
 use crate::format::stlv::write_atom_head;
 use crate::format::stlv::write_segment_end;
 use crate::format::stlv::write_segment_start;
@@ -46,6 +57,26 @@ const COMPONENTS_SIZE_LIMIT: u64 = 64 * 1024;
 /// `path/components` are embedded in the header. The returned hash identifies that
 /// header; the destination is replaced only after encoding completes successfully.
 pub fn pack(path: &Path, dst: &Path) -> BundleResult<HashDigest> {
+    pack_with(path, dst, None)
+}
+
+/// Settings for encrypting a bundle.
+#[derive(Debug)]
+pub struct Encryption {
+    /// Content key with which the bundle is encrypted.
+    pub key: ContentKey,
+    /// Cipher with which the bundle is encrypted.
+    pub cipher: Cipher,
+}
+
+/// Pack a bundle like [`pack`], encrypting it if `encryption` is given.
+///
+/// Encrypted payloads must use a block encoding.
+pub fn pack_with(
+    path: &Path,
+    dst: &Path,
+    encryption: Option<&Encryption>,
+) -> BundleResult<HashDigest> {
     let manifest = toml::from_str::<BundleManifest>(
         &std::fs::read_to_string(path.join("rugix-bundle.toml"))
             .whatever("unable to read bundle manifest")?,
@@ -65,9 +96,16 @@ pub fn pack(path: &Path, dst: &Path) -> BundleResult<HashDigest> {
         components: load_bundle_components(path)?,
         payload_index: Vec::new(),
     };
+    let sealing = encryption.map(BundleSealing::new).transpose()?;
     let mut prepared_payloads = Vec::new();
     let mut prepared_tempfiles = Vec::new();
-    for payload in &manifest.payloads {
+    for (payload_idx, payload) in manifest.payloads.iter().enumerate() {
+        if sealing.is_some() && payload.block_encoding.is_none() {
+            bail!(
+                "payload {:?} of an encrypted bundle requires a block encoding",
+                payload.filename
+            );
+        }
         let deduplicate = payload
             .block_encoding
             .as_ref()
@@ -101,6 +139,10 @@ pub fn pack(path: &Path, dst: &Path) -> BundleResult<HashDigest> {
                     &payload_file,
                     &payload_data,
                     hash_algorithm,
+                    sealing.as_ref().map(|sealing| BlockSealing {
+                        keys: &sealing.keys,
+                        payload: payload_idx,
+                    }),
                 )?;
                 prepared_tempfiles.push(temporary);
                 let header = PayloadHeader {
@@ -115,7 +157,18 @@ pub fn pack(path: &Path, dst: &Path) -> BundleResult<HashDigest> {
                 };
                 (header, payload_file.clone(), hash, Some(hash))
             };
-        let payload_header = format::encode::to_vec(&payload_header, format::tags::PAYLOAD_HEADER);
+        let mut payload_header =
+            format::encode::to_vec(&payload_header, format::tags::PAYLOAD_HEADER);
+        if let Some(sealing) = &sealing {
+            let sealed = SealedPayloadHeader {
+                sealed: Bytes {
+                    raw: sealing
+                        .keys
+                        .seal_payload_header(payload_idx, payload_header)?,
+                },
+            };
+            payload_header = format::encode::to_vec(&sealed, format::tags::PAYLOAD_HEADER);
+        }
         if payload_header.len() as u64 > PAYLOAD_HEADER_SIZE_LIMIT.get() {
             bail!(
                 "header of payload {:?} exceeds the {PAYLOAD_HEADER_SIZE_LIMIT} limit, use larger \
@@ -190,7 +243,10 @@ pub fn pack(path: &Path, dst: &Path) -> BundleResult<HashDigest> {
             unencoded_hash,
         })
     }
-    let bundle_header = format::encode::to_vec(&bundle_header, format::tags::BUNDLE_HEADER);
+    let mut bundle_header = format::encode::to_vec(&bundle_header, format::tags::BUNDLE_HEADER);
+    if let Some(sealing) = sealing {
+        bundle_header = sealing.seal_header(hash_algorithm, bundle_header)?;
+    }
     if bundle_header.len() as u64 > BUNDLE_HEADER_SIZE_LIMIT.get() {
         bail!(
             "bundle header exceeds size limit: {} > {} bytes",
@@ -240,6 +296,49 @@ pub fn pack(path: &Path, dst: &Path) -> BundleResult<HashDigest> {
         write_segment_end(bundle_file, format::tags::BUNDLE).whatever("unable to finish bundle")?;
         Ok(header_hash)
     })
+}
+
+/// Keys and parameters with which a bundle is encrypted.
+struct BundleSealing {
+    keys: BundleKeys,
+    cipher: Cipher,
+    salt: [u8; SALT_SIZE],
+    commitment: KeyCommitment,
+}
+
+impl BundleSealing {
+    /// Derive the keys of a new bundle with a random salt.
+    fn new(encryption: &Encryption) -> BundleResult<Self> {
+        let mut salt = [0; SALT_SIZE];
+        aws_lc_rs::rand::fill(&mut salt).whatever("unable to generate encryption salt")?;
+        Ok(Self {
+            keys: BundleKeys::derive(&encryption.key, encryption.cipher, &salt)?,
+            cipher: encryption.cipher,
+            salt,
+            commitment: encryption.key.commitment(),
+        })
+    }
+
+    /// Encrypt the encoded bundle header into the header of an encrypted bundle.
+    fn seal_header(&self, hash_algorithm: HashAlgorithm, header: Vec<u8>) -> BundleResult<Vec<u8>> {
+        let sealed = SealedBundleHeader {
+            hash_algorithm,
+            encryption: BundleEncryption {
+                scheme: SCHEME_V1,
+                cipher: self.cipher,
+                salt: Bytes {
+                    raw: self.salt.to_vec(),
+                },
+                key_commitment: Bytes {
+                    raw: self.commitment.as_bytes().to_vec(),
+                },
+                sealed_header: Bytes {
+                    raw: self.keys.seal_header(header)?,
+                },
+            },
+        };
+        Ok(format::encode::to_vec(&sealed, format::tags::BUNDLE_HEADER))
+    }
 }
 
 struct PreparedPayload {
@@ -436,7 +535,7 @@ payloads = []
         let bundle_file = std::fs::File::open(&bundle_path).unwrap();
         let bundle_source = BundleSource::from_seekable(bundle_file).unwrap();
         let bundle_reader = BundleReader::start(bundle_source, Some(hash)).unwrap();
-        let components = bundle_reader.header().components.as_ref().unwrap();
+        let components = bundle_reader.header().unwrap().components.as_ref().unwrap();
 
         assert_eq!(components.files.len(), 2);
         assert_eq!(components.files[0].path, "nested/a.json");

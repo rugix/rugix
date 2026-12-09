@@ -55,9 +55,11 @@ pub(crate) fn install_payloads(
     options: &BundleInstallOptions,
     events: &mut dyn EventSink<BundleInstallEvent>,
 ) -> CtrlResult<()> {
-    let app_name = validate_app_bundle_header(bundle_reader.header())?;
-
-    let bundle_components = bundle_reader.header().components.clone();
+    let header = bundle_reader
+        .header()
+        .whatever("unable to read bundle header")?;
+    let app_name = validate_app_bundle_header(header)?;
+    let bundle_components = header.components.clone();
     if let Some(components) = &bundle_components {
         crate::components::validate_bundle_components(components)?;
     }

@@ -12,6 +12,9 @@
     },
     "install": {
       "$ref": "#/$defs/rugix_ctrl.config.InstallConfig"
+    },
+    "encryption": {
+      "$ref": "#/$defs/rugix_ctrl.config.EncryptionConfig"
     }
   },
   "required": [],
@@ -99,6 +102,40 @@
       "properties": {
         "require-bundle-components": {
           "type": "boolean"
+        }
+      },
+      "required": [],
+      "unevaluatedProperties": false
+    },
+    "rugix_ctrl.config.DecryptionKeyConfig": {
+      "description": "Key with which Rugix Ctrl unwraps content keys.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "pre-shared"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "path"
+          ]
+        }
+      ]
+    },
+    "rugix_ctrl.config.EncryptionConfig": {
+      "type": "object",
+      "description": "Decryption of encrypted bundles.",
+      "properties": {
+        "keys": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rugix_ctrl.config.DecryptionKeyConfig"
+          }
         }
       },
       "required": [],

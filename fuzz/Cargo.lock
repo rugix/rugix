@@ -928,9 +928,12 @@ dependencies = [
 name = "rugix-bundle"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "byte-calc",
  "flume",
  "hashbrown 0.15.5",
+ "hex",
+ "pem-rfc7468",
  "reportify",
  "rugix-chunker",
  "rugix-fs",
@@ -945,6 +948,7 @@ dependencies = [
  "toml",
  "tracing",
  "xz2",
+ "zeroize",
 ]
 
 [[package]]
@@ -1182,6 +1186,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "toml",
 ]
 
 [[package]]

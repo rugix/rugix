@@ -11,6 +11,7 @@ use reportify::ResultExt;
 use crate::cli::args::Args;
 use crate::cli::args::BundleCommand;
 use crate::cli::args::Command;
+use crate::cli::source::read_key_envelopes;
 use crate::cli::source::resolve_cli_bundle_source;
 use crate::error::CtrlResult;
 
@@ -34,9 +35,15 @@ pub fn main() -> CtrlResult<()> {
     match &args.command {
         Command::State(state_cmd) => state::run(state_cmd)?,
         Command::Update(update_cmd) => update::run(update_cmd)?,
-        Command::Bundle(BundleCommand::Inspect { bundle, json, http }) => {
+        Command::Bundle(BundleCommand::Inspect {
+            bundle,
+            json,
+            key_envelopes,
+            http,
+        }) => {
             let (source, input) = resolve_cli_bundle_source(bundle, http, "unable to open bundle")?;
-            let output = crate::bundle::inspect(source, input)?;
+            let output =
+                crate::bundle::inspect(source, input, &read_key_envelopes(key_envelopes)?)?;
             rugix_cli::json::print_json(&output, *json)
                 .whatever("unable to write bundle inspection to stdout")?;
         }

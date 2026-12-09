@@ -154,10 +154,16 @@ use crate::BUNDLE_HEADER_SIZE_LIMIT;
 use crate::BundleError;
 use crate::BundleResult;
 use crate::PAYLOAD_HEADER_SIZE_LIMIT;
-use crate::SIGNATURES_SIZE_LIMIT;
 use crate::compression;
 use crate::compression::CompressionFormat;
+use crate::encryption::BundleKeys;
+use crate::encryption::ContentKey;
+use crate::encryption::KeyCommitment;
+use crate::encryption::check_encryption;
+use crate::encryption::envelope::decode_embedded;
+use crate::format::KeyEnvelope;
 use crate::format::Signatures;
+use crate::format::StoredBundleHeader;
 use crate::format::decode::decode_slice;
 use crate::format::stlv::AtomHead;
 use crate::format::stlv::Read as StlvRead;
@@ -167,6 +173,7 @@ use crate::format::stlv::skip;
 use crate::format::stlv::write_atom_head;
 use crate::format::tags;
 use crate::format::{self};
+use crate::metadata::read_optional_metadata;
 
 mod block_fetcher;
 mod block_provider;
@@ -188,16 +195,28 @@ pub use source::RangeSource;
 #[doc(inline)]
 pub use source::SourceReader;
 
+use block_fetcher::BlockDecryption;
 use block_fetcher::BlockFetcher;
 use cursor::Cursor;
 
 /// Own a bundle source and consume its verified payloads in order.
+///
+/// The header of an encrypted bundle is sealed until [`BundleReader::unseal`] decrypts
+/// it with the bundle's content key. Check the signatures before unsealing.
 pub struct BundleReader {
     cursor: Cursor,
     options: ReaderOptions,
-    header: format::BundleHeader,
+    /// Bundle header, absent while the header of an encrypted bundle is sealed.
+    header: Option<format::BundleHeader>,
+    /// Hash algorithm of the stored bundle header.
+    hash_algorithm: HashAlgorithm,
+    /// Encryption parameters of an encrypted bundle, checked when the reader started.
+    encryption: Option<format::BundleEncryption>,
+    /// Keys of an encrypted bundle, once unsealed.
+    keys: Option<BundleKeys>,
     header_raw: Vec<u8>,
     signatures: Option<Signatures>,
+    key_envelopes: Vec<KeyEnvelope>,
     next_payload: usize,
     finished: bool,
     /// Whether a payload was returned but not consumed completely, or reading failed.
@@ -238,14 +257,30 @@ impl BundleReader {
         {
             return Err(BundleError::Integrity.report("invalid header hash"));
         }
-        let header = decode_slice::<format::BundleHeader>(&bundle_header)?;
-        let signatures = read_optional_metadata(&mut source, None)?;
+        let stored = StoredBundleHeader::decode(&bundle_header)?;
+        let hash_algorithm = stored.hash_algorithm();
+        let (header, encryption) = match stored {
+            StoredBundleHeader::Plain(header) => (Some(header), None),
+            StoredBundleHeader::Sealed(header) => {
+                check_encryption(&header.encryption)?;
+                (None, Some(header.encryption))
+            }
+        };
+        let metadata = read_optional_metadata(&mut source, None)?;
         // At this point, we are in the payloads section.
         Ok(Self {
             cursor: source,
             options,
             header,
-            signatures,
+            hash_algorithm,
+            encryption,
+            keys: None,
+            signatures: metadata.signatures,
+            key_envelopes: metadata
+                .key_envelopes
+                .as_ref()
+                .map(decode_embedded)
+                .unwrap_or_default(),
             header_raw: bundle_header,
             next_payload: 0,
             finished: false,
@@ -265,8 +300,75 @@ impl BundleReader {
     }
 
     /// Decoded bundle metadata, including the ordered payload index.
-    pub fn header(&self) -> &format::BundleHeader {
-        &self.header
+    ///
+    /// Fails for an encrypted bundle until [`BundleReader::unseal`] decrypted it.
+    pub fn header(&self) -> BundleResult<&format::BundleHeader> {
+        self.header
+            .as_ref()
+            .ok_or_else(|| whatever!("bundle is encrypted, its content key is required"))
+    }
+
+    /// Hash algorithm of the bundle header hash.
+    pub fn hash_algorithm(&self) -> HashAlgorithm {
+        self.hash_algorithm
+    }
+
+    /// Encryption parameters of an encrypted bundle.
+    pub fn encryption(&self) -> Option<&format::BundleEncryption> {
+        self.encryption.as_ref()
+    }
+
+    /// Commitment to the content key of an encrypted bundle.
+    pub fn key_commitment(&self) -> Option<KeyCommitment> {
+        self.encryption.as_ref().map(|encryption| {
+            KeyCommitment::from_slice(&encryption.key_commitment.raw)
+                .expect("encryption parameters are checked when the reader starts")
+        })
+    }
+
+    /// Key envelopes embedded in the bundle, without the invalid ones.
+    pub fn key_envelopes(&self) -> &[KeyEnvelope] {
+        &self.key_envelopes
+    }
+
+    /// Whether the bundle is encrypted and its header has not been decrypted yet.
+    pub fn is_sealed(&self) -> bool {
+        self.header.is_none()
+    }
+
+    /// Decrypt the header of an encrypted bundle with its content key.
+    ///
+    /// Fails unless `key` matches the commitment of the bundle. Payloads are decrypted
+    /// while they are read. Check the signatures of the bundle before unsealing it, so
+    /// that the commitment and the encrypted header are authentic.
+    pub fn unseal(&mut self, key: &ContentKey) -> BundleResult<()> {
+        let Some(commitment) = self.key_commitment() else {
+            bail!("bundle is not encrypted");
+        };
+        if !commitment.matches(key) {
+            return Err(BundleError::Integrity.report("content key does not match the bundle"));
+        }
+        let encryption = self
+            .encryption
+            .as_ref()
+            .expect("bundles with a key commitment are encrypted");
+        let keys = BundleKeys::derive(key, encryption.cipher, &encryption.salt.raw)?;
+        let header = decode_slice::<format::BundleHeader>(
+            &keys.open_header(encryption.sealed_header.raw.clone())?,
+        )?;
+        if header.hash_algorithm != self.hash_algorithm {
+            bail!("sealed bundle header uses a different hash algorithm");
+        }
+        self.header = Some(header);
+        self.keys = Some(keys);
+        Ok(())
+    }
+
+    /// Header of a bundle whose payloads are read.
+    fn readable_header(&self) -> &format::BundleHeader {
+        self.header
+            .as_ref()
+            .expect("payloads are only read from bundles with a readable header")
     }
 
     /// Original encoded header bytes used for hashing and signature verification.
@@ -294,15 +396,18 @@ impl BundleReader {
         if self.mid_payload {
             bail!("the previous payload was not consumed completely");
         }
+        let Some(header) = &self.header else {
+            bail!("bundle is encrypted, its content key is required");
+        };
         self.mid_payload = true;
-        if self.next_payload >= self.header.payload_index.len() {
+        if self.next_payload >= header.payload_index.len() {
             self.finish_payloads()?;
             self.mid_payload = false;
             return Ok(None);
         }
         let this_payload = self.next_payload;
         self.next_payload += 1;
-        let entry = &self.header.payload_index[this_payload];
+        let entry = &header.payload_index[this_payload];
         let _ = expect_start(&mut self.cursor, tags::PAYLOAD)?;
         let header_atom = skip_until_start(&mut self.cursor, tags::PAYLOAD_HEADER)?;
         let mut header_bytes = Vec::new();
@@ -312,14 +417,33 @@ impl BundleReader {
             header_atom,
             PAYLOAD_HEADER_SIZE_LIMIT,
         )?;
-        if self.header.hash_algorithm.hash(&header_bytes).as_bytes() != entry.header_hash.raw {
+        if header.hash_algorithm.hash(&header_bytes).as_bytes() != entry.header_hash.raw {
             return Err(BundleError::Integrity.report("invalid payload header hash"));
         }
+        let payload_header = match &self.keys {
+            Some(keys) => {
+                let sealed = decode_slice::<format::SealedPayloadHeader>(&header_bytes)?;
+                let payload_header = decode_slice::<format::PayloadHeader>(
+                    &keys.open_payload_header(this_payload, sealed.sealed.raw)?,
+                )?;
+                // Encryption changes the size of every block, so a fixed block size cannot
+                // locate encrypted blocks.
+                if payload_header
+                    .block_encoding
+                    .as_ref()
+                    .is_none_or(|encoding| encoding.block_sizes.is_none())
+                {
+                    bail!("encrypted payloads must use a block encoding with block sizes");
+                }
+                payload_header
+            }
+            None => decode_slice(&header_bytes)?,
+        };
         let remaining_data = skip_until_value(&mut self.cursor, tags::PAYLOAD_DATA)?;
         Ok(Some(PayloadReader {
             idx: this_payload,
             reader: self,
-            header: decode_slice(&header_bytes)?,
+            header: payload_header,
             remaining_data,
         }))
     }
@@ -345,34 +469,6 @@ pub struct BundleProgress {
     pub bytes_read: NumBytes,
     /// Source length, if provided by the backend or a size hint.
     pub bytes_total: Option<NumBytes>,
-}
-
-/// Read optional bundle metadata advancing the source to the payload section.
-///
-/// Appends the unknown optional atoms to `unknown` if given, instead of skipping them.
-pub(crate) fn read_optional_metadata(
-    source: &mut dyn StlvRead,
-    mut unknown: Option<&mut Vec<u8>>,
-) -> BundleResult<Option<Signatures>> {
-    let mut signatures = None;
-    loop {
-        let head = expect_atom_head(source)?;
-        match head.tag() {
-            tags::PAYLOADS if head.is_start() => break,
-            tags::SIGNATURES if head.is_start() => {
-                if signatures.is_some() {
-                    bail!("multiple signature segments");
-                }
-                let mut bundle_signatures = Vec::new();
-                read_into_vec(source, &mut bundle_signatures, head, SIGNATURES_SIZE_LIMIT)?;
-                let decoded = decode_slice(&bundle_signatures)?;
-                crate::signature::validate_signatures(&decoded)?;
-                signatures = Some(decoded);
-            }
-            _ => skip_optional(source, head, unknown.as_deref_mut())?,
-        }
-    }
-    Ok(signatures)
 }
 
 /// One pending payload, borrowing its bundle until consumed or skipped.
@@ -426,7 +522,7 @@ impl PayloadReader<'_> {
 
     /// Delivery metadata and decoded payload hash from the bundle index.
     pub fn entry(&self) -> &format::PayloadEntry {
-        &self.reader.header().payload_index[self.idx]
+        &self.reader.readable_header().payload_index[self.idx]
     }
 
     /// Discard this payload's encoded bytes and validate its closing framing.
@@ -436,7 +532,7 @@ impl PayloadReader<'_> {
     pub fn skip(self) -> BundleResult<()> {
         self.reader.cursor.skip(self.remaining_data)?;
         skip_until_end(&mut self.reader.cursor, tags::PAYLOAD)?;
-        if self.reader.next_payload >= self.reader.header.payload_index.len() {
+        if self.reader.next_payload >= self.reader.readable_header().payload_index.len() {
             self.reader.finish_payloads()?;
         }
         self.reader.mid_payload = false;
@@ -474,14 +570,19 @@ impl PayloadReader<'_> {
         progress: &mut F,
     ) -> BundleResult<DecodedPayloadInfo> {
         let mut buffer = vec![0; 8192];
-        let mut payload_hasher = self.reader.header.hash_algorithm.hasher();
+        let mut payload_hasher = self.reader.hash_algorithm.hasher();
         let mut bytes_written = NumBytes::ZERO;
         let block_index = if let Some(block_encoding) = self.header.block_encoding {
+            let decryption = self.reader.keys.as_ref().map(|keys| BlockDecryption {
+                keys,
+                payload: self.idx,
+            });
             let mut fetcher = BlockFetcher::new(
                 &mut self.reader.cursor,
                 block_encoding,
                 self.remaining_data,
                 provider,
+                decryption,
                 self.reader.options,
             )?;
             while let Some(block) = fetcher.next(&mut target)? {
@@ -527,13 +628,17 @@ impl PayloadReader<'_> {
             );
         }
         let payload_hash = payload_hasher.finalize();
-        if payload_hash.as_bytes() != self.reader.header.payload_index[self.idx].file_hash.raw {
+        if payload_hash.as_bytes()
+            != self.reader.readable_header().payload_index[self.idx]
+                .file_hash
+                .raw
+        {
             return Err(BundleError::Integrity.report("payload hash mismatch"));
         }
         // The target sees the end of the payload only after its closing framing and, for
         // the last payload, that of the bundle are valid.
         skip_until_end(&mut self.reader.cursor, tags::PAYLOAD)?;
-        if self.reader.next_payload >= self.reader.header.payload_index.len() {
+        if self.reader.next_payload >= self.reader.readable_header().payload_index.len() {
             self.reader.finish_payloads()?;
         }
         target.finalize()?;
@@ -749,7 +854,7 @@ pub(crate) fn read_until_start(
 ///
 /// Fails for a required atom, and if `unknown` would grow beyond the size limit of a
 /// bundle header.
-fn skip_optional(
+pub(crate) fn skip_optional(
     source: &mut dyn StlvRead,
     head: AtomHead,
     unknown: Option<&mut Vec<u8>>,
@@ -1051,9 +1156,13 @@ mod tests {
                 super::ReaderOptions::default().max_range_size,
             ),
             options: super::ReaderOptions::default(),
-            header,
+            hash_algorithm: header.hash_algorithm,
+            header: Some(header),
+            encryption: None,
+            keys: None,
             header_raw: Vec::new(),
             signatures: None,
+            key_envelopes: Vec::new(),
             next_payload: 0,
             finished: false,
             mid_payload: false,

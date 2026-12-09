@@ -10,6 +10,8 @@ use reportify::ResultExt;
 use reportify::bail;
 
 use crate::compression::CompressionFormat;
+use crate::encryption::Cipher;
+use byte_calc::NumBytes;
 use rugix_chunker::ChunkerAlgorithm;
 use si_crypto_hashes::HashAlgorithm;
 use si_crypto_hashes::HashDigest;
@@ -20,6 +22,7 @@ use crate::manifest::DeltaEncodingFormat;
 
 use self::decode::Decode;
 use self::decode::Decoder;
+use self::decode::decode_slice;
 use self::encode::Encode;
 use self::macros::define_struct;
 use self::stlv::AtomHead;
@@ -249,6 +252,119 @@ define_struct! {
     }
 }
 
+define_struct! {
+    /// Header of an encrypted bundle.
+    ///
+    /// The [`BundleHeader`] of the bundle is encrypted into
+    /// [`BundleEncryption::sealed_header`].
+    pub struct SealedBundleHeader {
+        /// Hash algorithm of the bundle header hash.
+        pub hash_algorithm[BUNDLE_HEADER_HASH_ALGORITHM]: HashAlgorithm,
+        /// Encryption parameters and the encrypted bundle header.
+        pub encryption[BUNDLE_HEADER_ENCRYPTION]: BundleEncryption,
+    }
+}
+
+define_struct! {
+    /// Encryption parameters of an encrypted bundle.
+    ///
+    /// See [`crate::encryption`] for their meaning.
+    pub struct BundleEncryption {
+        /// Encryption scheme.
+        pub scheme[ENCRYPTION_SCHEME]: u32,
+        /// Cipher.
+        pub cipher[ENCRYPTION_CIPHER]: Cipher,
+        /// Random salt of the key derivation.
+        pub salt[ENCRYPTION_SALT]: Bytes,
+        /// Commitment to the content key.
+        pub key_commitment[ENCRYPTION_KEY_COMMITMENT]: Bytes,
+        /// Encrypted bundle header.
+        pub sealed_header[ENCRYPTION_SEALED_HEADER]: Bytes,
+    }
+}
+
+define_struct! {
+    /// Payload header of an encrypted bundle, which encrypts a [`PayloadHeader`].
+    pub struct SealedPayloadHeader {
+        /// Encrypted payload header.
+        pub sealed[PAYLOAD_HEADER_SEALED]: Bytes,
+    }
+}
+
+define_struct! {
+    /// Key envelopes embedded in a bundle.
+    #[derive(Default)]
+    pub struct KeyEnvelopes {
+        /// Encoded key envelopes, each as stored in a key envelope file.
+        pub entries[KEY_ENVELOPES_ENTRY]: Vec<Bytes>,
+    }
+}
+
+define_struct! {
+    /// Key envelope, wrapping a content key for recipients.
+    pub struct KeyEnvelope {
+        /// Format version of the envelope.
+        pub version[KEY_ENVELOPE_VERSION]: u32,
+        /// Commitment to the wrapped content key.
+        pub key_commitment[KEY_ENVELOPE_KEY_COMMITMENT]: Bytes,
+        /// Recipients holding a pre-shared key.
+        pub psk_recipients[KEY_ENVELOPE_PSK_RECIPIENT]: Vec<PskRecipient>,
+    }
+}
+
+define_struct! {
+    /// Recipient of a key envelope holding a pre-shared key.
+    pub struct PskRecipient {
+        /// Identifier of the pre-shared key.
+        pub key_id[PSK_RECIPIENT_KEY_ID]: Bytes,
+        /// Content key wrapped with the pre-shared key.
+        pub wrapped_key[PSK_RECIPIENT_WRAPPED_KEY]: Bytes,
+    }
+}
+
+/// Bundle header as stored in a bundle, in the clear or sealed.
+#[derive(Debug, Clone)]
+pub enum StoredBundleHeader {
+    /// Header of an unencrypted bundle.
+    Plain(BundleHeader),
+    /// Header of an encrypted bundle.
+    Sealed(SealedBundleHeader),
+}
+
+impl StoredBundleHeader {
+    /// Decode an encoded bundle header segment.
+    pub fn decode(bytes: &[u8]) -> BundleResult<Self> {
+        if segment_contains(bytes, tags::BUNDLE_HEADER_ENCRYPTION)? {
+            decode_slice(bytes).map(Self::Sealed)
+        } else {
+            decode_slice(bytes).map(Self::Plain)
+        }
+    }
+
+    /// Hash algorithm of the bundle header hash.
+    pub fn hash_algorithm(&self) -> HashAlgorithm {
+        match self {
+            Self::Plain(header) => header.hash_algorithm,
+            Self::Sealed(header) => header.hash_algorithm,
+        }
+    }
+}
+
+/// Whether the encoded segment `bytes` directly contains an atom with `tag`.
+fn segment_contains(bytes: &[u8], tag: Tag) -> BundleResult<bool> {
+    let mut decoder = Decoder::new(bytes, 32, NumBytes::new(bytes.len() as u64));
+    let AtomHead::Start { tag: segment } = decoder.next_atom_head()? else {
+        bail!("expected segment");
+    };
+    loop {
+        match decoder.next_atom_head()? {
+            AtomHead::End { tag: end } if end == segment => return Ok(false),
+            atom if atom.tag() == tag => return Ok(true),
+            atom => decoder.skip(atom)?,
+        }
+    }
+}
+
 /// Encodable and decodable bytes.
 #[derive(Debug, Clone)]
 pub struct Bytes {
@@ -326,6 +442,20 @@ impl Decode for ChunkerAlgorithm {
         String::decode(decoder, atom)?
             .parse::<Self>()
             .whatever("unknown chunker algorithm")
+    }
+}
+
+impl Encode for Cipher {
+    fn encode(&self, writer: &mut dyn Write, tag: Tag) -> io::Result<()> {
+        write_value(writer, tag, self.as_str().as_bytes())
+    }
+}
+
+impl Decode for Cipher {
+    fn decode<S: StlvRead>(decoder: &mut Decoder<S>, atom: AtomHead) -> BundleResult<Self> {
+        String::decode(decoder, atom)?
+            .parse::<Self>()
+            .whatever("unknown cipher")
     }
 }
 

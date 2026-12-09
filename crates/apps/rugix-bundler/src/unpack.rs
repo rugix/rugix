@@ -12,8 +12,12 @@ use rugix_bundle::reader::BundleSource;
 use tracing::info;
 
 use crate::args::ExtractCmd;
+use crate::encryption::unseal;
 
-pub fn unpack(src: &Path, dst: &Path) -> BundleResult<()> {
+/// Unpack the bundle `src` into the bundle directory `dst`.
+///
+/// Encrypted bundles require their content key.
+pub fn unpack(src: &Path, dst: &Path, content_key: Option<&Path>) -> BundleResult<()> {
     if std::fs::symlink_metadata(dst)
         .map(|metadata| metadata.file_type().is_symlink())
         .unwrap_or(false)
@@ -25,21 +29,23 @@ pub fn unpack(src: &Path, dst: &Path) -> BundleResult<()> {
         File::open(src).whatever("unable to open bundle for unpacking")?,
     )?;
     let mut reader = BundleReader::start(source, None)?;
-    let Some(manifest) = &reader.header().manifest else {
+    unseal(&mut reader, content_key)?;
+    let header = reader.header()?;
+    let Some(manifest) = &header.manifest else {
         bail!("unpacking requires a manifest");
     };
     let manifest = serde_json::from_str::<BundleManifest>(manifest)
         .whatever("unable to parse embedded bundle manifest")?;
     rugix_bundle::manifest::validate_manifest(&manifest)?;
-    if manifest.payloads.len() != reader.header().payload_index.len() {
+    if manifest.payloads.len() != header.payload_index.len() {
         bail!(
             "embedded manifest declares {} payloads, but the bundle has {}",
             manifest.payloads.len(),
-            reader.header().payload_index.len()
+            header.payload_index.len()
         );
     }
     // An empty component section still declares that the bundle has components.
-    if let Some(components) = &reader.header().components {
+    if let Some(components) = &header.components {
         let components_dir = confined_path(dst, "components")?;
         std::fs::create_dir_all(components_dir)
             .whatever("unable to create component output directory")?;
@@ -98,6 +104,7 @@ pub(crate) fn extract(unpack_cmd: &ExtractCmd) -> BundleResult<()> {
         File::open(&unpack_cmd.bundle).whatever("unable to open bundle")?,
     )?;
     let mut reader = BundleReader::start(source, unpack_cmd.bundle_hash)?;
+    unseal(&mut reader, unpack_cmd.content_key.as_deref())?;
     let mut did_read = false;
     while let Some(payload_reader) = reader.next_payload()? {
         if payload_reader.idx() != unpack_cmd.payload {
@@ -168,7 +175,7 @@ mod tests {
         let tempdir = tempfile::tempdir().unwrap();
         let bundle = pack_bundle(tempdir.path());
         let output = tempdir.path().join("output");
-        unpack(&bundle, &output).unwrap();
+        unpack(&bundle, &output, None).unwrap();
         assert_eq!(
             std::fs::read_to_string(output.join("components/nested/system.toml")).unwrap(),
             "id = 'system'\n"
@@ -193,7 +200,7 @@ mod tests {
             rugix_bundle::bundle_hash(&bundle).unwrap()
         );
         let output = tempdir.path().join("output");
-        unpack(&empty, &output).unwrap();
+        unpack(&empty, &output, None).unwrap();
         assert!(output.join("components").is_dir());
         let repacked = tempdir.path().join("repacked.rugixb");
         assert_eq!(
@@ -217,7 +224,7 @@ mod tests {
             std::fs::create_dir_all(&output).unwrap();
             std::fs::create_dir_all(&outside).unwrap();
             symlink(&outside, output.join(name)).unwrap();
-            assert!(unpack(&bundle, &output).is_err(), "{name}");
+            assert!(unpack(&bundle, &output, None).is_err(), "{name}");
             assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "{name}");
         }
     }
@@ -231,6 +238,7 @@ mod tests {
         let original = std::fs::read(&bundle).unwrap();
         let command = |payload: usize, dst: &std::path::Path| ExtractCmd {
             bundle_hash: None,
+            content_key: None,
             bundle: bundle.clone(),
             payload,
             dst: dst.to_owned(),
@@ -283,7 +291,7 @@ mod tests {
         std::fs::create_dir_all(&outside).unwrap();
         symlink(&outside, output.join("payloads/redirect")).unwrap();
 
-        assert!(unpack(&bundle, &output).is_err());
+        assert!(unpack(&bundle, &output, None).is_err());
         assert!(!outside.join("system.img").exists());
     }
 }

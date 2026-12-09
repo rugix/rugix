@@ -2,6 +2,7 @@
 
 use reportify::ResultExt;
 use reportify::bail;
+use rugix_bundle::encryption::Cipher;
 use rugix_bundle::format;
 use rugix_bundle::format::PayloadDelivery;
 use rugix_bundle::format::decode::decode_slice;
@@ -10,18 +11,22 @@ use si_crypto_hashes::HashAlgorithm;
 use si_crypto_hashes::HashDigest;
 use tracing::warn;
 
+use crate::bundle::decryption::unseal_signed_bundle;
 use crate::bundle::source::BundleInput;
 use crate::bundle::source::InstallSource;
 use crate::bundle::source::with_bundle_source;
 use crate::components::bundle_component_declarations;
 use crate::components::component_output;
+use crate::config::load_ctrl_config;
 use crate::error::CtrlResult;
 use crate::schema::bundle::BundleAppArchiveDeliveryOutput;
 use crate::schema::bundle::BundleAppFileDeliveryOutput;
+use crate::schema::bundle::BundleCipherOutput;
 use crate::schema::bundle::BundleComponentOutput;
 use crate::schema::bundle::BundleDeliveryOutput;
 use crate::schema::bundle::BundleDeltaInputOutput;
 use crate::schema::bundle::BundleDeltaOutput;
+use crate::schema::bundle::BundleEncryptionOutput;
 use crate::schema::bundle::BundleExecuteDeliveryOutput;
 use crate::schema::bundle::BundleInspectOutput;
 use crate::schema::bundle::BundleManifestOutput;
@@ -30,11 +35,17 @@ use crate::schema::bundle::BundleSignatureOutput;
 use crate::schema::bundle::BundleSlotDeliveryOutput;
 use crate::schema::bundle::BundleUpdateTypeOutput;
 
-/// Inspect metadata without consulting device configuration or verifying signatures.
+/// Inspect metadata without verifying signatures.
+///
+/// An encrypted bundle is decrypted with the keys of the device configuration and a
+/// content key from `key_envelopes` or from the envelopes embedded in the bundle, but
+/// only if its signatures satisfy the signature settings of the device configuration.
+/// Otherwise, the key commitment that selects the content key would not be authentic.
 #[tracing::instrument(level = "debug", skip_all)]
 pub(crate) fn inspect(
     source: InstallSource,
     input: BundleInput,
+    key_envelopes: &[Vec<u8>],
 ) -> CtrlResult<BundleInspectOutput> {
     let cancellation = Default::default();
     with_bundle_source(
@@ -43,9 +54,13 @@ pub(crate) fn inspect(
         &Default::default(),
         &cancellation,
         |source, _, options| {
-            let reader = BundleReader::start_with_options(source, None, options)
+            let mut reader = BundleReader::start_with_options(source, None, options)
                 .whatever("unable to read bundle")?;
-            inspect_reader(&reader)
+            let encryption = encryption_output(&reader);
+            if reader.is_sealed() {
+                unseal_signed_bundle(&load_ctrl_config()?, &mut reader, key_envelopes)?;
+            }
+            Ok(inspect_reader(&reader)?.with_encryption(encryption))
         },
     )
     .map(|result| result.output)
@@ -53,20 +68,20 @@ pub(crate) fn inspect(
 
 /// Describe declared payloads using only the bundle header and signatures.
 fn inspect_reader(reader: &BundleReader) -> CtrlResult<BundleInspectOutput> {
-    let manifest = reader.header().manifest.as_deref().and_then(|manifest| {
+    let header = reader.header().whatever("unable to read bundle header")?;
+    let manifest = header.manifest.as_deref().and_then(|manifest| {
         manifest_output(manifest)
             .message("unable to inspect embedded bundle manifest")
             .log_warning()
     });
-    let algorithm = reader.header().hash_algorithm;
+    let algorithm = header.hash_algorithm;
     let header_hash = reader.header_hash(algorithm);
-    let update_type = if reader.header().is_incremental {
+    let update_type = if header.is_incremental {
         BundleUpdateTypeOutput::Incremental
     } else {
         BundleUpdateTypeOutput::Full
     };
-    let components = reader
-        .header()
+    let components = header
         .components
         .as_ref()
         .map(|components| {
@@ -90,8 +105,7 @@ fn inspect_reader(reader: &BundleReader) -> CtrlResult<BundleInspectOutput> {
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    let payloads = reader
-        .header()
+    let payloads = header
         .payload_index
         .iter()
         .map(|entry| {
@@ -126,6 +140,21 @@ fn inspect_reader(reader: &BundleReader) -> CtrlResult<BundleInspectOutput> {
     )
     .with_components(components.map(Into::into))
     .with_manifest(manifest))
+}
+
+/// Describe the encryption of an encrypted bundle.
+fn encryption_output(reader: &BundleReader) -> Option<BundleEncryptionOutput> {
+    let encryption = reader.encryption()?;
+    let commitment = reader.key_commitment()?;
+    Some(BundleEncryptionOutput::new(
+        encryption.scheme,
+        match encryption.cipher {
+            Cipher::Aes256Gcm => BundleCipherOutput::Aes256Gcm,
+            Cipher::ChaCha20Poly1305 => BundleCipherOutput::ChaCha20Poly1305,
+        },
+        commitment.to_string(),
+        reader.key_envelopes().len() as u32,
+    ))
 }
 
 /// Decode the embedded object without interpreting manifest fields or encoding settings.

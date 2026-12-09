@@ -8,6 +8,7 @@ use byte_calc::NumBytes;
 use console::style;
 use reportify::ResultExt;
 use rugix_bundle::BundleResult;
+use rugix_bundle::encryption::ContentKey;
 use rugix_bundle::format::PayloadDelivery;
 use rugix_bundle::format::stlv;
 use rugix_bundle::format::tags::TagNameResolver;
@@ -23,10 +24,26 @@ pub(crate) fn inspect(inspect_cmd: &InspectCmd) -> BundleResult<()> {
     let source = BundleSource::from_seekable(
         File::open(&inspect_cmd.bundle).whatever("unable to open bundle")?,
     )?;
-    let reader = BundleReader::start(source, inspect_cmd.bundle_hash)?;
+    let mut reader = BundleReader::start(source, inspect_cmd.bundle_hash)?;
+    if let Some(encryption) = reader.encryption() {
+        println!(
+            "Encryption: scheme {}, cipher {}",
+            encryption.scheme, encryption.cipher
+        );
+        if let Some(commitment) = reader.key_commitment() {
+            println!("Content key commitment: {commitment}");
+        }
+        println!("Embedded key envelopes: {}", reader.key_envelopes().len());
+        let Some(content_key) = &inspect_cmd.content_key else {
+            println!("Payloads: encrypted, use --content-key to show them");
+            return Ok(());
+        };
+        reader.unseal(&ContentKey::load(content_key)?)?;
+    }
+    let header = reader.header()?;
     println!("Payloads:");
-    for (idx, entry) in reader.header().payload_index.iter().enumerate() {
-        let file = HashDigest::new(reader.header().hash_algorithm, &entry.file_hash.raw)
+    for (idx, entry) in header.payload_index.iter().enumerate() {
+        let file = HashDigest::new(header.hash_algorithm, &entry.file_hash.raw)
             .whatever("invalid payload file hash")?;
         match entry.delivery() {
             Some(PayloadDelivery::Slot(slot)) => {

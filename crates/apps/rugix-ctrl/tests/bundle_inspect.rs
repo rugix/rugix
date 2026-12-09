@@ -310,7 +310,7 @@ fn embedded_manifest_preserves_json_and_handles_optional_metadata() {
         rugix_bundle::reader::BundleSource::from_seekable(fs::File::open(&fixture.path).unwrap())
             .unwrap();
     let reader = rugix_bundle::reader::BundleReader::start(source, None).unwrap();
-    let mut header = reader.header().clone();
+    let mut header = reader.header().unwrap().clone();
     let manifest = r#"{"update-type":"future","payloads":[{"filename":"image","block-encoding":{"compression":{"type":"future"}}}],"custom-number":18446744073709551615,"nested":{"decimal":1.25,"items":[true,null,"value"]}}"#;
     for (manifest, expected, warning) in [
         (Some(manifest), Some(manifest), false),

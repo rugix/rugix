@@ -20,6 +20,7 @@ use crate::block_encoding::block_index::BlockIndex;
 use crate::block_encoding::block_index::BlockIndexConfig;
 use crate::block_encoding::block_index::RawBlockIndex;
 use crate::block_encoding::block_table::BlockTable;
+use crate::encryption::BundleKeys;
 use crate::format;
 use crate::format::stlv::Read as StlvRead;
 
@@ -40,6 +41,7 @@ pub(crate) struct BlockFetcher<'source> {
     source: &'source mut Cursor,
     encoded_position: u64,
     plan: BlockPlan,
+    decryption: Option<BlockDecryption<'source>>,
     ranges: Option<RangeFetcher>,
     next_block: usize,
     decoded: Vec<(NumBytes, NumBytes)>,
@@ -52,6 +54,7 @@ impl<'source> BlockFetcher<'source> {
         encoding: format::BlockEncoding,
         payload_size: NumBytes,
         provider: Option<&dyn StoredBlockProvider>,
+        decryption: Option<BlockDecryption<'source>>,
         options: ReaderOptions,
     ) -> BundleResult<Self> {
         let access = source.range_source();
@@ -70,6 +73,7 @@ impl<'source> BlockFetcher<'source> {
             source,
             encoded_position: start,
             plan,
+            decryption,
             ranges,
             next_block: 0,
             decoded: Vec::new(),
@@ -96,7 +100,11 @@ impl<'source> BlockFetcher<'source> {
                 verify(self.plan.algorithm, hash, &data)?;
                 (data, None)
             }
-            PlannedBlock::Encoded { range, local } => {
+            PlannedBlock::Encoded {
+                range,
+                stored,
+                local,
+            } => {
                 let local_data = local.as_ref().and_then(|local| {
                     match read_local(local, self.plan.block_size_limit).and_then(|data| {
                         verify(self.plan.algorithm, hash, &data)?;
@@ -122,12 +130,14 @@ impl<'source> BlockFetcher<'source> {
                     };
                     let mut retries = 0;
                     loop {
-                        let decoded =
-                            decode(self.plan.compression, encoded, self.plan.block_size_limit)
-                                .and_then(|decoded| {
-                                    verify(self.plan.algorithm, hash, &decoded.0)?;
-                                    Ok(decoded)
-                                });
+                        let decoded = open(self.decryption, *stored, encoded)
+                            .and_then(|encoded| {
+                                decode(self.plan.compression, encoded, self.plan.block_size_limit)
+                            })
+                            .and_then(|decoded| {
+                                verify(self.plan.algorithm, hash, &decoded.0)?;
+                                Ok(decoded)
+                            });
                         match decoded {
                             Ok(decoded) => break decoded,
                             Err(error) if retries < 2 => {
@@ -143,8 +153,11 @@ impl<'source> BlockFetcher<'source> {
                     let mut encoded =
                         vec![0; encoded_block_size(range, self.plan.block_size_limit)?];
                     self.source.read_exact(&mut encoded)?;
-                    let decoded =
-                        decode(self.plan.compression, encoded, self.plan.block_size_limit)?;
+                    let decoded = decode(
+                        self.plan.compression,
+                        open(self.decryption, *stored, encoded)?,
+                        self.plan.block_size_limit,
+                    )?;
                     verify(self.plan.algorithm, hash, &decoded.0)?;
                     decoded
                 };
@@ -198,6 +211,13 @@ impl<'source> BlockFetcher<'source> {
     }
 }
 
+/// Keys and position of a payload whose blocks are decrypted.
+#[derive(Clone, Copy)]
+pub(crate) struct BlockDecryption<'keys> {
+    pub(crate) keys: &'keys BundleKeys,
+    pub(crate) payload: usize,
+}
+
 /// Verified block returned by [`BlockFetcher::next`].
 pub(crate) struct FetchedBlock {
     /// Decoded block hash.
@@ -223,6 +243,8 @@ struct BlockPlan {
 enum PlannedBlock {
     Encoded {
         range: Range<u64>,
+        /// Position of the block among the blocks stored in the bundle.
+        stored: u64,
         local: Option<StoredBlock>,
     },
     Copy(usize),
@@ -299,13 +321,14 @@ impl BlockPlan {
             if length == 0 || length > end - position {
                 bail!("encoded block size exceeds the payload or is zero");
             }
-            size_index += 1;
             let next = position + length;
             let local = provider.and_then(|provider| provider.query(hash));
             blocks.push(PlannedBlock::Encoded {
                 range: position..next,
+                stored: size_index as u64,
                 local,
             });
+            size_index += 1;
             position = next;
         }
         if position != end
@@ -330,7 +353,10 @@ impl BlockPlan {
     fn missing_ranges(&self, max_range_size: u64) -> Vec<Range<u64>> {
         let mut ranges: Vec<Range<u64>> = Vec::new();
         for block in &self.blocks {
-            let PlannedBlock::Encoded { range, local: None } = block else {
+            let PlannedBlock::Encoded {
+                range, local: None, ..
+            } = block
+            else {
                 continue;
             };
             let mut start = range.start;
@@ -360,6 +386,20 @@ fn read_local(block: &StoredBlock, limit: NumBytes) -> BundleResult<Vec<u8>> {
     let mut data = vec![0; encoded_block_size(&(0..block.size.get()), limit)?];
     std::io::Read::read_exact(&mut file, &mut data).whatever("unable to read stored block")?;
     Ok(decode(block.compression, data, limit)?.0)
+}
+
+/// Decrypt the stored block `stored` of an encrypted payload.
+fn open(
+    decryption: Option<BlockDecryption<'_>>,
+    stored: u64,
+    encoded: Vec<u8>,
+) -> BundleResult<Vec<u8>> {
+    match decryption {
+        Some(decryption) => decryption
+            .keys
+            .open_block(decryption.payload, stored, encoded),
+        None => Ok(encoded),
+    }
 }
 
 /// Decode block bytes, returning the decoded bytes and the compressed input, if any.
