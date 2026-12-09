@@ -4,10 +4,13 @@
 //! it must see all of them. This is the only place that hands installed components to
 //! admission, so it is part of Rugix's audited critical path.
 
+use reportify::ResultExt;
+use rugix_admission::Entry;
 use rugix_admission::Installed;
 
 use super::ComponentLocation;
 use super::InstalledComponents;
+use super::load_root_components;
 use crate::apps::manager::AppManager;
 use crate::error::CtrlResult;
 
@@ -21,4 +24,19 @@ pub(crate) fn load_installed(apps: &AppManager) -> CtrlResult<Installed<Componen
     Ok(Installed::loaded(
         InstalledComponents::load(apps)?.inventory(),
     ))
+}
+
+/// Load the components that `generation` of `app` declares, from its
+/// `.rugix/components` directory, which the installation wrote from the authenticated
+/// bundle.
+pub(crate) fn load_generation_components(
+    apps: &AppManager,
+    app: &str,
+    generation: u64,
+) -> CtrlResult<(ComponentLocation, Vec<Entry<ComponentLocation>>)> {
+    let root = apps
+        .generation_dir(app, generation)
+        .whatever("invalid app name")?
+        .join(".rugix/components");
+    load_root_components(ComponentLocation::app(app.to_owned(), generation, root))
 }

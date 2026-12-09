@@ -39,3 +39,13 @@ pub(crate) fn admission_override(options: &BundleInstallOptions) -> Option<Admis
         .skip_compatibility_check
         .then(AdmissionOverride::skip_compatibility_check)
 }
+
+/// Override that skips the compatibility check of an app lifecycle operation, if `skip`
+/// requests it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "converts the option of root or of an admitted daemon request"
+)]
+pub(crate) fn lifecycle_admission_override(skip: bool) -> Option<AdmissionOverride> {
+    skip.then(AdmissionOverride::skip_compatibility_check)
+}

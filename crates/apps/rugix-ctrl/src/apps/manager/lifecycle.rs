@@ -1,10 +1,13 @@
 //! Activation, start and stop, rollback, and recovery of app deployments.
 
 use reportify::ResultExt;
+use rugix_admission::AppChange;
+use rugix_admission::AppChangeAdmitted;
 use tracing::error;
 use tracing::info;
 use tracing::warn;
 
+use super::ActivationLock;
 use super::AppDeployment;
 use super::AppLock;
 use super::AppManager;
@@ -214,7 +217,13 @@ impl AppManager {
     /// If activation fails, the previous generation is automatically rolled back.
     ///
     /// If rollback also fails, the app enters the `error` state.
-    pub fn activate_deployment(&self, lock: &AppLock, target: AppDeployment) -> AppsResult<()> {
+    pub fn activate_deployment(
+        &self,
+        lock: &AppLock,
+        target: AppDeployment,
+        admitted: AppChangeAdmitted<'_, ActivationLock>,
+    ) -> AppsResult<()> {
+        require_admitted(lock, &admitted, AppChange::Activate(target.generation))?;
         let app_name = lock.app();
         let gen_dir = self.generation_dir_unchecked(app_name, target.generation);
         if !Self::is_complete(&gen_dir) {
@@ -266,8 +275,18 @@ impl AppManager {
         self.write_state(app_name, &AppState::Inactive)
     }
 
+    /// Deactivate the current generation, whose deactivation was `admitted`.
+    pub fn deactivate(
+        &self,
+        lock: &AppLock,
+        admitted: AppChangeAdmitted<'_, ActivationLock>,
+    ) -> AppsResult<()> {
+        require_admitted(lock, &admitted, AppChange::Deactivate)?;
+        self.deactivate_current(lock)
+    }
+
     /// Deactivate the current generation.
-    pub fn deactivate(&self, lock: &AppLock) -> AppsResult<()> {
+    pub(super) fn deactivate_current(&self, lock: &AppLock) -> AppsResult<()> {
         let app_name = lock.app();
         let Some(current) = self.current_deployment(app_name)? else {
             reportify::bail!("app {app_name} has no active generation");
@@ -705,12 +724,17 @@ impl AppManager {
 
     /// Rollback: deactivate the current generation and activate the complete generation
     /// that was activated most recently before it, which need not have a lower number.
-    pub fn rollback(&self, lock: &AppLock) -> AppsResult<()> {
+    pub fn rollback(
+        &self,
+        lock: &AppLock,
+        admitted: AppChangeAdmitted<'_, ActivationLock>,
+    ) -> AppsResult<()> {
         let app_name = lock.app();
         let Some(current) = self.current_deployment(app_name)? else {
             reportify::bail!("no current generation to rollback from");
         };
         let previous = self.rollback_target_deployment(app_name)?;
+        require_admitted(lock, &admitted, AppChange::Activate(previous.generation))?;
         self.resolve_configuration(app_name, previous)?;
         info!(
             app = app_name,
@@ -720,4 +744,20 @@ impl AppManager {
         );
         self.do_switch(app_name, Some(current), Some(previous), false)
     }
+}
+
+/// Check that `admitted` covers `change` of the app that `lock` protects.
+pub(super) fn require_admitted(
+    lock: &AppLock,
+    admitted: &AppChangeAdmitted<'_, ActivationLock>,
+    change: AppChange,
+) -> AppsResult<()> {
+    if admitted.app() != lock.app() || admitted.change() != change {
+        reportify::bail!(
+            "the admitted change of app {:?} does not cover {change:?} of app {:?}",
+            admitted.app(),
+            lock.app()
+        );
+    }
+    Ok(())
 }

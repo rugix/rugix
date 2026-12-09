@@ -4,10 +4,12 @@ use std::collections::HashSet;
 use std::fs;
 
 use reportify::ResultExt;
+use rugix_admission::AppChangeAdmitted;
 use rugix_store::GcSummary;
 use tracing::info;
 use tracing::warn;
 
+use super::ActivationLock;
 use super::AppLock;
 use super::AppManager;
 use super::ResolvedGeneration;
@@ -198,13 +200,23 @@ impl AppManager {
 
     /// Remove an app entirely.
     ///
-    /// Stored files remain in the store until its next garbage collection.
-    pub fn remove_app(&self, lock: &AppLock) -> AppsResult<()> {
+    /// Removing an active app deactivates it, which must be `admitted`. Stored files
+    /// remain in the store until its next garbage collection.
+    pub fn remove_app(
+        &self,
+        lock: &AppLock,
+        admitted: Option<AppChangeAdmitted<'_, ActivationLock>>,
+    ) -> AppsResult<()> {
         let app_name = lock.app();
         match self.read_state(app_name)? {
             AppState::Inactive => {}
             AppState::Active(_) | AppState::Starting(_) | AppState::Stopping(_) => {
-                self.deactivate(lock)?;
+                let Some(admitted) = admitted else {
+                    reportify::bail!(
+                        "removing active app {app_name} needs an admitted deactivation"
+                    );
+                };
+                self.deactivate(lock, admitted)?;
             }
             // If a deactivation fails, the files stay so that removal can be retried.
             state @ (AppState::Switching(_) | AppState::Error(_)) => {

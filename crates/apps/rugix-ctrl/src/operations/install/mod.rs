@@ -46,7 +46,6 @@ use crate::components::InstalledComponents;
 use crate::error::CtrlResult;
 use crate::schema::apps::AppConfiguration;
 use crate::schema::apps::AppOrigin;
-use crate::schema::config::Config;
 use crate::schema::output::ComponentsCheckOutput;
 use crate::system::System;
 use crate::system::boot_groups::BootGroup;
@@ -185,6 +184,8 @@ pub(crate) struct BundleInstallOptions {
 
 mod apps;
 mod overrides;
+
+pub(crate) use self::overrides::lifecycle_admission_override;
 mod system;
 
 enum ResolvedInstallTarget<'a> {
@@ -294,7 +295,7 @@ fn install_bundle(
         |bundle_reader| match &target {
             ResolvedInstallTarget::Apps(manager) => {
                 let policy = context.admission_policy();
-                apps::install_payloads(config, &policy, manager, bundle_reader, &options, events)?;
+                apps::install_payloads(&policy, manager, bundle_reader, &options, events)?;
                 Ok(TargetInstallOutput::Apps)
             }
             ResolvedInstallTarget::System {
@@ -572,19 +573,6 @@ fn admit_bundle(
     }
 }
 
-fn enforce_bundle_component_policy(
-    config: &Config,
-    components_present: bool,
-    bundle_kind: &str,
-) -> CtrlResult<()> {
-    if !components_present && requires_bundle_components(config) {
-        bail!(
-            "{bundle_kind} bundle does not declare required component metadata; use --skip-compatibility-check to bypass the configured policy"
-        );
-    }
-    Ok(())
-}
-
 fn report_compatibility_skip(
     scope: &str,
     reason: &str,
@@ -636,14 +624,6 @@ fn start_verified_bundle(
         .whatever(refusal)
 }
 
-fn requires_bundle_components(config: &Config) -> bool {
-    config
-        .compatibility
-        .as_ref()
-        .and_then(|config| config.require_bundle_components)
-        .unwrap_or(false)
-}
-
 #[cfg(test)]
 mod tests {
     use std::io;
@@ -658,9 +638,7 @@ mod tests {
     use super::BundleKind;
     use super::ObservedWriter;
     use super::ProgressCursors;
-    use super::enforce_bundle_component_policy;
     use super::require_update_target;
-    use super::requires_bundle_components;
     use super::start_verified_bundle;
     use crate::schema::config::Config;
     use crate::trust::trust_for_tests;
@@ -719,25 +697,6 @@ mod tests {
         cursors.mark_json_emitted(100.0);
         assert!(!cursors.should_emit_hook(100.0));
         assert!(!cursors.should_emit_json(100.0));
-    }
-
-    #[test]
-    fn component_metadata_policy_is_explicit_and_defaults_to_compatible() {
-        let default = Config::default();
-        assert!(!requires_bundle_components(&default));
-
-        let required: Config =
-            toml::from_str("[compatibility]\nrequire-bundle-components = true\n").unwrap();
-        assert!(requires_bundle_components(&required));
-        assert!(
-            toml::to_string(&required)
-                .unwrap()
-                .contains("require-bundle-components = true")
-        );
-        assert!(enforce_bundle_component_policy(&default, false, "system").is_ok());
-        assert!(enforce_bundle_component_policy(&required, true, "system").is_ok());
-        assert!(enforce_bundle_component_policy(&required, false, "system").is_err());
-        assert!(enforce_bundle_component_policy(&required, false, "app").is_err());
     }
 
     /// With `signatures.algorithms` set to ML-DSA, a bundle signed only with ECDSA is

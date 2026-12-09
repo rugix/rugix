@@ -33,6 +33,7 @@
 use reportify::Report;
 
 mod admission;
+mod app_change;
 pub mod format;
 mod inventory;
 pub mod schema;
@@ -48,6 +49,10 @@ pub use self::admission::Rejected;
 pub use self::admission::Scope;
 pub use self::admission::admit;
 pub use self::admission::needs_installed;
+pub use self::app_change::AppChange;
+pub use self::app_change::AppChangeAdmitted;
+pub use self::app_change::AppChangeDecision;
+pub use self::app_change::admit_app_change;
 pub use self::inventory::ComponentSource;
 pub use self::inventory::Entry;
 pub use self::inventory::Inventory;

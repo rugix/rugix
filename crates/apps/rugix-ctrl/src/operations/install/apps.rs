@@ -16,9 +16,9 @@ use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
 use rugix_admission::AdmissionPolicy;
+use rugix_admission::AppChange;
 use rugix_admission::Scope;
 use rugix_bundle::format;
-use rugix_bundle::format::BundleComponents;
 use rugix_bundle::reader::AuthenticReader;
 use rugix_bundle::reader::PayloadReader;
 use rugix_bundle::reader::StoredBlockProvider;
@@ -32,7 +32,6 @@ use rugix_fs::path::ensure_no_symlink_components;
 use rugix_store::DEFAULT_CHUNKER;
 use rugix_store::DEFAULT_HASH_ALGORITHM;
 use si_crypto_hashes::HashDigest;
-use tracing::debug;
 use tracing::info;
 use tracing::warn;
 
@@ -42,7 +41,7 @@ use super::BundleInstallOptions;
 use super::BundleKind;
 use super::ObservedWriter;
 use super::admit_bundle;
-use super::enforce_bundle_component_policy;
+use super::overrides::admission_override;
 use super::require_compatible_components;
 use super::require_streamable;
 use crate::apps::files::GenerationFiles;
@@ -51,10 +50,8 @@ use crate::error::CtrlResult;
 use crate::operations::EventSink;
 use crate::payload_db;
 use crate::payload_db::BlockProvider;
-use crate::schema::config::Config;
 
 pub(crate) fn install_payloads(
-    config: &Config,
     admission_policy: &AdmissionPolicy,
     app_manager: &AppManager,
     bundle_reader: AuthenticReader,
@@ -198,18 +195,17 @@ pub(crate) fn install_payloads(
     // Other apps may have changed since the first check. Checking again under the
     // activation lock keeps concurrent app operations from activating conflicting
     // components.
-    let _activation = app_manager
+    let activation = app_manager
         .lock_activation(&lock)
         .whatever("unable to lock app activation")?;
-    if !options.skip_compatibility_check {
-        check_app_bundle_compatibility(
-            config,
-            app_manager,
-            bundle_components.as_ref(),
-            &app_name,
-            events,
-        )?;
-    }
+    let admitted = crate::operations::apps::admit_app_change(
+        app_manager,
+        &activation,
+        &app_name,
+        AppChange::Activate(generation),
+        admission_override(options),
+        |report| require_compatible_components(report, events),
+    )?;
     // Resolving configuration before activation means a document that does not satisfy
     // the new generation's schema fails the installation without stopping a running
     // workload. The generation is finalized first, so a rejected document leaves a
@@ -219,7 +215,7 @@ pub(crate) fn install_payloads(
         .prepare_configuration(&lock, generation, options.app_configuration.as_ref())
         .whatever("unable to prepare app configuration")?;
     app_manager
-        .activate_deployment(&lock, target)
+        .activate_deployment(&lock, target, admitted)
         .whatever("unable to activate app generation")?;
 
     Ok(())
@@ -506,27 +502,6 @@ fn apply_xdelta<W: Write + Send>(
         xdelta_result.map_err(|_| whatever!("delta app payload worker terminated unexpectedly"))?;
     xdelta_result.whatever("unable to decompress delta app payload")?;
     Ok(patch)
-}
-
-fn check_app_bundle_compatibility(
-    config: &Config,
-    app_manager: &AppManager,
-    bundle_components: Option<&BundleComponents>,
-    app_name: &str,
-    events: &mut dyn EventSink<BundleInstallEvent>,
-) -> CtrlResult<()> {
-    enforce_bundle_component_policy(config, bundle_components.is_some(), "app")?;
-    if bundle_components.is_none() {
-        debug!(
-            "app bundle does not declare components, checking removal of touched app components"
-        );
-    }
-    let installed = crate::components::InstalledComponents::load(app_manager)
-        .whatever("unable to load installed components")?;
-    let output = installed
-        .check_app_update(app_name, bundle_components)
-        .whatever("unable to check app bundle compatibility")?;
-    require_compatible_components(output, events)
 }
 
 /// Delivery of a payload as far as app updates are concerned.

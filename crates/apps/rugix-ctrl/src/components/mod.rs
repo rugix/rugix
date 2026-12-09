@@ -47,6 +47,7 @@ use crate::schema::output::UnsatisfiedRequirementProblemOutput;
 
 mod installed;
 
+pub(crate) use installed::load_generation_components;
 pub(crate) use installed::load_installed;
 
 const SYSTEM_COMPONENTS_DIR: &str = "/usr/lib/rugix/components";
@@ -121,44 +122,6 @@ impl InstalledComponents {
             self.component_outputs().into(),
             consistent,
             problems,
-        )
-    }
-
-    /// Check whether replacing touched app components with bundle-declared components is
-    /// consistent.
-    pub fn check_app_update(
-        &self,
-        app: &str,
-        bundle_components: Option<&BundleComponents>,
-    ) -> CtrlResult<ComponentsCheckOutput> {
-        let declared = bundle_components
-            .map(bundle_component_declarations)
-            .transpose()?;
-        let candidate = self.inventory().app_update(app, declared.as_deref());
-        Ok(Self::from_inventory(candidate).check_output())
-    }
-
-    /// Check whether removing the active components for an app is consistent.
-    pub fn check_app_removal(&self, app: &str) -> ComponentsCheckOutput {
-        Self::from_inventory(self.inventory().app_removal(app)).check_output()
-    }
-
-    /// Check whether replacing the active components for an app with components
-    /// from another generation is consistent.
-    pub fn check_app_generation(
-        &self,
-        app: &str,
-        generation: u64,
-        component_root: impl Into<PathBuf>,
-    ) -> CtrlResult<ComponentsCheckOutput> {
-        let (root, components) = load_root_components(ComponentLocation::app(
-            app.to_owned(),
-            generation,
-            component_root,
-        ))?;
-        Ok(
-            Self::from_inventory(self.inventory().app_generation(app, root, components))
-                .check_output(),
         )
     }
 
@@ -676,6 +639,22 @@ mod tests {
     }
 
     use rugix_admission::Scope;
+
+    /// Check the components after installing `app` with `bundle_components`.
+    fn check_app(
+        components: &InstalledComponents,
+        app: &str,
+        bundle_components: Option<&BundleComponents>,
+    ) -> ComponentsCheckOutput {
+        let declared = bundle_components
+            .map(bundle_component_declarations)
+            .transpose()
+            .unwrap();
+        InstalledComponents::from_inventory(
+            components.inventory().app_update(app, declared.as_deref()),
+        )
+        .check_output()
+    }
     use rugix_bundle::format::BundleComponentFile;
 
     #[test]
@@ -1032,18 +1011,17 @@ version = "2.0.0"
             ],
         };
 
-        let output = components
-            .check_app_update(
-                "foo",
-                Some(&bundle_components([(
-                    "app.toml",
-                    r#"
+        let output = check_app(
+            &components,
+            "foo",
+            Some(&bundle_components([(
+                "app.toml",
+                r#"
 id = "app.foo"
 version = "2.0.0"
 "#,
-                )])),
-            )
-            .unwrap();
+            )])),
+        );
 
         assert!(output.consistent);
         assert_eq!(
@@ -1090,7 +1068,7 @@ version = "2.0.0"
             ],
         };
 
-        let output = components.check_app_update("foo", None).unwrap();
+        let output = check_app(&components, "foo", None);
 
         assert!(output.consistent);
         assert_eq!(output.components.len(), 1);
@@ -1127,7 +1105,8 @@ version = "2.0.0"
             ],
         };
 
-        let output = components.check_app_removal("foo");
+        let output = InstalledComponents::from_inventory(components.inventory().app_removal("foo"))
+            .check_output();
 
         assert!(output.consistent);
         assert_eq!(output.components.len(), 1);
@@ -1175,7 +1154,12 @@ version = "2.0.0"
             ],
         };
 
-        let output = components.check_app_generation("foo", 2, root).unwrap();
+        let (root, loaded) =
+            load_root_components(ComponentLocation::app("foo".to_owned(), 2, root)).unwrap();
+        let output = InstalledComponents::from_inventory(
+            components.inventory().app_generation("foo", root, loaded),
+        )
+        .check_output();
 
         assert!(output.consistent);
         assert_eq!(

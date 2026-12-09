@@ -3,6 +3,9 @@
 use indexmap::IndexMap;
 use reportify::ResultExt;
 use reportify::bail;
+use rugix_admission::AdmissionOverride;
+use rugix_admission::AppChange;
+use rugix_admission::AppChangeAdmitted;
 use rugix_bundle::manifest::AppExport;
 use rugix_bundle::manifest::app_exports::ManifestExport;
 use serde::Deserialize;
@@ -17,8 +20,10 @@ use super::NoEvent;
 use super::Operation;
 use super::local::ExecutionContext;
 use crate::apps::logs::LogQuery;
+use crate::apps::manager::ActivationLock;
 use crate::apps::manager::AppManager;
 use crate::error::CtrlResult;
+use crate::operations::install::lifecycle_admission_override;
 use crate::schema::apps::AppConfiguration;
 use crate::schema::apps::AppState;
 use crate::schema::output::AppConfigurationSetOutput;
@@ -523,18 +528,21 @@ fn activate_app(
     };
     // The check holds until the activation, as no other app changes its components
     // meanwhile.
-    let _activation = manager
+    let activation_lock = manager
         .lock_activation(&lock)
         .whatever("unable to lock app activation")?;
-    if skip_compatibility_check {
-        warn!("skipping app compatibility check");
-    } else {
-        check_app_generation_compatibility(manager, &app, generation, events)?;
-    }
+    let admitted = admit_app_change(
+        manager,
+        &activation_lock,
+        &app,
+        AppChange::Activate(generation),
+        lifecycle_admission_override(skip_compatibility_check),
+        |report| require_compatible_components(report, events),
+    )?;
     let target = manager
         .prepare_configuration(&lock, generation, configuration)
         .whatever("unable to prepare app configuration")?;
-    let activation = manager.activate_deployment(&lock, target);
+    let activation = manager.activate_deployment(&lock, target, admitted);
     let state = manager
         .read_state(&app)
         .whatever("unable to read activation result")?;
@@ -559,16 +567,26 @@ fn deactivate_app(
     events: &mut dyn EventSink<AppLifecycleEvent>,
 ) -> CtrlResult<()> {
     let lock = manager.lock_app(app).whatever("unable to lock app")?;
-    let _activation = manager
+    let activation = manager
         .lock_activation(&lock)
         .whatever("unable to lock app activation")?;
-    if skip_compatibility_check {
-        warn!("skipping app compatibility check");
-    } else {
-        check_app_removal_compatibility(manager, app, events)?;
+    if manager
+        .current_generation(app)
+        .whatever("unable to read app state")?
+        .is_none()
+    {
+        bail!("app {app} has no active generation");
     }
+    let admitted = admit_app_change(
+        manager,
+        &activation,
+        app,
+        AppChange::Deactivate,
+        lifecycle_admission_override(skip_compatibility_check),
+        |report| require_compatible_components(report, events),
+    )?;
     manager
-        .deactivate(&lock)
+        .deactivate(&lock, admitted)
         .whatever("unable to deactivate app")
 }
 
@@ -593,18 +611,23 @@ fn rollback_app(
     events: &mut dyn EventSink<AppLifecycleEvent>,
 ) -> CtrlResult<()> {
     let lock = manager.lock_app(app).whatever("unable to lock app")?;
-    let _activation = manager
+    let activation = manager
         .lock_activation(&lock)
         .whatever("unable to lock app activation")?;
-    if skip_compatibility_check {
-        warn!("skipping app compatibility check");
-    } else {
-        let generation = manager
-            .rollback_target_generation(app)
-            .whatever("unable to determine rollback target generation")?;
-        check_app_generation_compatibility(manager, app, generation, events)?;
-    }
-    manager.rollback(&lock).whatever("unable to rollback app")
+    let generation = manager
+        .rollback_target_generation(app)
+        .whatever("unable to determine rollback target generation")?;
+    let admitted = admit_app_change(
+        manager,
+        &activation,
+        app,
+        AppChange::Activate(generation),
+        lifecycle_admission_override(skip_compatibility_check),
+        |report| require_compatible_components(report, events),
+    )?;
+    manager
+        .rollback(&lock, admitted)
+        .whatever("unable to rollback app")
 }
 
 fn remove_app(
@@ -617,12 +640,25 @@ fn remove_app(
     let activation = manager
         .lock_activation(&lock)
         .whatever("unable to lock app activation")?;
-    if skip_compatibility_check {
-        warn!("skipping app compatibility check");
-    } else {
-        check_app_removal_compatibility(manager, app, events)?;
-    }
-    manager.remove_app(&lock).whatever("unable to remove app")?;
+    let is_active = manager
+        .current_generation(app)
+        .whatever("unable to read app state")?
+        .is_some();
+    let admitted = is_active
+        .then(|| {
+            admit_app_change(
+                manager,
+                &activation,
+                app,
+                AppChange::Deactivate,
+                lifecycle_admission_override(skip_compatibility_check),
+                |report| require_compatible_components(report, events),
+            )
+        })
+        .transpose()?;
+    manager
+        .remove_app(&lock, admitted)
+        .whatever("unable to remove app")?;
     // Garbage collection waits for unrelated installations, which must not hold up
     // operations on this app or activations of others.
     drop(activation);
@@ -662,41 +698,6 @@ fn collect_store_garbage(manager: &AppManager) {
     }
 }
 
-fn check_app_generation_compatibility(
-    manager: &AppManager,
-    app: &str,
-    generation: u64,
-    events: &mut dyn EventSink<AppLifecycleEvent>,
-) -> CtrlResult<()> {
-    let installed = crate::components::InstalledComponents::load(manager)
-        .whatever("unable to load installed components")?;
-    let component_root = manager
-        .generation_dir(app, generation)
-        .whatever("invalid app name")?
-        .join(".rugix/components");
-    let output = installed
-        .check_app_generation(app, generation, component_root)
-        .whatever("unable to check app generation compatibility")?;
-    require_compatible_components(output, events)
-}
-
-fn check_app_removal_compatibility(
-    manager: &AppManager,
-    app: &str,
-    events: &mut dyn EventSink<AppLifecycleEvent>,
-) -> CtrlResult<()> {
-    if manager
-        .current_generation(app)
-        .whatever("unable to read app state")?
-        .is_none()
-    {
-        return Ok(());
-    }
-    let installed = crate::components::InstalledComponents::load(manager)
-        .whatever("unable to load installed components")?;
-    require_compatible_components(installed.check_app_removal(app), events)
-}
-
 fn require_compatible_components(
     report: ComponentsCheckOutput,
     events: &mut dyn EventSink<AppLifecycleEvent>,
@@ -723,6 +724,52 @@ fn resolve_app_status(
     status: Option<crate::apps::orchestrators::AppStatus>,
 ) -> crate::apps::orchestrators::AppStatus {
     status.unwrap_or(crate::apps::orchestrators::AppStatus::Unknown)
+}
+
+/// Admit `change` of `app` while `activation` is held, unless `skip` skips the check.
+///
+/// The installed components and, for an activation, the generation's components are
+/// loaded only if the check runs. `report` renders the inconsistent components after a
+/// rejected change and fails.
+pub(crate) fn admit_app_change<'guard>(
+    manager: &AppManager,
+    activation: &'guard ActivationLock,
+    app: &str,
+    change: AppChange,
+    skip: Option<AdmissionOverride>,
+    report: impl FnOnce(ComponentsCheckOutput) -> CtrlResult<()>,
+) -> CtrlResult<AppChangeAdmitted<'guard, ActivationLock>> {
+    let (installed, generation) = match (&skip, change) {
+        (Some(_), _) => {
+            warn!("skipping app compatibility check");
+            (None, None)
+        }
+        (None, AppChange::Activate(generation)) => (
+            Some(crate::components::load_installed(manager)?),
+            Some(crate::components::load_generation_components(
+                manager, app, generation,
+            )?),
+        ),
+        (None, AppChange::Deactivate) => (Some(crate::components::load_installed(manager)?), None),
+    };
+    match rugix_admission::admit_app_change(
+        activation,
+        installed.as_ref(),
+        app,
+        change,
+        generation,
+        skip.as_ref(),
+    )
+    .whatever("unable to check app compatibility")?
+    {
+        Ok(admitted) => Ok(admitted),
+        Err(candidate) => {
+            report(
+                crate::components::InstalledComponents::from_inventory(candidate).check_output(),
+            )?;
+            bail!("component compatibility check failed")
+        }
+    }
 }
 
 #[cfg(test)]

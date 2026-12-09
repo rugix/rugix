@@ -10,6 +10,7 @@
 use rugix_admission::AdmissionOverride;
 use rugix_admission::AdmissionPolicy;
 use rugix_admission::Admitted;
+use rugix_admission::AppChange;
 use rugix_admission::ComponentSource;
 use rugix_admission::Decision;
 use rugix_admission::Entry;
@@ -19,6 +20,7 @@ use rugix_admission::Origin;
 use rugix_admission::Rejected;
 use rugix_admission::Scope;
 use rugix_admission::admit;
+use rugix_admission::admit_app_change;
 use rugix_admission::declared_components;
 use rugix_admission::needs_installed;
 use rugix_component_set::Capability;
@@ -268,4 +270,77 @@ fn installed_components_are_needed_only_for_checks() {
         admit::<Source>(&policy(false), None, &Scope::System, None, None),
         Ok(Ok(Admitted::Undeclared))
     ));
+}
+
+/// Verifies that app activations and deactivations are admitted only if the components
+/// after them are consistent, unless the override skips the check.
+#[test]
+fn app_changes_must_keep_requirements_satisfied() {
+    let installed = installed();
+    let guard = ();
+    let generation = |version: &str| {
+        let file = format!("id = \"system\"\n[[provides]]\nid = \"os\"\nversion = \"{version}\"\n");
+        let declared = declared_components(&[("system.toml", file.as_bytes())]).unwrap();
+        let components = declared
+            .into_iter()
+            .map(|(_, component)| Entry {
+                source: Source::App("platform"),
+                component,
+            })
+            .collect::<Vec<_>>();
+        (Source::App("platform"), components)
+    };
+    // A generation that declares a component the system declares already is rejected.
+    let duplicate = admit_app_change(
+        &guard,
+        Some(&installed),
+        "platform",
+        AppChange::Activate(1),
+        Some(generation("1.0.0")),
+        None,
+    )
+    .unwrap();
+    assert!(duplicate.is_err());
+
+    let admitted = admit_app_change(
+        &guard,
+        Some(&installed),
+        "other",
+        AppChange::Deactivate,
+        None,
+        None,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(admitted.app(), "other");
+    assert_eq!(admitted.change(), AppChange::Deactivate);
+
+    let skip = AdmissionOverride::skip_compatibility_check();
+    assert!(
+        admit_app_change::<_, Source>(
+            &guard,
+            None,
+            "web",
+            AppChange::Deactivate,
+            None,
+            Some(&skip)
+        )
+        .unwrap()
+        .is_ok()
+    );
+    assert!(
+        admit_app_change::<_, Source>(&guard, None, "web", AppChange::Deactivate, None, None)
+            .is_err()
+    );
+    assert!(
+        admit_app_change(
+            &guard,
+            Some(&installed),
+            "web",
+            AppChange::Activate(2),
+            None,
+            None
+        )
+        .is_err()
+    );
 }

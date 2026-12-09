@@ -4,6 +4,7 @@
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 
+use rugix_admission::AppChange;
 use rugix_fs::path::ValidatedRelativePath;
 use rugix_store::DEFAULT_CHUNKER;
 use rugix_store::DEFAULT_HASH_ALGORITHM;
@@ -20,6 +21,7 @@ use crate::schema::apps::AppStateActive;
 use crate::schema::apps::AppStateError;
 use crate::schema::apps::AppStateSwitching;
 use crate::schema::apps::AppsConfig;
+use crate::trust::app_change_for_tests;
 
 fn setup_generation(manager: &AppManager, app: &str, generation: u64, script: &str) {
     let dir = manager.generation_dir(app, generation).unwrap();
@@ -45,7 +47,31 @@ fn write_configuration(manager: &AppManager, app: &str, revision: u64, content: 
 /// Activate a generation the way a caller without an explicit document does.
 fn activate(manager: &AppManager, lock: &AppLock, generation: u64) -> super::AppsResult<()> {
     let target = manager.prepare_configuration(lock, generation, None)?;
-    manager.activate_deployment(lock, target)
+    let activation = manager.lock_activation(lock)?;
+    let admitted = app_change_for_tests(&activation, lock.app(), AppChange::Activate(generation));
+    manager.activate_deployment(lock, target, admitted)
+}
+
+/// Deactivate the app of `lock` with an admitted change.
+fn deactivate(manager: &AppManager, lock: &AppLock) -> super::AppsResult<()> {
+    let activation = manager.lock_activation(lock)?;
+    let admitted = app_change_for_tests(&activation, lock.app(), AppChange::Deactivate);
+    manager.deactivate(lock, admitted)
+}
+
+/// Remove the app of `lock` with an admitted deactivation.
+fn remove(manager: &AppManager, lock: &AppLock) -> super::AppsResult<()> {
+    let activation = manager.lock_activation(lock)?;
+    let admitted = app_change_for_tests(&activation, lock.app(), AppChange::Deactivate);
+    manager.remove_app(lock, Some(admitted))
+}
+
+/// Roll the app of `lock` back with an admitted activation.
+fn rollback(manager: &AppManager, lock: &AppLock) -> super::AppsResult<()> {
+    let generation = manager.rollback_target_generation(lock.app())?;
+    let activation = manager.lock_activation(lock)?;
+    let admitted = app_change_for_tests(&activation, lock.app(), AppChange::Activate(generation));
+    manager.rollback(lock, admitted)
 }
 
 /// Declare a configuration schema for an existing generation.
@@ -218,7 +244,7 @@ fi
             );
         }
     }
-    manager.deactivate(&lock).unwrap();
+    deactivate(&manager, &lock).unwrap();
     assert_eq!(
         std::fs::symlink_metadata(&current).unwrap_err().kind(),
         std::io::ErrorKind::NotFound
@@ -321,7 +347,7 @@ fn removal_keeps_apps_locked() {
         let waiter = scope.spawn(|| manager.lock_app("example").unwrap());
         // Give the waiter time to open the old lock file and block on it.
         std::thread::sleep(std::time::Duration::from_millis(100));
-        manager.remove_app(&remover).unwrap();
+        remove(&manager, &remover).unwrap();
         assert!(lock_path.exists(), "removal must keep the lock file");
         drop(remover);
         let _waiter = waiter.join().unwrap();
@@ -551,7 +577,7 @@ echo "$generation" >> "{}"
 
     let lock = manager.lock_app("example").unwrap();
     std::fs::write(&failure, "").unwrap();
-    manager.remove_app(&lock).unwrap_err();
+    remove(&manager, &lock).unwrap_err();
     assert_eq!(std::fs::read_to_string(&log).unwrap(), "1\n2\n");
     assert!(matches!(
         manager.read_state("example").unwrap(),
@@ -559,7 +585,7 @@ echo "$generation" >> "{}"
     ));
 
     std::fs::remove_file(&failure).unwrap();
-    manager.remove_app(&lock).unwrap();
+    remove(&manager, &lock).unwrap();
     assert_eq!(std::fs::read_to_string(&log).unwrap(), "1\n2\n1\n2\n");
     assert!(!manager.app_dir("example").exists());
 }
@@ -610,7 +636,7 @@ fn app_update_and_rollback_use_their_expected_configuration_revisions() {
         std::fs::read_link(&current).unwrap(),
         std::path::Path::new("generations/2")
     );
-    manager.rollback(&lock).unwrap();
+    rollback(&manager, &lock).unwrap();
     assert_eq!(
         std::fs::read_link(&current).unwrap(),
         std::path::Path::new("generations/1")
@@ -705,7 +731,12 @@ fn activating_a_generation_with_a_stricter_schema_requires_a_matching_document()
         .prepare_configuration(&lock, 2, Some(&migrated))
         .unwrap();
     assert_eq!(target, AppDeployment::new(2, Some(2)));
-    manager.activate_deployment(&lock, target).unwrap();
+    let activation = manager.lock_activation(&lock).unwrap();
+    let admitted = app_change_for_tests(&activation, "example", AppChange::Activate(2));
+    manager
+        .activate_deployment(&lock, target, admitted)
+        .unwrap();
+    drop(activation);
 
     assert!(matches!(
         manager.read_state("example").unwrap(),
@@ -1225,7 +1256,7 @@ fn recovery_skips_generations_with_conflicting_components() {
 
     // Without the conflict, recovery activates the generation.
     let other = manager.lock_app("other").unwrap();
-    manager.deactivate(&other).unwrap();
+    deactivate(&manager, &other).unwrap();
     drop(other);
     manager.recover_app(&lock).unwrap();
     assert!(matches!(

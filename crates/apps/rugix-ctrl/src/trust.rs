@@ -114,6 +114,29 @@ pub(crate) fn admitted_for_tests(
     reader
 }
 
+/// Admit `change` of `app` in a test without checking its compatibility.
+#[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tests admit the app changes they make"
+)]
+pub(crate) fn app_change_for_tests<'guard>(
+    activation: &'guard crate::apps::manager::ActivationLock,
+    app: &str,
+    change: rugix_admission::AppChange,
+) -> rugix_admission::AppChangeAdmitted<'guard, crate::apps::manager::ActivationLock> {
+    rugix_admission::admit_app_change::<_, ()>(
+        activation,
+        None,
+        app,
+        change,
+        None,
+        Some(&rugix_admission::AdmissionOverride::skip_compatibility_check()),
+    )
+    .unwrap()
+    .unwrap_or_else(|_| unreachable!("skipped admission never rejects"))
+}
+
 /// Bundle of a test whose single payload was installed and verified.
 #[cfg(test)]
 pub(crate) fn verified_bundle_for_tests() -> rugix_bundle_core::VerifiedBundle {
@@ -215,6 +238,20 @@ mod tests {
 
     use super::trust_for_tests;
     use crate::config::parse_ctrl_config;
+
+    /// Verifies that bundles must declare components only if the configuration says so.
+    #[test]
+    fn admission_policy_requires_components_only_if_configured() {
+        let policy = |config: &str| {
+            super::DeviceConfiguration::for_tests(parse_ctrl_config(config).unwrap())
+                .admission_policy()
+                .requires_bundle_components()
+        };
+        assert!(!policy(""));
+        assert!(policy(
+            "[compatibility]\nrequire-bundle-components = true\n"
+        ));
+    }
 
     /// Verifies that a configured pre-shared key decrypts an authentic encrypted bundle
     /// with an envelope from the request or one embedded in the bundle, also next to an
