@@ -1,0 +1,35 @@
+# Code whose changes need a person's review because it implements the
+# protections described in SECURITY-MODEL.md.
+
+# Bundle format, signatures, and parsers of untrusted input.
+/crates/libs/rugix-bundle/ @koehlma
+/crates/libs/rugix-pki/ @koehlma
+/crates/libs/rugix-boot/ @koehlma
+
+# Path validation, the store, compatibility checks, and disk operations.
+/crates/libs/rugix-fs/ @koehlma
+/crates/libs/rugix-store/ @koehlma
+/crates/libs/rugix-component-set/ @koehlma
+/crates/libs/rugix-disk/ @koehlma
+
+# Rugix Ctrl runs as root.
+/crates/apps/rugix-ctrl/ @koehlma
+
+# Signing and unpacking in Rugix Bundler.
+/crates/apps/rugix-bundler/src/signatures.rs @koehlma
+/crates/apps/rugix-bundler/src/unpack.rs @koehlma
+
+# Installation and packaging.
+/installer/ @koehlma
+/packaging/ @koehlma
+
+# Dependency declarations, advisory exceptions, fuzzing, and CI.
+Cargo.toml @koehlma
+/deny.toml @koehlma
+/osv-scanner.toml @koehlma
+/fuzz/ @koehlma
+/.github/ @koehlma
+
+# The security model and agent instructions.
+/SECURITY-MODEL.md @koehlma
+/AGENTS.md @koehlma

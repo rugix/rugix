@@ -73,18 +73,12 @@ concrete steps.
 
 ### Components
 
-| Component             | Role                                                                                                                                                   |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `rugix-ctrl`          | Device-side command line tool, init process, and privileged daemon. Installs bundles, manages boot slots and state, runs app workloads.                |
-| `rugix-bundler`       | Build-side tool. Creates bundles from payloads, signs them or attaches external CMS signatures, verifies signatures, and inspects and unpacks bundles. |
-| `rugix-bundle`        | Bundle format: reading, writing, block encoding, and signature handling.                                                                               |
-| `rugix-pki`           | CMS signing and verification with X.509 certificate chain validation, including ML-DSA.                                                                |
-| `rugix-boot`          | Readers and writers for bootloader environments (GRUB, U-Boot, Raspberry Pi tryboot).                                                                  |
-| `rugix-store`         | Content-addressed store for app files and reusable bundle blocks; detects corrupted chunks.                                                            |
-| `rugix-fs`            | File system helpers, including validation of relative paths that rejects traversal and symlinked components.                                           |
-| `rugix-component-set` | Evaluation of component requirements and conflicts for compatibility checks and downgrade protection.                                                  |
-| `rugix-disk`          | Partitioning and block device operations for bootstrapping, run as root on trusted input.                                                              |
-| Other libraries       | The chunker for delta updates and shared command line helpers. They process only trusted input.                                                        |
+| Component              | Role                                                                                                                                                                  |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rugix Ctrl             | Device-side command line tool, init process, and privileged daemon. Installs bundles, manages boot slots, state, and the store for app files, and runs app workloads. |
+| Rugix Bundler          | Build-side tool. Creates bundles from payloads, signs them or attaches external CMS signatures, verifies signatures, and inspects and unpacks bundles.                |
+| Bundle format          | Header, payloads, block encoding with the hash tree, and embedded signatures, shared by Rugix Ctrl and Rugix Bundler.                                                 |
+| Signature verification | CMS signing and verification with X.509 certificate chain validation, including ML-DSA, shared by Rugix Ctrl and Rugix Bundler.                                       |
 
 ### Interfaces
 
@@ -372,10 +366,8 @@ explains each setting.
 
 This section is the cybersecurity risk assessment of Rugix Ctrl, Rugix Bundler,
 and the bundle format as components. It builds on the threat model above. The
-classification of these components under the EU Cyber Resilience Act and
-Silitics' role, as manufacturer or as open-source software steward, are decided
-outside this document. The expected time in use has not been determined yet, so
-the assessment is incomplete for the purposes of Article 13 until it is.
+expected time in use has not been determined yet, so the assessment is
+incomplete for the purposes of Article 13 until it is.
 
 ### Intended Purpose and Use
 
@@ -465,25 +457,13 @@ describes how Silitics receives, fixes, and discloses vulnerabilities.
 
 ## Critical Paths
 
-Changes to these paths need a person's review because they implement the
-protections above:
-
-- `crates/libs/rugix-bundle/`: the bundle format, reader, block encoding, and
-  signature handling.
-- `crates/libs/rugix-pki/`: signing and verification.
-- `crates/libs/rugix-boot/`: bootloader environment parsers.
-- `crates/libs/rugix-fs/`, `crates/libs/rugix-store/`: path validation and the
-  store.
-- `crates/libs/rugix-component-set/`: compatibility and downgrade decisions,
-  together with the version comparison of the `anyver` crate it uses.
-- `crates/libs/rugix-disk/`: partitioning and block device operations.
-- `crates/apps/rugix-ctrl/`: all of Rugix Ctrl, which runs as root.
-- `crates/apps/rugix-bundler/src/signatures.rs`,
-  `crates/apps/rugix-bundler/src/unpack.rs`: signing and unpacking.
-- `installer/` and `packaging/`.
-- `fuzz/`, `deny.toml`, `osv-scanner.toml`, `Cargo.lock`, and
-  `.github/workflows/`.
-- This document.
+Changes to the code that implements the protections above need a person's
+review: bundle verification and signatures, parsers of untrusted input such as
+bundles and bootloader environments, path validation, compatibility and
+downgrade checks, the privileged daemon, init, boot flows, state management,
+installation and packaging, dependency declarations, advisory exceptions, CI
+workflows, and this document. The [`CODEOWNERS`](.github/CODEOWNERS) file lists
+the exact paths and their reviewers.
 
 ## Signing Keys
 
