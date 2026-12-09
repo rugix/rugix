@@ -9,6 +9,24 @@
 //! This crate decides admission and performs no I/O. Rugix Ctrl loads the installed
 //! components into an [`Inventory`] and passes it in, and `rugix-bundle-core` passes the
 //! component files of an authenticated bundle.
+//!
+//! # Trust Boundary
+//!
+//! The values that decide admission come from constructors that the workspace's
+//! `clippy.toml` bans everywhere except in audited places, which are reviewed together
+//! with this crate:
+//!
+//! - [`AdmissionPolicy::from_device_configuration`] in Rugix Ctrl's `src/trust.rs`, which
+//!   loads the policy from `/etc/rugix/ctrl.toml`.
+//! - [`AdmissionOverride::skip_compatibility_check`] in Rugix Ctrl's
+//!   `src/operations/install/overrides.rs`, which converts the compatibility option of
+//!   root or of an admitted daemon request.
+//! - [`Installed::loaded`] in Rugix Ctrl's `src/components/installed.rs`, which hands the
+//!   installed components to admission. Rugix Ctrl's `src/components/mod.rs` loads them
+//!   from the component directories and the active app generations.
+//!
+//! The workspace lints make the ban an error, and `scripts/check_trusted_calls.py`
+//! checks that no other code silences it.
 
 #![forbid(unsafe_code)]
 

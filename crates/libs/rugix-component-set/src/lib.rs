@@ -5,7 +5,9 @@
 //!
 //! This crate checks whether a set of system components is internally
 //! compatible. A component may represent an operating system image, an app, a
-//! runtime, a hardware description, or any other participant in the system.
+//! runtime, a hardware description, or any other participant in the system. It is part
+//! of Rugix's trusted core: `rugix-admission` uses it to decide whether updates may be
+//! installed.
 //!
 //! The component compatibility model is experimental and may change based on
 //! practical deployment experience.
