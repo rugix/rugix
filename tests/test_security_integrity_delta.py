@@ -89,3 +89,6 @@ def test_delta_output_must_match_its_declared_hash(
     rugix.install_and_reboot(bundle_url(delta_bundle))
     rugix.assert_boot(default="b", active="a")
     assert UPDATE_PAGE in web_page(vm)
+    # A successful delta records the state that the refused one must not.
+    for slot in ("boot-a", "system-a"):
+        assert exists(vm, SLOT_STATE.format(slot=slot)), slot
