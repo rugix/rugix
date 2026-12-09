@@ -20,10 +20,12 @@
 //!   loads the policy from `/etc/rugix/ctrl.toml`.
 //! - [`AdmissionOverride::skip_compatibility_check`] in Rugix Ctrl's
 //!   `src/operations/install/overrides.rs`, which converts the compatibility option of
-//!   root or of an admitted daemon request.
-//! - [`Installed::loaded`] in Rugix Ctrl's `src/components/installed.rs`, which hands the
-//!   installed components to admission. Rugix Ctrl's `src/components/mod.rs` loads them
-//!   from the component directories and the active app generations.
+//!   root or of an admitted daemon request, for installations and app lifecycle changes.
+//! - [`Installed::loaded`], [`Locked::loaded`], and [`GenerationComponents::loaded`] in
+//!   Rugix Ctrl's `src/components/installed.rs`, which hands the installed components,
+//!   under the app manager's activation lock where required, and the components of an app
+//!   generation to admission. Rugix Ctrl's `src/components/mod.rs` loads them from the
+//!   component directories and the active app generations.
 //!
 //! The workspace lints make the ban an error, and `scripts/check_trusted_calls.py`
 //! checks that no other code silences it.
