@@ -1,28 +1,33 @@
-//! Block planning, verified acquisition, and fallback from stale local block indices.
+//! Block planning, acquisition, and fallback from stale local block indices.
+//!
+//! The fetcher decides where each block comes from and in which order. It verifies
+//! nothing itself: every block goes through the payload's [`PayloadVerifier`], which
+//! decrypts, decompresses, and checks it, and only blocks the verifier accepts reach the
+//! payload target.
 
 use std::fs::File;
 use std::io::Seek;
 use std::io::SeekFrom;
 use std::ops::Range;
 
-use crate::compression::CompressionFormat;
 use byte_calc::ByteLen;
 use byte_calc::NumBytes;
 use reportify::ResultExt;
 use reportify::bail;
-use si_crypto_hashes::HashAlgorithm;
+use rugix_bundle_core::PayloadVerifier;
+use rugix_bundle_core::Trust;
+use rugix_bundle_core::VerifiedBlock;
 use tracing::warn;
 
-use crate::BundleError;
 use crate::BundleResult;
 use crate::block_encoding::block_index::BlockId;
 use crate::block_encoding::block_index::BlockIndex;
 use crate::block_encoding::block_index::BlockIndexConfig;
 use crate::block_encoding::block_index::RawBlockIndex;
 use crate::block_encoding::block_table::BlockTable;
-use crate::format;
+use crate::compression;
+use crate::compression::CompressionFormat;
 use crate::format::stlv::Read as StlvRead;
-use rugix_bundle_core::OpenedBundle;
 
 use super::BundleProgress;
 use super::PayloadTarget;
@@ -30,36 +35,29 @@ use super::ReaderOptions;
 use super::block_provider::StoredBlock;
 use super::block_provider::StoredBlockProvider;
 use super::cursor::Cursor;
-use super::encoded_block_size;
 use super::range_fetcher::RangeFetcher;
-use super::uncompress_block;
-use super::uncompress_bytes;
-use super::validate_block_metadata_lengths;
 
 /// Resolve blocks on the installation thread while range workers read ahead.
 pub(crate) struct BlockFetcher<'source> {
     source: &'source mut Cursor,
     encoded_position: u64,
     plan: BlockPlan,
-    decryption: BlockDecryption<'source>,
     ranges: Option<RangeFetcher>,
-    next_block: usize,
     decoded: Vec<(NumBytes, NumBytes)>,
     decoded_size: NumBytes,
 }
 
 impl<'source> BlockFetcher<'source> {
-    pub(crate) fn new(
+    pub(crate) fn new<T: Trust>(
         source: &'source mut Cursor,
-        encoding: format::BlockEncoding,
+        verifier: &PayloadVerifier<T>,
         payload_size: NumBytes,
         provider: Option<&dyn StoredBlockProvider>,
-        decryption: BlockDecryption<'source>,
         options: ReaderOptions,
     ) -> BundleResult<Self> {
         let access = source.range_source();
         let start = source.progress().bytes_read.get();
-        let plan = BlockPlan::new(encoding, start, payload_size.get(), provider)?;
+        let plan = BlockPlan::new(verifier, start, payload_size.get(), provider)?;
         let ranges = access
             .map(|access| {
                 RangeFetcher::new(
@@ -73,55 +71,53 @@ impl<'source> BlockFetcher<'source> {
             source,
             encoded_position: start,
             plan,
-            decryption,
             ranges,
-            next_block: 0,
             decoded: Vec::new(),
             decoded_size: NumBytes::ZERO,
         })
     }
 
-    /// Return the next verified block; target reads resolve already written duplicates.
+    /// Push the next block into `verifier` and return it once verified.
+    ///
+    /// Duplicate blocks are read back from `target`, which wrote them before.
     #[tracing::instrument(level = "trace", skip_all)]
-    pub(crate) fn next<T: PayloadTarget>(
+    pub(crate) fn next<'v, T: Trust, P: PayloadTarget<T>>(
         &mut self,
-        target: &mut T,
-    ) -> BundleResult<Option<FetchedBlock>> {
-        let Some(block) = self.plan.blocks.get(self.next_block) else {
+        verifier: &'v mut PayloadVerifier<T>,
+        target: &mut P,
+    ) -> BundleResult<Option<VerifiedBlock<'v, T>>> {
+        let index = verifier.next_block();
+        let Some(block) = self.plan.blocks.get(index) else {
             return Ok(None);
         };
-        let hash = &self.plan.hashes[self.next_block * self.plan.algorithm.hash_size()..]
-            [..self.plan.algorithm.hash_size()];
-        let (data, compressed) = match block {
+        match block {
             PlannedBlock::Copy(original) => {
                 let (offset, size) = self.decoded[*original];
                 let mut data = Vec::new();
                 target.read_block(offset, size, &mut data)?;
-                verify(self.plan.algorithm, hash, &data)?;
-                (data, None)
+                verifier.push_decoded(data)?;
             }
             PlannedBlock::Encoded {
                 range,
                 stored,
                 local,
             } => {
-                let local_data = local.as_ref().and_then(|local| {
-                    match read_local(local, self.plan.block_size_limit).and_then(|data| {
-                        verify(self.plan.algorithm, hash, &data)?;
-                        Ok(data)
-                    }) {
-                        Ok(data) => Some(data),
+                let local_accepted = match local {
+                    Some(local) => match read_local(local, self.plan.block_size_limit)
+                        .and_then(|data| verifier.push_decoded(data).map(|_| ()))
+                    {
+                        Ok(()) => true,
                         Err(error) => {
-                            warn!(block = self.next_block, %error, "stored block rejected, fetching bundle range");
-                            None
+                            warn!(block = index, %error, "stored block rejected, fetching bundle range");
+                            false
                         }
-                    }
-                });
-                let decoded = if let Some(data) = local_data {
+                    },
+                    None => false,
+                };
+                if local_accepted {
                     if self.ranges.is_none() {
                         self.source.skip(NumBytes::new(range.end - range.start))?;
                     }
-                    (data, None)
                 } else if let Some(ranges) = &mut self.ranges {
                     let mut encoded = if local.is_some() {
                         ranges.fallback(range.clone(), self.plan.block_size_limit)?
@@ -130,18 +126,10 @@ impl<'source> BlockFetcher<'source> {
                     };
                     let mut retries = 0;
                     loop {
-                        let decoded = open(self.decryption, *stored, encoded)
-                            .and_then(|encoded| {
-                                decode(self.plan.compression, encoded, self.plan.block_size_limit)
-                            })
-                            .and_then(|decoded| {
-                                verify(self.plan.algorithm, hash, &decoded.0)?;
-                                Ok(decoded)
-                            });
-                        match decoded {
-                            Ok(decoded) => break decoded,
+                        match verifier.push_stored(*stored, encoded) {
+                            Ok(_) => break,
                             Err(error) if retries < 2 => {
-                                warn!(block = self.next_block, %error, "downloaded block rejected, fetching replacement");
+                                warn!(block = index, %error, "downloaded block rejected, fetching replacement");
                                 retries += 1;
                                 encoded =
                                     ranges.fallback(range.clone(), self.plan.block_size_limit)?;
@@ -153,34 +141,18 @@ impl<'source> BlockFetcher<'source> {
                     let mut encoded =
                         vec![0; encoded_block_size(range, self.plan.block_size_limit)?];
                     self.source.read_exact(&mut encoded)?;
-                    let decoded = decode(
-                        self.plan.compression,
-                        open(self.decryption, *stored, encoded)?,
-                        self.plan.block_size_limit,
-                    )?;
-                    verify(self.plan.algorithm, hash, &decoded.0)?;
-                    decoded
-                };
+                    verifier.push_stored(*stored, encoded)?;
+                }
                 self.encoded_position = range.end;
-                decoded
             }
-        };
-        let size = data.byte_len();
+        }
+        let block = verifier
+            .last_block()
+            .expect("the verifier accepted the block pushed above");
+        let size = block.data().byte_len();
         self.decoded.push((self.decoded_size, size));
         self.decoded_size += size;
-        self.next_block += 1;
-        Ok(Some(FetchedBlock {
-            hash: hash.to_vec(),
-            data,
-            compressed: compressed.map(|bytes| {
-                (
-                    self.plan
-                        .compression
-                        .expect("only compressed payloads retain encoded block bytes"),
-                    bytes,
-                )
-            }),
-        }))
+        Ok(Some(block))
     }
 
     pub(crate) fn progress(&self) -> BundleProgress {
@@ -192,51 +164,33 @@ impl<'source> BlockFetcher<'source> {
     }
 
     /// Finish the worker lifetime and return the verified index in decoded coordinates.
-    pub(crate) fn finish(mut self) -> BundleResult<BlockIndex> {
-        if self.next_block != self.plan.blocks.len() {
+    pub(crate) fn finish<T: Trust>(
+        mut self,
+        verifier: &PayloadVerifier<T>,
+    ) -> BundleResult<BlockIndex> {
+        if self.decoded.len() != self.plan.blocks.len() {
             bail!("block fetcher did not finish the payload");
         }
         self.source.advance_to(self.plan.end)?;
         if let Some(ranges) = &mut self.ranges {
             ranges.finish();
         }
+        let encoding = verifier.block_encoding();
         BlockIndex::from_blocks(
             BlockIndexConfig {
-                hash_algorithm: self.plan.algorithm,
-                chunker: self.plan.chunker,
+                hash_algorithm: encoding.hash_algorithm,
+                chunker: encoding.chunker.clone(),
             },
-            self.plan.hashes,
+            verifier.block_hashes().to_vec(),
             self.decoded.into_iter().map(|(_, size)| size).collect(),
         )
     }
-}
-
-/// Opened bundle and position of a payload whose blocks are decrypted if the bundle is
-/// encrypted.
-#[derive(Clone, Copy)]
-pub(crate) struct BlockDecryption<'bundle> {
-    pub(crate) bundle: &'bundle dyn OpenedBundle,
-    pub(crate) payload: usize,
-}
-
-/// Verified block returned by [`BlockFetcher::next`].
-pub(crate) struct FetchedBlock {
-    /// Decoded block hash.
-    pub(crate) hash: Vec<u8>,
-    /// Decoded block bytes.
-    pub(crate) data: Vec<u8>,
-    /// Compressed bundle bytes of a block that was transferred from the bundle.
-    pub(crate) compressed: Option<(CompressionFormat, Vec<u8>)>,
 }
 
 /// Encoded offsets are fixed before fetching; decoded offsets are produced in order.
 struct BlockPlan {
     end: u64,
     blocks: Vec<PlannedBlock>,
-    hashes: Vec<u8>,
-    algorithm: HashAlgorithm,
-    compression: Option<CompressionFormat>,
-    chunker: rugix_chunker::ChunkerAlgorithm,
     /// Largest encoded or decoded block of the payload.
     block_size_limit: NumBytes,
 }
@@ -252,28 +206,15 @@ enum PlannedBlock {
 }
 
 impl BlockPlan {
-    fn new(
-        encoding: format::BlockEncoding,
+    fn new<T: Trust>(
+        verifier: &PayloadVerifier<T>,
         start: u64,
         size: u64,
         provider: Option<&dyn StoredBlockProvider>,
     ) -> BundleResult<Self> {
-        let hashes = match encoding.compression {
-            Some(compression) => uncompress_bytes(compression, &encoding.block_hashes.raw)?,
-            None => encoding.block_hashes.raw,
-        };
-        let sizes = encoding
-            .block_sizes
-            .map(|sizes| match encoding.compression {
-                Some(compression) => uncompress_bytes(compression, &sizes.raw),
-                None => Ok(sizes.raw),
-            })
-            .transpose()?;
-        validate_block_metadata_lengths(
-            hashes.len(),
-            encoding.hash_algorithm.hash_size(),
-            sizes.as_ref().map(Vec::len),
-        )?;
+        let encoding = verifier.block_encoding();
+        let hashes = verifier.block_hashes();
+        let sizes = verifier.block_sizes();
         let fixed_size = match encoding.chunker {
             rugix_chunker::ChunkerAlgorithm::Fixed { block_size_kib } => {
                 Some(u64::from(block_size_kib) * 1024)
@@ -286,7 +227,7 @@ impl BlockPlan {
         let end = start
             .checked_add(size)
             .ok_or_else(|| reportify::whatever!("payload range overflow"))?;
-        let index = RawBlockIndex::new(&hashes, encoding.hash_algorithm);
+        let index = RawBlockIndex::new(hashes, encoding.hash_algorithm);
         let mut table = BlockTable::new();
         let mut blocks = Vec::new();
         let mut position = start;
@@ -303,7 +244,7 @@ impl BlockPlan {
                 blocks.push(PlannedBlock::Copy(original.raw));
                 continue;
             }
-            let length = if let Some(sizes) = &sizes {
+            let length = if let Some(sizes) = sizes {
                 let bytes = sizes
                     .get(size_index * 4..size_index * 4 + 4)
                     .ok_or_else(|| {
@@ -332,21 +273,13 @@ impl BlockPlan {
             size_index += 1;
             position = next;
         }
-        if position != end
-            || sizes
-                .as_ref()
-                .is_some_and(|sizes| sizes.len() != size_index * 4)
-        {
+        if position != end || sizes.is_some_and(|sizes| sizes.len() != size_index * 4) {
             bail!("encoded block sizes do not match the payload");
         }
         Ok(Self {
             end,
             blocks,
-            hashes,
-            algorithm: encoding.hash_algorithm,
-            compression: encoding.compression,
-            block_size_limit: crate::block_size_limit(&encoding.chunker),
-            chunker: encoding.chunker,
+            block_size_limit: verifier.block_size_limit(),
         })
     }
 
@@ -380,42 +313,38 @@ impl BlockPlan {
     }
 }
 
+/// Read and decompress a locally stored block, which the verifier then checks.
 fn read_local(block: &StoredBlock, limit: NumBytes) -> BundleResult<Vec<u8>> {
     let mut file = File::open(&block.file).whatever("unable to open stored block")?;
     file.seek(SeekFrom::Start(block.offset.get()))
         .whatever("unable to seek stored block")?;
     let mut data = vec![0; encoded_block_size(&(0..block.size.get()), limit)?];
     std::io::Read::read_exact(&mut file, &mut data).whatever("unable to read stored block")?;
-    Ok(decode(block.compression, data, limit)?.0)
+    match block.compression {
+        Some(format) => decompress_local(format, &data, limit),
+        None => Ok(data),
+    }
 }
 
-/// Decrypt the stored block `stored` of a payload if the bundle is encrypted.
-fn open(decryption: BlockDecryption<'_>, stored: u64, encoded: Vec<u8>) -> BundleResult<Vec<u8>> {
-    decryption
-        .bundle
-        .decrypt_block(decryption.payload, stored, encoded)
-}
-
-/// Decode block bytes, returning the decoded bytes and the compressed input, if any.
-fn decode(
-    compression: Option<CompressionFormat>,
-    encoded: Vec<u8>,
+fn decompress_local(
+    format: CompressionFormat,
+    data: &[u8],
     limit: NumBytes,
-) -> BundleResult<(Vec<u8>, Option<Vec<u8>>)> {
-    match compression {
-        Some(compression) => Ok((
-            uncompress_block(compression, &encoded, limit)?,
-            Some(encoded),
-        )),
-        None => Ok((encoded, None)),
-    }
+) -> BundleResult<Vec<u8>> {
+    compression::decompress(format, data, limit.get() as usize)
+        .whatever("unable to decompress stored block")
 }
 
-fn verify(algorithm: HashAlgorithm, expected: &[u8], data: &[u8]) -> BundleResult<()> {
-    if algorithm.hash(data).as_bytes() != expected {
-        return Err(BundleError::Integrity.report("invalid block hash"));
+/// Size of an encoded block, checked against the payload's block size `limit` before
+/// allocation.
+pub(crate) fn encoded_block_size(range: &Range<u64>, limit: NumBytes) -> BundleResult<usize> {
+    let size = range.end - range.start;
+    if size > limit.get() {
+        return Err(crate::BundleError::Limit.report(format!(
+            "encoded block of {size} bytes exceeds the {limit} limit"
+        )));
     }
-    Ok(())
+    usize::try_from(size).whatever("encoded block does not fit into memory")
 }
 
 #[cfg(test)]
@@ -719,7 +648,7 @@ mod tests {
                 .map(BundleReader::inspect)
                 .unwrap();
             let payload = reader.next_payload().unwrap().unwrap();
-            assert_eq!(payload.reads_back_blocks().unwrap(), deduplicated);
+            assert_eq!(payload.reads_back_blocks(), deduplicated);
         }
     }
 

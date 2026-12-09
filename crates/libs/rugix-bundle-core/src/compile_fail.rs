@@ -47,19 +47,55 @@
 //! }
 //! ```
 //!
+//! A verified block cannot be built from arbitrary bytes:
+//!
+//! ```compile_fail,E0451
+//! use std::marker::PhantomData;
+//! use rugix_bundle_core::{Authentic, VerifiedBlock};
+//! fn forge(data: &[u8]) -> VerifiedBlock<'_, Authentic> {
+//!     VerifiedBlock { trust: PhantomData, index: 0, hash: data, data, compressed: None }
+//! }
+//! ```
+//!
+//! A verified payload cannot be built by hand:
+//!
+//! ```compile_fail,E0451
+//! use std::marker::PhantomData;
+//! use rugix_bundle_core::{Authentic, VerifiedPayload};
+//! fn forge(hash: si_crypto_hashes::HashDigest) -> VerifiedPayload<Authentic> {
+//!     VerifiedPayload { trust: PhantomData, index: 0, hash, size: byte_calc::NumBytes::ZERO }
+//! }
+//! ```
+//!
+//! Blocks of an inspected bundle are not accepted where authentic blocks are required:
+//!
+//! ```compile_fail,E0308
+//! use rugix_bundle_core::{Authentic, Inspected, VerifiedBlock};
+//! fn install(_: VerifiedBlock<'_, Authentic>) {}
+//! fn forge(block: VerifiedBlock<'_, Inspected>) {
+//!     install(block);
+//! }
+//! ```
+//!
+//! No other trust marker can be defined:
+//!
+//! ```compile_fail,E0277
+//! enum Forged {}
+//! impl rugix_bundle_core::Trust for Forged {}
+//! ```
+//!
 //! No other type can provide payloads to bundle readers:
 //!
 //! ```compile_fail,E0277
 //! use rugix_bundle_core::OpenedBundle;
 //! use rugix_bundle_core::BundleResult;
-//! use rugix_bundle_core::format::{BlockEncoding, BundleHeader};
+//! use rugix_bundle_core::{Authentic, PayloadVerifier};
+//! use rugix_bundle_core::format::BundleHeader;
 //! struct Forged;
 //! impl OpenedBundle for Forged {
+//!     type Trust = Authentic;
 //!     fn payload_index_header(&self) -> BundleResult<&BundleHeader> { todo!() }
-//!     fn payload_block_encoding(&self, _: usize, _: &[u8]) -> BundleResult<BlockEncoding> {
-//!         todo!()
-//!     }
-//!     fn decrypt_block(&self, _: usize, _: u64, _: Vec<u8>) -> BundleResult<Vec<u8>> {
+//!     fn payload(&self, _: usize, _: &[u8]) -> BundleResult<PayloadVerifier<Authentic>> {
 //!         todo!()
 //!     }
 //! }

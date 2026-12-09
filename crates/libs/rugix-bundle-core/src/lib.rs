@@ -48,6 +48,7 @@ mod compile_fail;
 pub mod compression;
 pub mod encryption;
 pub mod format;
+mod payload;
 pub mod schema;
 pub mod signatures;
 mod trust;
@@ -57,6 +58,12 @@ pub use self::bundle::Authentication;
 pub use self::bundle::InspectedBundle;
 pub use self::bundle::OpenedBundle;
 pub use self::bundle::ParsedBundle;
+pub use self::payload::Authentic;
+pub use self::payload::Inspected;
+pub use self::payload::PayloadVerifier;
+pub use self::payload::Trust;
+pub use self::payload::VerifiedBlock;
+pub use self::payload::VerifiedPayload;
 pub use self::trust::Overrides;
 pub use self::trust::TrustConfig;
 
@@ -124,6 +131,23 @@ pub const BUNDLE_HEADER_SIZE_LIMIT: NumBytes = NumBytes::kibibytes(128);
 
 /// Largest encoded payload header, which may contain a block index.
 pub const PAYLOAD_HEADER_SIZE_LIMIT: NumBytes = NumBytes::mebibytes(32);
+
+/// Smallest limit for the size of an encoded or decoded payload block.
+///
+/// Bounds the memory a single block needs before its hash has been checked. See
+/// [`block_size_limit`] for the limit of a given chunker.
+pub const BLOCK_SIZE_LIMIT: NumBytes = NumBytes::mebibytes(64);
+
+/// Largest encoded or decoded block of a payload divided with `chunker`.
+///
+/// This is [`BLOCK_SIZE_LIMIT`] unless the chunker produces larger blocks, as Casync
+/// chunkers with an average block size above 16 MiB do. Then it is the chunker's largest
+/// block plus what compression may add to it, so that every block a valid chunker
+/// produces is accepted. The largest limit, for `casync-65535`, is about 257 MiB.
+pub fn block_size_limit(chunker: &rugix_chunker::ChunkerAlgorithm) -> NumBytes {
+    let largest = chunker.max_block_size();
+    BLOCK_SIZE_LIMIT.max(largest + largest / 1024 + NumBytes::kibibytes(64))
+}
 
 /// Largest encoded signature section.
 ///

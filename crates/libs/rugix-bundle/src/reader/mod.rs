@@ -155,15 +155,16 @@ use rugix_bundle_core::InspectedBundle;
 use rugix_bundle_core::OpenedBundle;
 use rugix_bundle_core::Overrides;
 use rugix_bundle_core::ParsedBundle;
+use rugix_bundle_core::PayloadVerifier;
 use rugix_bundle_core::TrustConfig;
+#[doc(inline)]
+pub use rugix_bundle_core::VerifiedBlock;
 use si_crypto_hashes::HashDigest;
 
 use crate::BUNDLE_HEADER_SIZE_LIMIT;
 use crate::BundleError;
 use crate::BundleResult;
 use crate::PAYLOAD_HEADER_SIZE_LIMIT;
-use crate::compression;
-use crate::compression::CompressionFormat;
 use crate::encryption::ContentKey;
 use crate::format::stlv::AtomHead;
 use crate::format::stlv::Read as StlvRead;
@@ -195,7 +196,6 @@ pub use source::RangeSource;
 #[doc(inline)]
 pub use source::SourceReader;
 
-use block_fetcher::BlockDecryption;
 use block_fetcher::BlockFetcher;
 use cursor::Cursor;
 
@@ -374,14 +374,12 @@ impl<B: OpenedBundle> PayloadsReader<B> {
             header_atom,
             PAYLOAD_HEADER_SIZE_LIMIT,
         )?;
-        let block_encoding = self
-            .bundle
-            .payload_block_encoding(this_payload, &header_bytes)?;
+        let verifier = self.bundle.payload(this_payload, &header_bytes)?;
         let remaining_data = skip_until_value(&mut self.cursor, tags::PAYLOAD_DATA)?;
         Ok(Some(PayloadReader {
             idx: this_payload,
             reader: self,
-            block_encoding,
+            verifier,
             remaining_data,
         }))
     }
@@ -418,10 +416,10 @@ pub struct BundleProgress {
 
 /// One pending payload, borrowing its bundle until consumed or skipped.
 #[must_use = "consume or skip the payload before reading the next one"]
-pub struct PayloadReader<'r, B> {
+pub struct PayloadReader<'r, B: OpenedBundle> {
     idx: usize,
     reader: &'r mut PayloadsReader<B>,
-    block_encoding: format::BlockEncoding,
+    verifier: PayloadVerifier<B::Trust>,
     remaining_data: NumBytes,
 }
 
@@ -438,7 +436,7 @@ impl<B: OpenedBundle> PayloadReader<'_, B> {
 
     /// Verified block encoding of the payload.
     pub fn block_encoding(&self) -> &format::BlockEncoding {
-        &self.block_encoding
+        self.verifier.block_encoding()
     }
 
     /// Whether decoding the payload reads earlier blocks back from its target.
@@ -446,21 +444,17 @@ impl<B: OpenedBundle> PayloadReader<'_, B> {
     /// This is the case for deduplicated payloads with repeated blocks. They need a
     /// target that implements [`PayloadTarget::read_block`]. Check this before starting
     /// a target that acts on its input as it arrives, such as an update handler.
-    ///
-    /// Decompresses the block hashes of the payload, which decoding does again.
-    pub fn reads_back_blocks(&self) -> BundleResult<bool> {
-        let encoding = &self.block_encoding;
+    pub fn reads_back_blocks(&self) -> bool {
+        let encoding = self.verifier.block_encoding();
         if !encoding.deduplicated {
-            return Ok(false);
+            return false;
         }
-        let hashes = match encoding.compression {
-            Some(compression) => uncompress_bytes(compression, &encoding.block_hashes.raw)?,
-            None => encoding.block_hashes.raw.clone(),
-        };
         let mut seen = std::collections::HashSet::new();
-        Ok(!hashes
+        !self
+            .verifier
+            .block_hashes()
             .chunks(encoding.hash_algorithm.hash_size())
-            .all(|hash| seen.insert(hash)))
+            .all(|hash| seen.insert(hash))
     }
 
     /// Delivery metadata and decoded payload hash from the bundle index.
@@ -490,59 +484,27 @@ impl<B: OpenedBundle> PayloadReader<'_, B> {
     /// payload-hash verification and closing-framing validation, so that it sees the end
     /// of a payload only if the payload is valid. Any failure aborts consumption; earlier
     /// writes can remain.
-    pub fn decode_into<T: PayloadTarget, F: FnMut(&BundleProgress)>(
+    pub fn decode_into<T: PayloadTarget<B::Trust>, F: FnMut(&BundleProgress)>(
         mut self,
         mut target: T,
         provider: Option<&dyn StoredBlockProvider>,
         progress: &mut F,
     ) -> BundleResult<DecodedPayloadInfo> {
-        let hash_algorithm = self.reader.readable_header().hash_algorithm;
-        let mut payload_hasher = hash_algorithm.hasher();
-        let mut bytes_written = NumBytes::ZERO;
-        let decryption = BlockDecryption {
-            bundle: &self.reader.bundle as &dyn OpenedBundle,
-            payload: self.idx,
-        };
+        let mut verifier = self.verifier;
         let mut fetcher = BlockFetcher::new(
             &mut self.reader.cursor,
-            self.block_encoding,
+            &verifier,
             self.remaining_data,
             provider,
-            decryption,
             self.reader.options,
         )?;
-        while let Some(block) = fetcher.next(&mut target)? {
-            target.write_block(&VerifiedBlock {
-                hash: &block.hash,
-                data: &block.data,
-                compressed: block
-                    .compressed
-                    .as_ref()
-                    .map(|(format, bytes)| CompressedBlock {
-                        format: *format,
-                        bytes,
-                    }),
-            })?;
-            payload_hasher.update(&block.data);
-            bytes_written += block.data.byte_len();
+        while let Some(block) = fetcher.next(&mut verifier, &mut target)? {
+            target.write_block(&block)?;
             progress(&fetcher.progress());
         }
         self.remaining_data = NumBytes::ZERO;
-        let block_index = fetcher.finish()?;
-        if self.remaining_data != NumBytes::ZERO {
-            bail!(
-                "payload contains {} trailing encoded bytes",
-                self.remaining_data.get()
-            );
-        }
-        let payload_hash = payload_hasher.finalize();
-        if payload_hash.as_bytes()
-            != self.reader.readable_header().payload_index[self.idx]
-                .file_hash
-                .raw
-        {
-            return Err(BundleError::Integrity.report("payload hash mismatch"));
-        }
+        let block_index = fetcher.finish(&verifier)?;
+        let verified = verifier.finish()?;
         // The target sees the end of the payload only after its closing framing and, for
         // the last payload, that of the bundle are valid.
         skip_until_end(&mut self.reader.cursor, tags::PAYLOAD)?;
@@ -552,8 +514,8 @@ impl<B: OpenedBundle> PayloadReader<'_, B> {
         target.finalize()?;
         self.reader.mid_payload = false;
         Ok(DecodedPayloadInfo {
-            hash: payload_hash,
-            size: bytes_written,
+            hash: verified.hash(),
+            size: verified.size(),
             block_index: Some(block_index),
         })
     }
@@ -572,48 +534,27 @@ pub struct DecodedPayloadInfo {
     pub block_index: Option<crate::block_encoding::block_index::BlockIndex>,
 }
 
-/// Verified block of a block-encoded payload, passed to [`PayloadTarget::write_block`].
-#[derive(Debug, Clone, Copy)]
-pub struct VerifiedBlock<'block> {
-    /// Decoded block hash, computed with the payload's block hash algorithm.
-    pub hash: &'block [u8],
-    /// Decoded block bytes.
-    pub data: &'block [u8],
-    /// Compressed bytes of the block as transferred in the bundle.
-    ///
-    /// Absent for uncompressed payloads and for blocks resolved locally.
-    pub compressed: Option<CompressedBlock<'block>>,
-}
-
-/// Compressed bytes of a block as transferred in a bundle.
-#[derive(Debug, Clone, Copy)]
-pub struct CompressedBlock<'block> {
-    /// Compression format of the bytes.
-    pub format: CompressionFormat,
-    /// Compressed bytes, decoding to the block's data.
-    pub bytes: &'block [u8],
-}
-
-/// Ordered output for decoded payload blocks and optional reads for deduplication.
+/// Ordered output for verified payload blocks and optional reads for deduplication.
+///
+/// Targets receive only [`VerifiedBlock`]s, which the trusted core creates once a block
+/// has the hash that the bundle declares for it. The trust marker `T` is
+/// [`Authentic`](rugix_bundle_core::Authentic) for installers and
+/// [`Inspected`](rugix_bundle_core::Inspected) for inspection tools.
 ///
 /// Targets that support deduplication must read previously written bytes at offsets
 /// relative to the beginning of the decoded payload. The file implementation uses
 /// file offset zero as that beginning.
-pub trait PayloadTarget: Sized {
-    /// Write every byte in the supplied block before returning success.
-    fn write(&mut self, bytes: &[u8]) -> BundleResult<()>;
-
-    /// Write one verified block of a block-encoded payload.
+pub trait PayloadTarget<T>: Sized {
+    /// Write one verified block.
     ///
-    /// Targets that keep blocks compressed can reuse the block's compressed bundle
-    /// bytes. The default implementation writes the decoded bytes.
-    fn write_block(&mut self, block: &VerifiedBlock<'_>) -> BundleResult<()> {
-        self.write(block.data)
-    }
+    /// Targets that keep blocks compressed can reuse the block's compressed bytes, which
+    /// the core decompressed to the verified data.
+    fn write_block(&mut self, block: &VerifiedBlock<'_, T>) -> BundleResult<()>;
 
     /// Replace `buffer` with exactly `size` previously written bytes at `offset`.
     ///
-    /// The default implementation rejects deduplicated payloads.
+    /// The bytes are verified again before they are used. The default implementation
+    /// rejects deduplicated payloads.
     #[expect(unused_variables)]
     fn read_block(
         &mut self,
@@ -630,9 +571,10 @@ pub trait PayloadTarget: Sized {
     }
 }
 
-impl PayloadTarget for File {
-    fn write(&mut self, bytes: &[u8]) -> BundleResult<()> {
-        self.write_all(bytes).whatever("unable to write to target")
+impl<T> PayloadTarget<T> for File {
+    fn write_block(&mut self, block: &VerifiedBlock<'_, T>) -> BundleResult<()> {
+        self.write_all(block.data())
+            .whatever("unable to write to target")
     }
 
     fn read_block(
@@ -830,53 +772,6 @@ pub(crate) fn expect_atom_head(source: &mut dyn StlvRead) -> BundleResult<AtomHe
         .and_then(|head| head.ok_or_else(|| whatever!("unexpected end of bundle, expected atom")))
 }
 
-fn validate_block_metadata_lengths(
-    block_hash_bytes: usize,
-    hash_size: usize,
-    block_size_bytes: Option<usize>,
-) -> BundleResult<()> {
-    if !block_hash_bytes.is_multiple_of(hash_size) {
-        bail!("block-hash metadata length is not a multiple of the hash size");
-    }
-    if block_size_bytes.is_some_and(|length| !length.is_multiple_of(4)) {
-        bail!("block-size metadata length is not a multiple of four");
-    }
-    Ok(())
-}
-
-fn uncompress_bytes(format: CompressionFormat, bytes: &[u8]) -> BundleResult<Vec<u8>> {
-    uncompress_bytes_with_limit(format, bytes, PAYLOAD_HEADER_SIZE_LIMIT.get() as usize)
-}
-
-/// Size of an encoded block, checked against the payload's block size `limit` before
-/// allocation.
-fn encoded_block_size(range: &std::ops::Range<u64>, limit: NumBytes) -> BundleResult<usize> {
-    let size = range.end - range.start;
-    if size > limit.get() {
-        return Err(BundleError::Limit.report(format!(
-            "encoded block of {size} bytes exceeds the {limit} limit"
-        )));
-    }
-    usize::try_from(size).whatever("encoded block does not fit into memory")
-}
-
-/// Decompress a block, checking its size against the payload's block size `limit`.
-fn uncompress_block(
-    format: CompressionFormat,
-    bytes: &[u8],
-    limit: NumBytes,
-) -> BundleResult<Vec<u8>> {
-    uncompress_bytes_with_limit(format, bytes, limit.get() as usize)
-}
-
-fn uncompress_bytes_with_limit(
-    format: CompressionFormat,
-    bytes: &[u8],
-    limit: usize,
-) -> BundleResult<Vec<u8>> {
-    compression::decompress(format, bytes, limit).whatever("unable to decompress bundle data")
-}
-
 #[cfg(test)]
 mod tests {
     use byte_calc::NumBytes;
@@ -892,11 +787,7 @@ mod tests {
 
     use super::BundleReader;
     use super::BundleSource;
-    use super::CompressionFormat;
     use super::read_into_vec;
-    use super::uncompress_bytes;
-    use super::uncompress_bytes_with_limit;
-    use super::validate_block_metadata_lengths;
 
     fn stream(bytes: &[u8]) -> BundleSource {
         BundleSource::StreamSource(Box::new(std::io::Cursor::new(bytes.to_vec())))
@@ -1089,18 +980,6 @@ mod tests {
         assert!(reader.next_payload().is_err());
     }
 
-    #[test]
-    fn malformed_compressed_metadata_returns_an_error() {
-        assert!(uncompress_bytes(CompressionFormat::Xz, b"not xz").is_err());
-    }
-
-    #[test]
-    fn block_metadata_lengths_must_be_exact() {
-        assert!(validate_block_metadata_lengths(64, 32, Some(8)).is_ok());
-        assert!(validate_block_metadata_lengths(63, 32, Some(8)).is_err());
-        assert!(validate_block_metadata_lengths(64, 32, Some(7)).is_err());
-    }
-
     /// Verifies that a payload without a block encoding is rejected before any of its
     /// bytes can be decoded.
     #[test]
@@ -1195,12 +1074,6 @@ mod tests {
                 .map(BundleReader::inspect)
                 .is_err()
         );
-    }
-
-    #[test]
-    fn decompressed_metadata_has_a_hard_size_limit() {
-        let compressed = crate::compression::compress(1, &[0; 128]).unwrap();
-        assert!(uncompress_bytes_with_limit(CompressionFormat::Xz, &compressed, 64).is_err());
     }
 
     #[test]
