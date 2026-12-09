@@ -223,7 +223,12 @@ impl AppManager {
         target: AppDeployment,
         admitted: AppChangeAdmitted<'_, ActivationLock>,
     ) -> AppsResult<()> {
-        require_admitted(lock, &admitted, AppChange::Activate(target.generation))?;
+        require_admitted(
+            self,
+            lock,
+            &admitted,
+            AppChange::Activate(target.generation),
+        )?;
         let app_name = lock.app();
         let gen_dir = self.generation_dir_unchecked(app_name, target.generation);
         if !Self::is_complete(&gen_dir) {
@@ -281,7 +286,7 @@ impl AppManager {
         lock: &AppLock,
         admitted: AppChangeAdmitted<'_, ActivationLock>,
     ) -> AppsResult<()> {
-        require_admitted(lock, &admitted, AppChange::Deactivate)?;
+        require_admitted(self, lock, &admitted, AppChange::Deactivate)?;
         self.deactivate_current(lock)
     }
 
@@ -734,7 +739,12 @@ impl AppManager {
             reportify::bail!("no current generation to rollback from");
         };
         let previous = self.rollback_target_deployment(app_name)?;
-        require_admitted(lock, &admitted, AppChange::Activate(previous.generation))?;
+        require_admitted(
+            self,
+            lock,
+            &admitted,
+            AppChange::Activate(previous.generation),
+        )?;
         self.resolve_configuration(app_name, previous)?;
         info!(
             app = app_name,
@@ -746,12 +756,16 @@ impl AppManager {
     }
 }
 
-/// Check that `admitted` covers `change` of the app that `lock` protects.
+/// Check that `admitted` covers `change` of the app that `lock` protects in `manager`.
 pub(super) fn require_admitted(
+    manager: &AppManager,
     lock: &AppLock,
     admitted: &AppChangeAdmitted<'_, ActivationLock>,
     change: AppChange,
 ) -> AppsResult<()> {
+    if !admitted.guard().protects(manager) {
+        reportify::bail!("the change was admitted for the apps of another app manager");
+    }
     if admitted.app() != lock.app() || admitted.change() != change {
         reportify::bail!(
             "the admitted change of app {:?} does not cover {change:?} of app {:?}",

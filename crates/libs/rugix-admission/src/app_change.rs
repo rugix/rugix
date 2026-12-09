@@ -1,7 +1,5 @@
 //! Admission of changes to the active generation of an app.
 
-use std::marker::PhantomData;
-
 use reportify::bail;
 
 use crate::AdmissionResult;
@@ -62,7 +60,7 @@ impl<S> GenerationComponents<S> {
 /// ```
 #[derive(Debug)]
 pub struct Locked<'guard, G, S> {
-    guard: PhantomData<&'guard mut G>,
+    guard: &'guard mut G,
     installed: Option<Installed<S>>,
 }
 
@@ -71,18 +69,18 @@ impl<'guard, G, S> Locked<'guard, G, S> {
     ///
     /// Rugix Ctrl creates this value only in its loader of installed components, which
     /// Clippy's `disallowed-methods` lint enforces.
-    pub fn loaded(_guard: &'guard mut G, inventory: Inventory<S>) -> Self {
+    pub fn loaded(guard: &'guard mut G, inventory: Inventory<S>) -> Self {
         Self {
-            guard: PhantomData,
+            guard,
             installed: Some(Installed { inventory }),
         }
     }
 
     /// Hold `guard` without the installed components, for changes whose check an
     /// override skips.
-    pub fn without_components(_guard: &'guard mut G) -> Self {
+    pub fn without_components(guard: &'guard mut G) -> Self {
         Self {
-            guard: PhantomData,
+            guard,
             installed: None,
         }
     }
@@ -101,17 +99,23 @@ impl<'guard, G, S> Locked<'guard, G, S> {
 /// ```compile_fail,E0451
 /// use rugix_admission::{AppChange, AppChangeAdmitted};
 /// fn forge<'guard>() -> AppChangeAdmitted<'guard, ()> {
-///     AppChangeAdmitted { guard: Default::default(), app: "app".to_owned(), change: AppChange::Deactivate }
+///     AppChangeAdmitted { guard: todo!(), app: "app".to_owned(), change: AppChange::Deactivate }
 /// }
 /// ```
 #[derive(Debug)]
 pub struct AppChangeAdmitted<'guard, G> {
-    guard: PhantomData<&'guard mut G>,
+    guard: &'guard mut G,
     app: String,
     change: AppChange,
 }
 
 impl<G> AppChangeAdmitted<'_, G> {
+    /// The lock under which the change was admitted, so that its holder can check that
+    /// the lock protects the state it changes.
+    pub fn guard(&self) -> &G {
+        self.guard
+    }
+
     /// The app whose change was admitted.
     pub fn app(&self) -> &str {
         &self.app
@@ -140,15 +144,16 @@ pub fn admit_app_change<'guard, G, S: ComponentSource>(
     generation: Option<GenerationComponents<S>>,
     skip: Option<&AdmissionOverride>,
 ) -> AdmissionResult<AppChangeDecision<'guard, G, S>> {
+    let Locked { guard, installed } = locked;
     let admitted = AppChangeAdmitted {
-        guard: PhantomData,
+        guard,
         app: app.to_owned(),
         change,
     };
     if skip.is_some() {
         return Ok(Ok(admitted));
     }
-    let Some(installed) = &locked.installed else {
+    let Some(installed) = &installed else {
         bail!("the decision needs the installed components");
     };
     let candidate = match (change, generation) {

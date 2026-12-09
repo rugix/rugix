@@ -1531,3 +1531,26 @@ fn mismatched_app_change_proofs_are_refused() {
     drop(activation);
     assert_eq!(state(), before);
 }
+
+/// Verifies that a proof admitted under one app manager's activation lock does not
+/// change the apps of another app manager.
+#[test]
+fn app_change_proofs_are_bound_to_their_app_manager() {
+    let (first_dir, second_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (first, second) = (test_manager(&first_dir), test_manager(&second_dir));
+    setup_generation(&second, "example", 1, "#!/bin/sh\nexit 0\n");
+    let first_lock = first.lock_app("example").unwrap();
+    let second_lock = second.lock_app("example").unwrap();
+    let target = second.prepare_configuration(&second_lock, 1, None).unwrap();
+    let mut activation = first.lock_activation(&first_lock).unwrap();
+    let admitted = app_change_for_tests(&mut activation, "example", AppChange::Activate(1));
+    assert!(
+        second
+            .activate_deployment(&second_lock, target, admitted)
+            .is_err()
+    );
+    assert!(matches!(
+        second.read_state("example").unwrap(),
+        AppState::Inactive
+    ));
+}

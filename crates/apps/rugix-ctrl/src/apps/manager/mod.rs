@@ -52,7 +52,16 @@ pub struct AppLock {
 /// the activation, deactivation, rollback, or removal, so that a concurrent change of
 /// another app cannot invalidate the check. Released when this guard is dropped.
 pub struct ActivationLock {
+    /// Directory of the apps whose activations the lock protects.
+    apps_dir: PathBuf,
     _flock: nix::fcntl::Flock<fs::File>,
+}
+
+impl ActivationLock {
+    /// Whether the lock protects the activations of `manager`'s apps.
+    pub(crate) fn protects(&self, manager: &AppManager) -> bool {
+        self.apps_dir == manager.apps_dir
+    }
 }
 
 impl AppLock {
@@ -236,7 +245,10 @@ impl AppManager {
         let flock = nix::fcntl::Flock::lock(file, nix::fcntl::FlockArg::LockExclusive)
             .map_err(|(_file, errno)| errno)
             .whatever("unable to acquire activation lock")?;
-        Ok(ActivationLock { _flock: flock })
+        Ok(ActivationLock {
+            apps_dir: self.apps_dir.clone(),
+            _flock: flock,
+        })
     }
 
     /// Acquire an exclusive advisory lock for the given app.

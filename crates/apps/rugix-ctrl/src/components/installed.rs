@@ -61,6 +61,9 @@ pub(crate) fn load_installed_locked<'guard>(
     apps: &AppManager,
     activation: &'guard mut ActivationLock,
 ) -> CtrlResult<Locked<'guard, ActivationLock, ComponentLocation>> {
+    if !activation.protects(apps) {
+        reportify::bail!("the activation lock does not protect the apps it loads");
+    }
     Ok(Locked::loaded(
         activation,
         InstalledComponents::load(apps)?.inventory(),
