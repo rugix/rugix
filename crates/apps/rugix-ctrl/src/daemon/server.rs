@@ -727,7 +727,6 @@ mod tests {
     use std::io::Write;
     use std::net::Shutdown;
     use std::os::unix::net::UnixStream;
-    use std::path::PathBuf;
     use std::sync::Arc;
     use std::time::Duration;
     use std::time::Instant;
@@ -829,16 +828,7 @@ mod tests {
     #[test]
     fn typed_query_round_trips_through_daemon_dispatch_and_local_execution() {
         let (mut client, server) = UnixStream::pair().unwrap();
-        let settings = DaemonSettings {
-            socket_path: PathBuf::from("/tmp/rugix-test.sock"),
-            socket_group: None,
-            max_control_frame_size: 1024 * 1024,
-            verification_timeout: Duration::from_secs(1800),
-            stream_idle_timeout: Duration::from_secs(300),
-            max_http_retry_timeout: Duration::from_secs(3600),
-            dangerously_insecure: false,
-            features: DaemonFeatureSettings::default(),
-        };
+        let settings = DaemonSettings::for_tests(false, DaemonFeatureSettings::default());
         let policy = RequestPolicy::new(&settings);
         let device = crate::trust::DeviceConfiguration::for_tests(Config::default());
 

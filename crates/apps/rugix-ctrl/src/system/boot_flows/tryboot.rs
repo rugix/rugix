@@ -1,6 +1,7 @@
 //! The `rpi-tryboot` boot flow, which uses the Raspberry Pi firmware's tryboot mechanism.
 
 use super::BootSelection;
+use rugix_authorization::SystemCommit;
 use std::io;
 
 use reportify::ResultExt;
@@ -99,7 +100,7 @@ impl BootFlow for RpiTryboot {
         )
     }
 
-    fn commit(&self, active: &BootGroup) -> BootFlowResult<()> {
+    fn commit(&self, active: &BootGroup, _permit: &SystemCommit) -> BootFlowResult<()> {
         let config_partition = self.inner.require_config_partition()?;
         let autoboot = match self.inner.side(active)? {
             Side::A => AUTOBOOT_A,

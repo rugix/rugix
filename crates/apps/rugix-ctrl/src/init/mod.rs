@@ -56,6 +56,7 @@ use crate::state::load_state_config;
 use crate::system::System;
 use crate::system::boot_flows::BootFlowCapabilities;
 use crate::system::boot_flows::BootSelection;
+use crate::system::boot_flows::RebootReason;
 use crate::system::config::load_system_config;
 use crate::system::data_partition::DriverContext;
 use crate::system::data_partition::resolve_driver;
@@ -89,7 +90,10 @@ pub fn main() -> CtrlResult<()> {
         // Returning makes the kernel panic, which reboots only with `panic=` on the
         // kernel command line. Rebooting explicitly rolls a failed trial back.
         info!("rebooting, so that the bootloader can roll back");
-        crate::system::process::reboot()?;
+        let permit = boot_operator()
+            .grant_system_reboot()
+            .whatever("reboot after failure not permitted")?;
+        crate::system::process::reboot(RebootReason::operator(&permit))?;
     }
     Ok(())
 }
@@ -949,7 +953,7 @@ fn check_deferred_spare_reboot(system: &System) -> CtrlResult<()> {
             .set_try_next(target, BootSelection::operator(&permit))
             .whatever("unable to set deferred reboot target")?;
         clear_flag(DEFERRED_SPARE_REBOOT_FLAG)?;
-        system.reboot()?;
+        system.reboot(RebootReason::operator(&permit))?;
     }
     Ok(())
 }

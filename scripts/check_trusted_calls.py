@@ -43,7 +43,7 @@ AUDITED = (
     "crates/libs/rugix-authorization/src/lib.rs",
     "crates/apps/rugix-ctrl/src/trust.rs",
     "crates/apps/rugix-ctrl/src/components/installed.rs",
-    "crates/apps/rugix-ctrl/src/daemon/policy.rs",
+    "crates/apps/rugix-ctrl/src/daemon/config.rs",
     "crates/apps/rugix-ctrl/src/cli/exec.rs",
     "crates/apps/rugix-ctrl/src/init/mod.rs",
 )

@@ -119,7 +119,10 @@ impl Authority {
             if request.sets_app_configuration {
                 require_app_lifecycle(policy)?;
             }
-            if request.explicit_reboot {
+            if matches!(
+                request.reboot,
+                Some(InstallReboot::Yes | InstallReboot::Deferred)
+            ) {
                 require_feature(
                     policy.features.system_reboot,
                     "system-reboot",
@@ -142,6 +145,8 @@ impl Authority {
             admission_override: request
                 .skip_compatibility_check
                 .then(AdmissionOverride::skip_compatibility_check),
+            reboot: request.reboot,
+            sets_app_configuration: request.sets_app_configuration,
         })
     }
 
@@ -223,6 +228,19 @@ fn require_feature(enabled: bool, feature: &str, operation: &str) -> Authorizati
     Ok(())
 }
 
+/// What an installation requests after the update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallReboot {
+    /// Leave the boot selection unchanged.
+    No,
+    /// Select the installed boot group for the next boot without rebooting.
+    Set,
+    /// Select the installed boot group and reboot.
+    Yes,
+    /// Select the installed boot group at the next boot.
+    Deferred,
+}
+
 /// Security-relevant parts of an installation request.
 #[derive(Debug, Clone, Default)]
 pub struct InstallRequest<'request> {
@@ -234,8 +252,8 @@ pub struct InstallRequest<'request> {
     pub skip_verification: bool,
     /// Whether to skip the compatibility check.
     pub skip_compatibility_check: bool,
-    /// Whether the request explicitly reboots after the update.
-    pub explicit_reboot: bool,
+    /// What the request explicitly asks for after the update, if anything.
+    pub reboot: Option<InstallReboot>,
     /// Whether the request sets the configuration of the installed app.
     pub sets_app_configuration: bool,
 }
@@ -249,6 +267,8 @@ pub struct InstallRequest<'request> {
 ///     rugix_authorization::AuthorizedInstall {
 ///         overrides: rugix_bundle_core::Overrides::none(),
 ///         admission_override: None,
+///         reboot: None,
+///         sets_app_configuration: false,
 ///     }
 /// }
 /// ```
@@ -256,6 +276,8 @@ pub struct InstallRequest<'request> {
 pub struct AuthorizedInstall {
     overrides: Overrides,
     admission_override: Option<AdmissionOverride>,
+    reboot: Option<InstallReboot>,
+    sets_app_configuration: bool,
 }
 
 impl AuthorizedInstall {
@@ -267,6 +289,16 @@ impl AuthorizedInstall {
     /// Override of the compatibility check, if the installation skips it.
     pub fn admission_override(&self) -> Option<&AdmissionOverride> {
         self.admission_override.as_ref()
+    }
+
+    /// What the installation may do after the update, unless it does the default.
+    pub fn reboot(&self) -> Option<InstallReboot> {
+        self.reboot
+    }
+
+    /// Whether the installation may set the configuration of the installed app.
+    pub fn sets_app_configuration(&self) -> bool {
+        self.sets_app_configuration
     }
 }
 

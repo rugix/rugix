@@ -6,6 +6,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use reportify::ResultExt;
+use rugix_authorization::AppLifecycle;
 use tracing::info;
 use tracing::warn;
 
@@ -64,8 +65,13 @@ impl AppManager {
         self.write_configuration_state(app_name, &state)
     }
 
-    /// Return the effective application configuration.
-    pub fn read_configuration(&self, app_name: &str) -> AppsResult<Option<AppConfiguration>> {
+    /// Return the effective application configuration, given the requester's `lifecycle`
+    /// permit.
+    pub fn read_configuration(
+        &self,
+        app_name: &str,
+        _lifecycle: &AppLifecycle,
+    ) -> AppsResult<Option<AppConfiguration>> {
         validate_app_name(app_name)?;
         let generation = self.configuration_generation(app_name)?;
         let manifest = manifest::load(&generation)?;
@@ -85,9 +91,15 @@ impl AppManager {
         configuration::load_schema(&generation, &manifest)
     }
 
-    /// Store and apply a new device-specific JSON configuration revision.
-    #[tracing::instrument(level = "info", skip(self, lock, value), fields(app = lock.app()))]
-    pub fn set_configuration(&self, lock: &AppLock, value: &AppConfiguration) -> AppsResult<u64> {
+    /// Store and apply a new device-specific JSON configuration revision, given the
+    /// requester's `lifecycle` permit.
+    #[tracing::instrument(level = "info", skip_all, fields(app = lock.app()))]
+    pub fn set_configuration(
+        &self,
+        lock: &AppLock,
+        value: &AppConfiguration,
+        _lifecycle: &AppLifecycle,
+    ) -> AppsResult<u64> {
         let app_name = lock.app();
         let active = match self.read_state(app_name)? {
             AppState::Inactive => None,

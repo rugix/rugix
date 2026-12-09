@@ -26,6 +26,7 @@ Within the environment files, there are three variables:
 */
 
 use super::BootSelection;
+use rugix_authorization::SystemCommit;
 use std::path::Path;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -390,7 +391,7 @@ impl BootFlow for MenderGrub {
         )
     }
 
-    fn commit(&self, active: &BootGroup) -> BootFlowResult<()> {
+    fn commit(&self, active: &BootGroup, _permit: &SystemCommit) -> BootFlowResult<()> {
         self.save(active, false)
     }
 }
@@ -431,7 +432,7 @@ impl BootFlow for MenderUboot {
         )
     }
 
-    fn commit(&self, active: &BootGroup) -> BootFlowResult<()> {
+    fn commit(&self, active: &BootGroup, _permit: &SystemCommit) -> BootFlowResult<()> {
         set_vars(
             &self
                 .inner

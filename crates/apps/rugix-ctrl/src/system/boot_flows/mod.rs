@@ -8,6 +8,9 @@ use custom::CustomBootFlow;
 use reportify::Report;
 use reportify::ResultExt;
 use reportify::bail;
+use rugix_admission::Scope;
+use rugix_authorization::FactoryReset;
+use rugix_authorization::SystemCommit;
 use rugix_authorization::SystemReboot;
 use rugix_bundle_core::VerifiedBundle;
 
@@ -54,10 +57,15 @@ pub struct BootSelection<'a> {
 
 impl<'a> BootSelection<'a> {
     /// The group was installed from `bundle`.
-    pub fn installed(_bundle: &'a VerifiedBundle) -> Self {
-        Self {
-            _evidence: PhantomData,
+    ///
+    /// Fails for app bundles, which do not install boot groups.
+    pub fn installed(bundle: &'a VerifiedBundle) -> BootFlowResult<Self> {
+        if matches!(bundle.scope(), Scope::App(_)) {
+            bail!("app bundles do not select boot groups");
         }
+        Ok(Self {
+            _evidence: PhantomData,
+        })
     }
 
     /// An operator with `permit` selects the group.
@@ -68,10 +76,49 @@ impl<'a> BootSelection<'a> {
     }
 
     /// A boot flow selects its default group again to cancel a trial.
+    ///
+    /// Only for cancelling a trial: the selected group must be the default group.
     fn restore_default() -> Self {
         Self {
             _evidence: PhantomData,
         }
+    }
+}
+
+/// Why the system may reboot.
+///
+/// Its constructors take the evidence: an operator's permit, a factory reset permit, or
+/// a system or incremental bundle that was installed.
+#[derive(Debug, Clone, Copy)]
+pub struct RebootReason<'a> {
+    _evidence: PhantomData<&'a ()>,
+}
+
+impl<'a> RebootReason<'a> {
+    /// An operator with `permit` reboots the system.
+    pub fn operator(_permit: &'a SystemReboot) -> Self {
+        Self {
+            _evidence: PhantomData,
+        }
+    }
+
+    /// A factory reset with `permit` reboots to apply the reset.
+    pub fn factory_reset(_permit: &'a FactoryReset) -> Self {
+        Self {
+            _evidence: PhantomData,
+        }
+    }
+
+    /// The system reboots into the update installed from `bundle`.
+    ///
+    /// Fails for app bundles, which do not change the system.
+    pub fn installed(bundle: &'a VerifiedBundle) -> BootFlowResult<Self> {
+        if matches!(bundle.scope(), Scope::App(_)) {
+            bail!("app bundles do not reboot the system");
+        }
+        Ok(Self {
+            _evidence: PhantomData,
+        })
     }
 }
 
@@ -126,8 +173,8 @@ pub trait BootFlow: Debug + Send + Sync {
         Ok(())
     }
 
-    /// Make the active boot group the default.
-    fn commit(&self, active: &BootGroup) -> BootFlowResult<()>;
+    /// Make the active boot group the default, with an operator's `permit`.
+    fn commit(&self, active: &BootGroup, permit: &SystemCommit) -> BootFlowResult<()>;
 
     /// Called prior to installing an update to the given boot group.
     #[allow(unused_variables)]
@@ -159,8 +206,8 @@ pub trait BootFlow: Debug + Send + Sync {
     /// Reboot the system.
     ///
     /// The default implementation performs a software-level Linux reboot.
-    fn reboot(&self) -> BootFlowResult<()> {
-        crate::system::process::reboot().whatever("unable to reboot system")
+    fn reboot(&self, reason: RebootReason<'_>) -> BootFlowResult<()> {
+        crate::system::process::reboot(reason).whatever("unable to reboot system")
     }
 }
 
@@ -199,7 +246,7 @@ impl BootFlow for NoBootFlow {
         bail!("no boot flow is configured")
     }
 
-    fn commit(&self, _active: &BootGroup) -> BootFlowResult<()> {
+    fn commit(&self, _active: &BootGroup, _permit: &SystemCommit) -> BootFlowResult<()> {
         bail!("no boot flow is configured")
     }
 }

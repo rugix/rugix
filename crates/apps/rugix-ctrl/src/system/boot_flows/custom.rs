@@ -2,6 +2,8 @@
 //! the script must produce.
 
 use super::BootSelection;
+use super::RebootReason;
+use rugix_authorization::SystemCommit;
 use std::path::PathBuf;
 
 use reportify::ResultExt;
@@ -109,7 +111,7 @@ impl BootFlow for CustomBootFlow {
         )
     }
 
-    fn commit(&self, active: &BootGroup) -> BootFlowResult<()> {
+    fn commit(&self, active: &BootGroup, _permit: &SystemCommit) -> BootFlowResult<()> {
         self.run_on_group("commit", active)
     }
 
@@ -129,14 +131,14 @@ impl BootFlow for CustomBootFlow {
         self.run_on_group("mark_bad", group)
     }
 
-    fn reboot(&self) -> BootFlowResult<()> {
+    fn reboot(&self, reason: RebootReason<'_>) -> BootFlowResult<()> {
         // Fall back to the default reboot if the controller doesn't implement
         // `reboot`, mirroring the contract used by `get_active`.
         let output = read_str!([&self.controller, "reboot"])
             .whatever("error running `reboot` on custom boot flow")?;
         if output.trim().is_empty() {
             debug!("custom boot flow does not implement `reboot`; using default");
-            return crate::system::process::reboot().whatever("unable to reboot system");
+            return crate::system::process::reboot(reason).whatever("unable to reboot system");
         }
         serde_json::from_str::<OutputNone>(&output)
             .whatever("invalid output produced by custom boot flow")?;
@@ -237,7 +239,10 @@ esac
             .set_try_next(b, super::BootSelection::restore_default())
             .unwrap();
         assert_eq!(system_a.default_boot_group().unwrap(), *b);
-        system_a.commit().unwrap();
+        let root = crate::trust::root_operator_for_tests();
+        let commit = root.grant_system_commit().unwrap();
+        let reboot = root.grant_system_reboot().unwrap();
+        system_a.commit(&commit).unwrap();
         assert_eq!(system_a.default_boot_group().unwrap(), *a);
 
         let system_b = system("b", &controller);
@@ -246,7 +251,7 @@ esac
             .boot_flow()
             .set_try_next(b, super::BootSelection::restore_default())
             .unwrap();
-        system_b.commit().unwrap();
+        system_b.commit(&commit).unwrap();
         assert_eq!(system_b.default_boot_group().unwrap(), *b);
         system_b.boot_flow().pre_install(b).unwrap();
         system_b
@@ -259,7 +264,10 @@ esac
             .boot_flow()
             .mark_bad(a, system_b.active_boot_group())
             .unwrap();
-        system_b.boot_flow().reboot().unwrap();
+        system_b
+            .boot_flow()
+            .reboot(crate::system::boot_flows::RebootReason::operator(&reboot))
+            .unwrap();
 
         std::fs::write(&state, "missing").unwrap();
         assert!(system_b.default_boot_group().is_err());

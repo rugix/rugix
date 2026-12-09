@@ -15,6 +15,7 @@ use crate::error::CtrlResult;
 use crate::hooks::HooksLoader;
 use crate::state::create_state_runtime_directory;
 use crate::state::set_state_flag;
+use crate::system::boot_flows::RebootReason;
 use crate::system::process::reboot;
 
 /// Reset persistent system state and reboot.
@@ -44,7 +45,7 @@ impl Operation for FactoryReset {
 }
 
 fn factory_reset(
-    _permit: &rugix_authorization::FactoryReset,
+    permit: &rugix_authorization::FactoryReset,
     backup: bool,
     backup_name: Option<String>,
 ) -> CtrlResult<()> {
@@ -70,7 +71,7 @@ fn factory_reset(
     } else {
         set_state_flag("reset-state", None)?;
     }
-    reboot()
+    reboot(RebootReason::factory_reset(permit))
 }
 
 fn default_backup_name() -> String {

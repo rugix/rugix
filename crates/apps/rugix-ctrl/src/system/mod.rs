@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use boot_flows::BootFlow;
 use boot_flows::BootFlowContext;
+use boot_flows::RebootReason;
 use boot_groups::BootGroup;
 use boot_groups::boot_groups_from_config;
 use config::load_system_config;
@@ -17,6 +18,7 @@ use reportify::Report;
 use reportify::ResultExt;
 use root::SystemRoot;
 use root::find_system_device;
+use rugix_authorization::SystemCommit;
 use rugix_disk::blkdev::BlockDevice;
 use slots::Slot;
 use slots::SlotKind;
@@ -207,17 +209,19 @@ impl System {
         self.boot_flow.is_configured()
     }
 
-    /// Make the active boot group the default.
-    pub fn commit(&self) -> CtrlResult<()> {
+    /// Make the active boot group the default, with an operator's `permit`.
+    pub fn commit(&self, permit: &SystemCommit) -> CtrlResult<()> {
         let active = self.require_active_boot_group()?;
         self.boot_flow
-            .commit(active)
+            .commit(active, permit)
             .whatever("unable to commit to active boot group")
     }
 
-    /// Reboot the system via the configured boot flow.
-    pub fn reboot(&self) -> CtrlResult<()> {
-        self.boot_flow.reboot().whatever("unable to reboot system")
+    /// Reboot the system via the configured boot flow for `reason`.
+    pub fn reboot(&self, reason: RebootReason<'_>) -> CtrlResult<()> {
+        self.boot_flow
+            .reboot(reason)
+            .whatever("unable to reboot system")
     }
 }
 

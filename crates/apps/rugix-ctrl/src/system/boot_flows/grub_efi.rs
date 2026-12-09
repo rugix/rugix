@@ -1,6 +1,7 @@
 //! The `grub` boot flow for EFI systems booting with GRUB.
 
 use super::BootSelection;
+use rugix_authorization::SystemCommit;
 use std::collections::HashMap;
 
 use reportify::Report;
@@ -66,7 +67,7 @@ impl BootFlow for GrubEfi {
         )
     }
 
-    fn commit(&self, active: &BootGroup) -> BootFlowResult<()> {
+    fn commit(&self, active: &BootGroup, _permit: &SystemCommit) -> BootFlowResult<()> {
         let mut envblk = HashMap::new();
         envblk.insert(
             RUGIX_BOOTPART.to_owned(),

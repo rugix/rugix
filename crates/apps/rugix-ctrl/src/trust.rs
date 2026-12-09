@@ -136,13 +136,27 @@ pub(crate) fn app_change_for_tests<'guard>(
     .unwrap_or_else(|_| unreachable!("skipped admission never rejects"))
 }
 
-/// Installation that root authorizes with `options`, in a test.
+/// Authority of root, in a test.
 #[cfg(test)]
 #[expect(clippy::disallowed_methods, reason = "tests act as the root operator")]
+pub(crate) fn root_operator_for_tests() -> rugix_authorization::Authority {
+    rugix_authorization::Authority::root_operator()
+}
+
+/// App lifecycle permit of root, in a test.
+#[cfg(test)]
+pub(crate) fn lifecycle_for_tests() -> rugix_authorization::AppLifecycle {
+    root_operator_for_tests()
+        .authorize_app_lifecycle(false)
+        .unwrap()
+}
+
+/// Installation that root authorizes with `options`, in a test.
+#[cfg(test)]
 pub(crate) fn authorized_for_tests(
     options: &crate::operations::install::BundleInstallOptions,
 ) -> rugix_authorization::AuthorizedInstall {
-    rugix_authorization::Authority::root_operator()
+    root_operator_for_tests()
         .authorize_install(&crate::operations::install::install_request(
             options,
             &crate::operations::install::InstallTarget::Apps,

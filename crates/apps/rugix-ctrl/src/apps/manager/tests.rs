@@ -22,6 +22,7 @@ use crate::schema::apps::AppStateError;
 use crate::schema::apps::AppStateSwitching;
 use crate::schema::apps::AppsConfig;
 use crate::trust::app_change_for_tests;
+use crate::trust::lifecycle_for_tests;
 
 fn setup_generation(manager: &AppManager, app: &str, generation: u64, script: &str) {
     let dir = manager.generation_dir(app, generation).unwrap();
@@ -234,8 +235,8 @@ fi
     let current = manager.app_dir("example").join("current");
     for generation in 1..=2 {
         activate(&manager, &lock, generation).unwrap();
-        manager.stop_app(&lock).unwrap();
-        manager.start_app(&lock).unwrap();
+        manager.stop_app(&lock, &lifecycle_for_tests()).unwrap();
+        manager.start_app(&lock, &lifecycle_for_tests()).unwrap();
         for collection in ["components", "health/nodes"] {
             assert_eq!(
                 std::fs::read_to_string(
@@ -535,7 +536,9 @@ fn interrupted_switch_is_recovered_to_the_requested_deployment() {
         })
     ));
     assert_eq!(
-        manager.read_configuration("example").unwrap(),
+        manager
+            .read_configuration("example", &lifecycle_for_tests())
+            .unwrap(),
         Some(crate::apps::configuration::parse(r#"{"revision":2}"#).unwrap())
     );
     assert_eq!(
@@ -671,7 +674,12 @@ fn inactive_configuration_is_used_during_the_next_activation() {
     let lock = manager.lock_app("example").unwrap();
     let configuration = crate::apps::configuration::parse(r#"{"enabled":true}"#).unwrap();
 
-    assert_eq!(manager.set_configuration(&lock, &configuration).unwrap(), 1);
+    assert_eq!(
+        manager
+            .set_configuration(&lock, &configuration, &lifecycle_for_tests())
+            .unwrap(),
+        1
+    );
     assert!(matches!(
         manager.read_state("example").unwrap(),
         AppState::Inactive
@@ -748,7 +756,9 @@ fn activating_a_generation_with_a_stricter_schema_requires_a_matching_document()
         })
     ));
     assert_eq!(
-        manager.read_configuration("example").unwrap(),
+        manager
+            .read_configuration("example", &lifecycle_for_tests())
+            .unwrap(),
         Some(migrated)
     );
 }
@@ -821,16 +831,36 @@ fn setting_an_identical_configuration_reuses_its_revision() {
 
     activate(&manager, &lock, 1).unwrap();
     assert_eq!(count(), 1);
-    assert_eq!(manager.set_configuration(&lock, &first).unwrap(), 1);
+    assert_eq!(
+        manager
+            .set_configuration(&lock, &first, &lifecycle_for_tests())
+            .unwrap(),
+        1
+    );
     assert_eq!(count(), 2);
-    assert_eq!(manager.set_configuration(&lock, &first).unwrap(), 1);
+    assert_eq!(
+        manager
+            .set_configuration(&lock, &first, &lifecycle_for_tests())
+            .unwrap(),
+        1
+    );
     assert_eq!(count(), 2);
-    assert_eq!(manager.set_configuration(&lock, &second).unwrap(), 2);
+    assert_eq!(
+        manager
+            .set_configuration(&lock, &second, &lifecycle_for_tests())
+            .unwrap(),
+        2
+    );
     assert_eq!(count(), 3);
 
-    manager.gc(&lock, 1).unwrap();
+    manager.gc(&lock, 1, &lifecycle_for_tests()).unwrap();
     assert!(!manager.configuration_path("example", 1).exists());
-    assert_eq!(manager.set_configuration(&lock, &first).unwrap(), 3);
+    assert_eq!(
+        manager
+            .set_configuration(&lock, &first, &lifecycle_for_tests())
+            .unwrap(),
+        3
+    );
 }
 
 /// Verifies configuration changes cannot overwrite lifecycle recovery intent.
@@ -853,7 +883,11 @@ fn configuration_changes_require_a_stable_lifecycle_state() {
     let lock = manager.lock_app("example").unwrap();
     let configuration = crate::apps::configuration::parse("{}").unwrap();
 
-    assert!(manager.set_configuration(&lock, &configuration).is_err());
+    assert!(
+        manager
+            .set_configuration(&lock, &configuration, &lifecycle_for_tests())
+            .is_err()
+    );
     assert!(!manager.configurations_dir("example").exists());
 }
 
@@ -885,9 +919,18 @@ fn failed_configuration_application_restores_the_last_working_revision() {
     let lock = manager.lock_app("example").unwrap();
 
     let working = crate::apps::configuration::parse(r#"{"fail":false}"#).unwrap();
-    assert_eq!(manager.set_configuration(&lock, &working).unwrap(), 1);
+    assert_eq!(
+        manager
+            .set_configuration(&lock, &working, &lifecycle_for_tests())
+            .unwrap(),
+        1
+    );
     let failing = crate::apps::configuration::parse(r#"{"fail":true}"#).unwrap();
-    assert!(manager.set_configuration(&lock, &failing).is_err());
+    assert!(
+        manager
+            .set_configuration(&lock, &failing, &lifecycle_for_tests())
+            .is_err()
+    );
 
     assert!(matches!(
         manager.read_state("example").unwrap(),
@@ -897,11 +940,13 @@ fn failed_configuration_application_restores_the_last_working_revision() {
         })
     ));
     assert_eq!(
-        manager.read_configuration("example").unwrap(),
+        manager
+            .read_configuration("example", &lifecycle_for_tests())
+            .unwrap(),
         Some(working.clone())
     );
 
-    manager.gc(&lock, 1).unwrap();
+    manager.gc(&lock, 1, &lifecycle_for_tests()).unwrap();
     assert!(!manager.configuration_path("example", 2).exists());
 }
 
@@ -931,7 +976,10 @@ fn garbage_collection_preserves_current_and_recent_rollback_generation() {
         .unwrap();
 
     let lock = manager.lock_app("example").unwrap();
-    assert_eq!(manager.gc(&lock, 1).unwrap(), vec![1, 4]);
+    assert_eq!(
+        manager.gc(&lock, 1, &lifecycle_for_tests()).unwrap(),
+        vec![1, 4]
+    );
     assert!(manager.generation_dir("example", 2).unwrap().exists());
     assert!(manager.generation_dir("example", 3).unwrap().exists());
 }
@@ -984,7 +1032,10 @@ fn garbage_collection_keeps_staged_generations_until_superseded() {
         .unwrap();
 
     let lock = manager.lock_app("example").unwrap();
-    assert_eq!(manager.gc(&lock, 0).unwrap(), vec![1, 2, 5]);
+    assert_eq!(
+        manager.gc(&lock, 0, &lifecycle_for_tests()).unwrap(),
+        vec![1, 2, 5]
+    );
     assert!(manager.generation_dir("example", 4).unwrap().exists());
 
     manager
@@ -997,7 +1048,10 @@ fn garbage_collection_keeps_staged_generations_until_superseded() {
     manager
         .write_state("example", &AppState::Active(AppStateActive::new(4)))
         .unwrap();
-    assert_eq!(manager.gc(&lock, 0).unwrap(), vec![3]);
+    assert_eq!(
+        manager.gc(&lock, 0, &lifecycle_for_tests()).unwrap(),
+        vec![3]
+    );
 }
 
 /// Store a file for a generation without creating the generation.
@@ -1049,7 +1103,10 @@ fn garbage_collection_releases_stored_files_of_removed_generations() {
     }
 
     let lock = manager.lock_app("example").unwrap();
-    assert_eq!(manager.gc(&lock, 0).unwrap(), vec![1, 2]);
+    assert_eq!(
+        manager.gc(&lock, 0, &lifecycle_for_tests()).unwrap(),
+        vec![1, 2]
+    );
     let summary = manager.collect_store_garbage().unwrap();
     assert_eq!((summary.removed_refs, summary.removed_objects), (3, 3));
     let refs = manager
@@ -1123,13 +1180,16 @@ fn garbage_collection_preserves_only_configuration_revisions_needed_for_rollback
         .unwrap();
 
     let lock = manager.lock_app("example").unwrap();
-    manager.gc(&lock, 1).unwrap();
+    manager.gc(&lock, 1, &lifecycle_for_tests()).unwrap();
 
     assert!(manager.configuration_path("example", 1).exists());
     assert!(manager.configuration_path("example", 2).exists());
     assert!(!manager.configuration_path("example", 3).exists());
 
-    assert_eq!(manager.gc(&lock, 0).unwrap(), vec![1]);
+    assert_eq!(
+        manager.gc(&lock, 0, &lifecycle_for_tests()).unwrap(),
+        vec![1]
+    );
     assert!(!manager.configuration_path("example", 1).exists());
     assert!(manager.configuration_path("example", 2).exists());
 }
@@ -1181,7 +1241,10 @@ fn garbage_collection_preserves_recovery_deployments() {
         manager.write_state(app, &state).unwrap();
 
         let lock = manager.lock_app(app).unwrap();
-        assert_eq!(manager.gc(&lock, 0).unwrap(), vec![3]);
+        assert_eq!(
+            manager.gc(&lock, 0, &lifecycle_for_tests()).unwrap(),
+            vec![3]
+        );
         assert!(manager.generation_dir(app, 1).unwrap().exists());
         assert!(manager.generation_dir(app, 2).unwrap().exists());
         assert!(manager.configuration_path(app, 1).exists());
@@ -1345,7 +1408,10 @@ fn rollback_and_gc_follow_activation_history() {
     }
     // Generation 1 ran right before generation 3.
     assert_eq!(manager.rollback_target_generation("example").unwrap(), 1);
-    assert_eq!(manager.gc(&lock, 1).unwrap(), vec![2]);
+    assert_eq!(
+        manager.gc(&lock, 1, &lifecycle_for_tests()).unwrap(),
+        vec![2]
+    );
 }
 
 /// Verifies that activation does not replace a state that records deployments whose
@@ -1403,7 +1469,12 @@ fn gc_keeps_generations_with_unreadable_metadata() {
         .unwrap()
         .join(".rugix/generation.json");
     std::fs::write(&metadata, "not json").unwrap();
-    assert!(manager.gc(&lock, 0).unwrap().is_empty());
+    assert!(
+        manager
+            .gc(&lock, 0, &lifecycle_for_tests())
+            .unwrap()
+            .is_empty()
+    );
     assert!(metadata.exists());
 }
 
@@ -1440,7 +1511,10 @@ fn activations_without_sequence_keep_their_order() {
 
     activate(&manager, &lock, 4).unwrap();
     assert_eq!(manager.rollback_target_generation("example").unwrap(), 3);
-    assert_eq!(manager.gc(&lock, 2).unwrap(), vec![1]);
+    assert_eq!(
+        manager.gc(&lock, 2, &lifecycle_for_tests()).unwrap(),
+        vec![1]
+    );
 }
 
 /// Verifies that a generation with another orchestrator does not take over a workload

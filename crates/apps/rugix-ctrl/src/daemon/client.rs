@@ -175,16 +175,9 @@ mod tests {
         });
         // The writer stays open, so reading the input blocks until the test drops it.
         let (reader, writer) = std::io::pipe().unwrap();
-        let client = DaemonClient::new(DaemonSettings {
-            socket_path,
-            socket_group: None,
-            max_control_frame_size: 1024 * 1024,
-            verification_timeout: Duration::from_secs(1800),
-            stream_idle_timeout: Duration::from_secs(300),
-            max_http_retry_timeout: Duration::from_secs(3600),
-            dangerously_insecure: false,
-            features: DaemonFeatureSettings::default(),
-        });
+        let mut settings = DaemonSettings::for_tests(false, DaemonFeatureSettings::default());
+        settings.socket_path = socket_path;
+        let client = DaemonClient::new(settings);
         let (sender, receiver) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let result = client.execute(

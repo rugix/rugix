@@ -212,6 +212,9 @@ pub(crate) fn install_payloads(
     // workload. The generation is finalized first, so a rejected document leaves a
     // complete generation that `apps activate --config` can take over without
     // downloading the bundle again.
+    if options.app_configuration.is_some() && !authorized.sets_app_configuration() {
+        bail!("setting the app configuration is not permitted");
+    }
     let target = app_manager
         .prepare_configuration(&lock, generation, options.app_configuration.as_ref())
         .whatever("unable to prepare app configuration")?;

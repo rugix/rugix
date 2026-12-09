@@ -215,7 +215,7 @@ fn operation_event_as_cli_event(event: &BundleInstallEvent) -> Option<Event> {
     clippy::disallowed_methods,
     reason = "root invokes Rugix Ctrl directly and may request every operation"
 )]
-fn root_operator() -> Authority {
+pub(crate) fn root_operator() -> Authority {
     Authority::root_operator()
 }
 

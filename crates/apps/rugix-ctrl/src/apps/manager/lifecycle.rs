@@ -3,6 +3,7 @@
 use reportify::ResultExt;
 use rugix_admission::AppChange;
 use rugix_admission::AppChangeAdmitted;
+use rugix_authorization::AppLifecycle;
 use tracing::error;
 use tracing::info;
 use tracing::warn;
@@ -575,8 +576,8 @@ impl AppManager {
     ///
     /// The state transitions to `Starting` before the orchestrator is called and back to
     /// `Active` afterwards, ensuring crash recovery can replay the operation if it is
-    /// interrupted.
-    pub fn start_app(&self, lock: &AppLock) -> AppsResult<()> {
+    /// interrupted. Requires the requester's `lifecycle` permit.
+    pub fn start_app(&self, lock: &AppLock, _lifecycle: &AppLifecycle) -> AppsResult<()> {
         let app_name = lock.app();
         let AppState::Active(AppStateActive {
             generation,
@@ -609,8 +610,8 @@ impl AppManager {
     ///
     /// The state transitions to `Stopping` before the orchestrator is called and back to
     /// `Active` afterwards, ensuring crash recovery can replay the operation if it is
-    /// interrupted.
-    pub fn stop_app(&self, lock: &AppLock) -> AppsResult<()> {
+    /// interrupted. Requires the requester's `lifecycle` permit.
+    pub fn stop_app(&self, lock: &AppLock, _lifecycle: &AppLifecycle) -> AppsResult<()> {
         let app_name = lock.app();
         let AppState::Active(AppStateActive {
             generation,

@@ -226,6 +226,10 @@
 - A client whose streamed bundle the daemon rejected exits right away, even while its
   input stays open.
 
+- When the daemon's configuration does not permit a request, the error names the
+  refused operation first, such as `installation not permitted`, followed by the
+  setting in `/etc/rugix/daemon.toml` that enables it.
+
 - `/etc/rugix/daemon.toml` rejects a relative `socket-path` and a
   `max-control-frame-size` below 1024 bytes, so existing configurations with either
   no longer load. Clients only send requests to a daemon that runs as root or as

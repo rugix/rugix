@@ -5,8 +5,6 @@ use std::time::Duration;
 use reportify::ResultExt;
 use reportify::bail;
 use rugix_authorization::Authority;
-use rugix_authorization::DaemonPolicy;
-use rugix_authorization::Features;
 
 use super::config::DaemonSettings;
 use super::protocol::Request;
@@ -34,22 +32,9 @@ const MIN_HTTP_BACKOFF: Duration = Duration::from_secs(1);
 
 impl RequestPolicy {
     /// Policy of the daemon with `settings`.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the daemon configuration is the source of the daemon policy"
-    )]
     pub(crate) fn new(settings: &DaemonSettings) -> Self {
-        let features = Features {
-            system_reboot: settings.features.system_reboot,
-            factory_reset: settings.features.factory_reset,
-            system_commit: settings.features.system_commit,
-            app_lifecycle: settings.features.app_lifecycle,
-        };
         Self {
-            authority: Authority::daemon(DaemonPolicy::from_daemon_configuration(
-                settings.dangerously_insecure,
-                features,
-            )),
+            authority: settings.authority().clone(),
             max_http_retry_timeout: settings.max_http_retry_timeout,
         }
     }
@@ -148,7 +133,6 @@ fn authorize_app_lifecycle(
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroUsize;
-    use std::path::PathBuf;
     use std::time::Duration;
 
     use si_crypto_hashes::HashAlgorithm;
@@ -457,16 +441,7 @@ mod tests {
     }
 
     fn policy(dangerously_insecure: bool, features: DaemonFeatureSettings) -> RequestPolicy {
-        RequestPolicy::new(&DaemonSettings {
-            socket_path: PathBuf::from("/tmp/rugix-test.sock"),
-            socket_group: None,
-            max_control_frame_size: 1024,
-            verification_timeout: Duration::from_secs(1800),
-            stream_idle_timeout: Duration::from_secs(300),
-            max_http_retry_timeout: Duration::from_secs(3600),
-            dangerously_insecure,
-            features,
-        })
+        RequestPolicy::new(&DaemonSettings::for_tests(dangerously_insecure, features))
     }
 
     fn secure_options() -> BundleInstallOptions {

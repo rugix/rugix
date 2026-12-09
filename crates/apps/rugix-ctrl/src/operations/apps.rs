@@ -79,13 +79,13 @@ impl Operation for QueryAppConfiguration {
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
     ) -> CtrlResult<Self::Output> {
-        authorize_lifecycle(context, false)?;
+        let lifecycle = authorize_lifecycle(context, false)?;
         context.with_app_manager(|manager| {
             let _lock = manager
                 .lock_app(&self.name)
                 .whatever("unable to lock app")?;
             manager
-                .read_configuration(&self.name)
+                .read_configuration(&self.name, &lifecycle)
                 .whatever("unable to read app configuration")
         })
     }
@@ -138,13 +138,13 @@ impl Operation for SetAppConfiguration {
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
     ) -> CtrlResult<Self::Output> {
-        authorize_lifecycle(context, false)?;
+        let lifecycle = authorize_lifecycle(context, false)?;
         context.with_app_manager(|manager| {
             let lock = manager
                 .lock_app(&self.name)
                 .whatever("unable to lock app")?;
             let revision = manager
-                .set_configuration(&lock, &self.configuration)
+                .set_configuration(&lock, &self.configuration, &lifecycle)
                 .whatever("unable to set app configuration")?;
             Ok(AppConfigurationSetOutput::new(revision))
         })
@@ -186,10 +186,10 @@ impl Operation for QueryAppLogs {
         _input: Self::Input,
         events: &mut dyn EventSink<Self::Event>,
     ) -> CtrlResult<Self::Output> {
-        authorize_lifecycle(context, false)?;
+        let lifecycle = authorize_lifecycle(context, false)?;
         let records = context.with_app_manager(|manager| {
             manager
-                .read_logs(&self.name, &self.query)
+                .read_logs(&self.name, &self.query, &lifecycle)
                 .whatever("unable to read app logs")
         })?;
         for record in records {
@@ -273,8 +273,8 @@ impl Operation for StartApp {
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
     ) -> CtrlResult<Self::Output> {
-        authorize_lifecycle(context, false)?;
-        context.with_app_manager(|manager| start_app(manager, &self.name))
+        let lifecycle = authorize_lifecycle(context, false)?;
+        context.with_app_manager(|manager| start_app(manager, &self.name, &lifecycle))
     }
 }
 
@@ -295,8 +295,8 @@ impl Operation for StopApp {
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
     ) -> CtrlResult<Self::Output> {
-        authorize_lifecycle(context, false)?;
-        context.with_app_manager(|manager| stop_app(manager, &self.name))
+        let lifecycle = authorize_lifecycle(context, false)?;
+        context.with_app_manager(|manager| stop_app(manager, &self.name, &lifecycle))
     }
 }
 
@@ -364,8 +364,10 @@ impl Operation for GarbageCollectApps {
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
     ) -> CtrlResult<Self::Output> {
-        authorize_lifecycle(context, false)?;
-        context.with_app_manager(|manager| garbage_collect_apps(manager, self.name, self.keep))
+        let lifecycle = authorize_lifecycle(context, false)?;
+        context.with_app_manager(|manager| {
+            garbage_collect_apps(manager, self.name, self.keep, &lifecycle)
+        })
     }
 }
 
@@ -595,17 +597,17 @@ fn deactivate_app(
         .whatever("unable to deactivate app")
 }
 
-fn start_app(manager: &AppManager, app: &str) -> CtrlResult<()> {
+fn start_app(manager: &AppManager, app: &str, lifecycle: &AppLifecycle) -> CtrlResult<()> {
     let lock = manager.lock_app(app).whatever("unable to lock app")?;
     manager
-        .start_app(&lock)
+        .start_app(&lock, lifecycle)
         .whatever("unable to start app workload")
 }
 
-fn stop_app(manager: &AppManager, app: &str) -> CtrlResult<()> {
+fn stop_app(manager: &AppManager, app: &str, lifecycle: &AppLifecycle) -> CtrlResult<()> {
     let lock = manager.lock_app(app).whatever("unable to lock app")?;
     manager
-        .stop_app(&lock)
+        .stop_app(&lock, lifecycle)
         .whatever("unable to stop app workload")
 }
 
@@ -676,6 +678,7 @@ fn garbage_collect_apps(
     manager: &AppManager,
     app: Option<String>,
     keep: usize,
+    lifecycle: &AppLifecycle,
 ) -> CtrlResult<IndexMap<String, AppGcAppOutput>> {
     let app_names = match app {
         Some(name) => vec![name],
@@ -685,7 +688,7 @@ fn garbage_collect_apps(
     for name in &app_names {
         let lock = manager.lock_app(name).whatever("unable to lock app")?;
         let removed = manager
-            .gc(&lock, keep)
+            .gc(&lock, keep, lifecycle)
             .whatever("unable to garbage collect")?;
         results.insert(name.clone(), AppGcAppOutput::new(removed.into()));
     }

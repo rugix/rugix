@@ -3,6 +3,7 @@
 use super::BootSelection;
 use hashbrown::HashMap;
 use reportify::bail;
+use rugix_authorization::SystemCommit;
 use sidex::types::Str;
 
 use super::fwenv::load_vars;
@@ -176,7 +177,7 @@ impl BootFlow for RaucUboot {
         Ok(())
     }
 
-    fn commit(&self, active: &BootGroup) -> BootFlowResult<()> {
+    fn commit(&self, active: &BootGroup, _permit: &SystemCommit) -> BootFlowResult<()> {
         let rauc_name = self.inner.rauc_name(active)?;
         let boot_env = load_vars()?;
         let boot_order = boot_env_order(&boot_env)?;
@@ -254,7 +255,7 @@ impl BootFlow for RaucGrub {
         Ok(())
     }
 
-    fn commit(&self, active: &BootGroup) -> BootFlowResult<()> {
+    fn commit(&self, active: &BootGroup, _permit: &SystemCommit) -> BootFlowResult<()> {
         let rauc_name = self.inner.rauc_name(active)?;
         let boot_env = load_vars()?;
         let boot_order = boot_env_order(&boot_env)?;

@@ -9,6 +9,7 @@
 use rugix_authorization::Authority;
 use rugix_authorization::DaemonPolicy;
 use rugix_authorization::Features;
+use rugix_authorization::InstallReboot;
 use rugix_authorization::InstallRequest;
 use si_crypto_hashes::HashAlgorithm;
 
@@ -60,7 +61,7 @@ fn root_may_request_everything() {
     let authorized = root
         .authorize_install(&InstallRequest {
             skip_compatibility_check: true,
-            explicit_reboot: true,
+            reboot: Some(InstallReboot::Yes),
             sets_app_configuration: true,
             ..InstallRequest::default()
         })
@@ -106,9 +107,14 @@ fn daemon_operations_require_their_features() {
     assert!(none.grant_system_reboot().is_err());
     assert!(none.authorize_app_lifecycle(false).is_err());
     let rebooting = InstallRequest {
-        explicit_reboot: true,
+        reboot: Some(InstallReboot::Deferred),
         ..InstallRequest::default()
     };
+    let selecting = InstallRequest {
+        reboot: Some(InstallReboot::Set),
+        ..InstallRequest::default()
+    };
+    none.authorize_install(&selecting).unwrap();
     let configuring = InstallRequest {
         sets_app_configuration: true,
         ..InstallRequest::default()

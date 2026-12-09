@@ -5,6 +5,7 @@
 //! EFI variable writes performed by `bootctl`.
 
 use super::BootSelection;
+use rugix_authorization::SystemCommit;
 use std::path::Path;
 
 use reportify::ResultExt;
@@ -143,7 +144,7 @@ impl BootFlow for SystemdBootFlow {
         )
     }
 
-    fn commit(&self, active: &BootGroup) -> BootFlowResult<()> {
+    fn commit(&self, active: &BootGroup, _permit: &SystemCommit) -> BootFlowResult<()> {
         let entry_id = self.entry_id_for_group(active)?;
         run_bootctl("set-default", entry_id, |action, entry_id| {
             read_str!(["bootctl", action, entry_id])

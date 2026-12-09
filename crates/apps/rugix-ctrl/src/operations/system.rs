@@ -4,6 +4,7 @@ use rugix_authorization::SystemCommit;
 use rugix_authorization::SystemReboot;
 
 use crate::system::boot_flows::BootSelection;
+use crate::system::boot_flows::RebootReason;
 use reportify::ResultExt;
 use serde::Deserialize;
 use serde::Serialize;
@@ -118,7 +119,7 @@ fn check_components(apps: &AppManager) -> CtrlResult<ComponentsCheckOutput> {
     Ok(components.check_output())
 }
 
-fn commit_system(_permit: &SystemCommit) -> CtrlResult<()> {
+fn commit_system(permit: &SystemCommit) -> CtrlResult<()> {
     let system = System::initialize()?;
     if !system.needs_commit()? {
         info!("active boot group is already the default");
@@ -131,7 +132,7 @@ fn commit_system(_permit: &SystemCommit) -> CtrlResult<()> {
     hooks
         .run_hooks("pre-commit", Vars::new(), &Default::default())
         .whatever("unable to run `pre-commit` hooks")?;
-    system.commit()?;
+    system.commit(permit)?;
     hooks
         .run_hooks("post-commit", Vars::new(), &Default::default())
         .whatever("unable to run `post-commit` hooks")
@@ -147,5 +148,5 @@ fn reboot_system(permit: &SystemReboot, spare: bool) -> CtrlResult<()> {
             .set_try_next(spare, BootSelection::operator(permit))
             .whatever("unable to set next boot group")?;
     }
-    system.reboot()
+    system.reboot(RebootReason::operator(permit))
 }

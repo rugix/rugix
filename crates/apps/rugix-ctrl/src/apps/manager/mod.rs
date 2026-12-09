@@ -5,6 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use reportify::ResultExt;
+use rugix_authorization::AppLifecycle;
 use rugix_store::Store;
 use tracing::warn;
 
@@ -417,8 +418,14 @@ impl AppManager {
     ///
     /// The orchestrator of the current generation, or of the newest complete generation
     /// if there is no current one, determines where the logs are. Takes no lock, so that
-    /// reading logs never waits for a transition.
-    pub fn read_logs(&self, app_name: &str, query: &LogQuery) -> AppsResult<Vec<AppLogRecord>> {
+    /// reading logs never waits for a transition. Requires the requester's `lifecycle`
+    /// permit.
+    pub fn read_logs(
+        &self,
+        app_name: &str,
+        query: &LogQuery,
+        _lifecycle: &AppLifecycle,
+    ) -> AppsResult<Vec<AppLogRecord>> {
         validate_app_name(app_name)?;
         let deployment = self.current_or_newest_complete_deployment(app_name)?;
         let gen_dir = self.generation_dir_unchecked(app_name, deployment.generation);

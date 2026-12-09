@@ -8,6 +8,9 @@ use std::time::Duration;
 
 use reportify::ResultExt;
 use reportify::bail;
+use rugix_authorization::Authority;
+use rugix_authorization::DaemonPolicy;
+use rugix_authorization::Features;
 
 use crate::error::CtrlResult;
 use crate::http_source::DEFAULT_RETRY_TIMEOUT;
@@ -39,6 +42,8 @@ const MIN_MAX_HTTP_RETRY_TIMEOUT: u64 = DEFAULT_RETRY_TIMEOUT.as_secs();
 const MAX_TIMEOUT: u64 = 7 * 24 * 60 * 60;
 
 /// Resolved configuration used by daemon clients and the server.
+///
+/// Only this module creates the daemon's authority, from the loaded configuration.
 #[derive(Debug, Clone)]
 pub(crate) struct DaemonSettings {
     pub(crate) socket_path: PathBuf,
@@ -47,8 +52,9 @@ pub(crate) struct DaemonSettings {
     pub(crate) verification_timeout: Duration,
     pub(crate) stream_idle_timeout: Duration,
     pub(crate) max_http_retry_timeout: Duration,
-    pub(crate) dangerously_insecure: bool,
-    pub(crate) features: DaemonFeatureSettings,
+    dangerously_insecure: bool,
+    features: DaemonFeatureSettings,
+    authority: Authority,
 }
 
 /// Additional privileged operation families exposed by the daemon.
@@ -61,6 +67,27 @@ pub(crate) struct DaemonFeatureSettings {
 }
 
 impl DaemonSettings {
+    /// Settings of a test daemon with `dangerously_insecure` and `features`.
+    #[cfg(test)]
+    pub(crate) fn for_tests(dangerously_insecure: bool, features: DaemonFeatureSettings) -> Self {
+        Self {
+            socket_path: PathBuf::from("/tmp/rugix-test.sock"),
+            socket_group: None,
+            max_control_frame_size: 1024 * 1024,
+            verification_timeout: Duration::from_secs(DEFAULT_VERIFICATION_TIMEOUT),
+            stream_idle_timeout: Duration::from_secs(DEFAULT_STREAM_IDLE_TIMEOUT),
+            max_http_retry_timeout: Duration::from_secs(DEFAULT_MAX_HTTP_RETRY_TIMEOUT),
+            dangerously_insecure,
+            features,
+            authority: daemon_authority(dangerously_insecure, features),
+        }
+    }
+
+    /// Authority of the daemon's clients.
+    pub(crate) fn authority(&self) -> &Authority {
+        &self.authority
+    }
+
     pub(crate) fn info(&self) -> DaemonInfo {
         DaemonInfo::new(
             self.dangerously_insecure,
@@ -131,6 +158,13 @@ fn resolve_daemon_settings(config: DaemonConfig) -> CtrlResult<DaemonSettings> {
         "maximum HTTP retry timeout",
     )?;
     let features = config.features.unwrap_or_default();
+    let dangerously_insecure = config.dangerously_insecure.unwrap_or(false);
+    let features = DaemonFeatureSettings {
+        factory_reset: features.factory_reset.unwrap_or(false),
+        system_commit: features.system_commit.unwrap_or(false),
+        system_reboot: features.system_reboot.unwrap_or(false),
+        app_lifecycle: features.app_lifecycle.unwrap_or(false),
+    };
     Ok(DaemonSettings {
         socket_path,
         socket_group: config.socket_group.map(Into::into),
@@ -138,14 +172,27 @@ fn resolve_daemon_settings(config: DaemonConfig) -> CtrlResult<DaemonSettings> {
         verification_timeout,
         stream_idle_timeout,
         max_http_retry_timeout,
-        dangerously_insecure: config.dangerously_insecure.unwrap_or(false),
-        features: DaemonFeatureSettings {
-            factory_reset: features.factory_reset.unwrap_or(false),
-            system_commit: features.system_commit.unwrap_or(false),
-            system_reboot: features.system_reboot.unwrap_or(false),
-            app_lifecycle: features.app_lifecycle.unwrap_or(false),
-        },
+        dangerously_insecure,
+        features,
+        authority: daemon_authority(dangerously_insecure, features),
     })
+}
+
+/// Authority that the daemon configuration grants to the daemon's clients.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the daemon configuration is the source of the daemon policy"
+)]
+fn daemon_authority(dangerously_insecure: bool, features: DaemonFeatureSettings) -> Authority {
+    Authority::daemon(DaemonPolicy::from_daemon_configuration(
+        dangerously_insecure,
+        Features {
+            system_reboot: features.system_reboot,
+            factory_reset: features.factory_reset,
+            system_commit: features.system_commit,
+            app_lifecycle: features.app_lifecycle,
+        },
+    ))
 }
 
 /// Duration of a configured number of seconds, from `min` to [`MAX_TIMEOUT`].

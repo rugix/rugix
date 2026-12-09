@@ -38,7 +38,6 @@ use super::BundleInstallEvent;
 use super::BundleKind;
 use super::ObservedWriter;
 use super::ProgressCursors;
-use super::SystemRebootMode;
 use super::admit_bundle;
 use super::require_streamable;
 use crate::error::CtrlResult;
@@ -54,6 +53,7 @@ use crate::system::System;
 use crate::system::boot_groups::BootGroup;
 use crate::system::slots::Slot;
 use crate::system::slots::SlotKind;
+use rugix_authorization::InstallReboot;
 
 #[expect(clippy::too_many_arguments)]
 pub(crate) fn install_payloads(
@@ -65,7 +65,7 @@ pub(crate) fn install_payloads(
     authorized: &AuthorizedInstall,
     keep_overlay: bool,
     events: &mut dyn EventSink<BundleInstallEvent>,
-) -> CtrlResult<(SystemRebootMode, VerifiedBundle)> {
+) -> CtrlResult<(InstallReboot, VerifiedBundle)> {
     let scope = bundle_reader
         .bundle()
         .scope()
@@ -247,10 +247,10 @@ fn prepare_boot(
     system: &System,
     bundle: &VerifiedBundle,
     boot_group: Option<&BootGroup>,
-) -> CtrlResult<SystemRebootMode> {
+) -> CtrlResult<InstallReboot> {
     match bundle.scope() {
         Scope::System => {}
-        Scope::Incremental => return Ok(SystemRebootMode::No),
+        Scope::Incremental => return Ok(InstallReboot::No),
         Scope::App(_) => bail!("only system updates prepare a boot group"),
     }
     let target = boot_group.ok_or_else(|| whatever!("full update requires a target boot group"))?;
@@ -258,7 +258,7 @@ fn prepare_boot(
         .boot_flow()
         .post_install(target, bundle)
         .whatever("error executing post-install step")?;
-    Ok(SystemRebootMode::Yes)
+    Ok(InstallReboot::Yes)
 }
 
 /// Write a payload to a slot and record the slot's new state.
@@ -823,9 +823,9 @@ mod tests {
     use crate::operations::EventSink;
     use crate::operations::install::BundleInstallEvent;
     use crate::operations::install::BundleInstallOptions;
-    use crate::operations::install::SystemRebootMode;
     use crate::schema::config::Config;
     use crate::system::test_system;
+    use rugix_authorization::InstallReboot;
 
     struct IgnoreEvents;
 
@@ -868,7 +868,7 @@ mod tests {
     }
 
     /// Install an authenticated incremental bundle without device or bootloader state.
-    fn install_execute_bundle(bytes: &[u8], hash: HashDigest) -> CtrlResult<SystemRebootMode> {
+    fn install_execute_bundle(bytes: &[u8], hash: HashDigest) -> CtrlResult<InstallReboot> {
         let system = test_system("slots = {}\nboot-groups = {}", None);
         let options = BundleInstallOptions {
             bundle_hash: Some(hash),
@@ -925,7 +925,7 @@ mod tests {
     fn execute_payload_runs_its_handler() {
         let (directory, bytes, hash) = execute_bundle();
         let result = install_execute_bundle(&bytes, hash).unwrap();
-        assert!(matches!(result, SystemRebootMode::No));
+        assert!(matches!(result, InstallReboot::No));
         assert_eq!(
             fs::read(directory.path().join("started")).unwrap(),
             b"started"

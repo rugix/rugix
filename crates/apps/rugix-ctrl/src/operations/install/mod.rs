@@ -12,8 +12,8 @@ use rugix_admission::AdmissionPolicy;
 use rugix_admission::Admitted;
 use rugix_admission::Installed;
 use rugix_admission::Rejected;
-use rugix_admission::Scope;
 use rugix_authorization::AuthorizedInstall;
+use rugix_authorization::InstallReboot;
 use rugix_authorization::InstallRequest;
 use rugix_bundle::reader::AdmittedReader;
 use rugix_bundle::reader::AuthenticReader;
@@ -51,6 +51,7 @@ use crate::schema::apps::AppOrigin;
 use crate::schema::output::ComponentsCheckOutput;
 use crate::system::System;
 use crate::system::boot_flows::BootSelection;
+use crate::system::boot_flows::RebootReason;
 use crate::system::boot_groups::BootGroup;
 use crate::system::deferred_reboot::set_deferred_reboot_target;
 use crate::system::process::lock_update;
@@ -151,6 +152,17 @@ pub enum SystemRebootMode {
     Deferred,
 }
 
+impl From<SystemRebootMode> for InstallReboot {
+    fn from(mode: SystemRebootMode) -> Self {
+        match mode {
+            SystemRebootMode::Yes => Self::Yes,
+            SystemRebootMode::No => Self::No,
+            SystemRebootMode::Set => Self::Set,
+            SystemRebootMode::Deferred => Self::Deferred,
+        }
+    }
+}
+
 /// An event emitted while installing a bundle.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum BundleInstallEvent {
@@ -208,7 +220,7 @@ enum TargetInstallOutput {
     System {
         target: Box<SystemTarget>,
         bundle: VerifiedBundle,
-        default_reboot: SystemRebootMode,
+        default_reboot: InstallReboot,
         /// The update lock, held until the boot selection is complete.
         _update_lock: nix::fcntl::Flock<fs::File>,
     },
@@ -347,7 +359,7 @@ fn install_bundle(
     match (target, output) {
         (ResolvedInstallTarget::Apps(_), TargetInstallOutput::Apps) => Ok(()),
         (
-            ResolvedInstallTarget::System { reboot, .. },
+            ResolvedInstallTarget::System { .. },
             TargetInstallOutput::System {
                 target,
                 bundle,
@@ -365,19 +377,21 @@ fn install_bundle(
                     stats.total_bytes(),
                 );
             }
-            match reboot.unwrap_or(default_reboot) {
-                SystemRebootMode::Yes => {
+            match authorized.reboot().unwrap_or(default_reboot) {
+                InstallReboot::Yes => {
                     let boot_group = require_update_target(boot_group, "reboot")?;
                     try_installed_group(system, boot_group, &bundle)?;
                     info!("rebooting");
-                    system.reboot()?;
+                    system.reboot(
+                        RebootReason::installed(&bundle).whatever("unable to reboot system")?,
+                    )?;
                 }
-                SystemRebootMode::No => {}
-                SystemRebootMode::Set => {
+                InstallReboot::No => {}
+                InstallReboot::Set => {
                     let boot_group = require_update_target(boot_group, "boot selection")?;
                     try_installed_group(system, boot_group, &bundle)?;
                 }
-                SystemRebootMode::Deferred => {
+                InstallReboot::Deferred => {
                     let target = require_update_target(boot_group, "deferred reboot")?;
                     set_deferred_reboot_target(target.name(), &bundle)?;
                 }
@@ -394,16 +408,14 @@ fn try_installed_group(
     boot_group: &BootGroup,
     bundle: &VerifiedBundle,
 ) -> CtrlResult<()> {
-    if matches!(bundle.scope(), Scope::App(_)) {
-        bail!("app bundles do not select boot groups");
-    }
+    let selection = BootSelection::installed(bundle).whatever("unable to select boot group")?;
     info!(
         "instructing boot flow to try booting into {:?}",
         boot_group.name()
     );
     system
         .boot_flow()
-        .set_try_next(boot_group, BootSelection::installed(bundle))
+        .set_try_next(boot_group, selection)
         .whatever("unable to set next boot group")
 }
 
@@ -417,13 +429,10 @@ pub(crate) fn install_request<'options>(
         root_cert: options.root_cert.as_deref(),
         skip_verification: options.insecure_skip_bundle_verification,
         skip_compatibility_check: options.skip_compatibility_check,
-        explicit_reboot: matches!(
-            target,
-            InstallTarget::System {
-                reboot: Some(SystemRebootMode::Yes | SystemRebootMode::Deferred),
-                ..
-            }
-        ),
+        reboot: match target {
+            InstallTarget::System { reboot, .. } => reboot.map(InstallReboot::from),
+            InstallTarget::Apps => None,
+        },
         sets_app_configuration: options.app_configuration.is_some(),
     }
 }

@@ -5,6 +5,7 @@ use std::fs;
 
 use reportify::ResultExt;
 use rugix_admission::AppChangeAdmitted;
+use rugix_authorization::AppLifecycle;
 use rugix_store::GcSummary;
 use tracing::info;
 use tracing::warn;
@@ -58,8 +59,13 @@ impl AppManager {
     /// for their activation. Among previously-activated generations, at most `keep`
     /// of the most recent ones are retained. The currently active generation is never
     /// removed. Stored files of removed generations remain in the store until its
-    /// next garbage collection.
-    pub fn gc(&self, lock: &AppLock, keep: usize) -> AppsResult<Vec<u64>> {
+    /// next garbage collection. Requires the requester's `lifecycle` permit.
+    pub fn gc(
+        &self,
+        lock: &AppLock,
+        keep: usize,
+        _lifecycle: &AppLifecycle,
+    ) -> AppsResult<Vec<u64>> {
         let app_name = lock.app();
         let state = self.read_state(app_name)?;
         let protected_generations = state_deployments(&state)

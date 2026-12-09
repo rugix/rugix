@@ -8,12 +8,14 @@ use crate::cli::args::DataCommand;
 use crate::cli::args::OverlayCommand;
 use crate::cli::args::StateCommand;
 use crate::cli::exec::execute_operation;
+use crate::cli::exec::root_operator;
 use crate::error::CtrlResult;
 use crate::operations::state::FactoryReset;
 use crate::state::clear_state_flag;
 use crate::state::create_state_runtime_directory;
 use crate::state::set_state_flag;
 use crate::system::System;
+use crate::system::boot_flows::RebootReason;
 use crate::system::process::lock_update;
 use crate::system::process::reboot;
 
@@ -86,7 +88,10 @@ fn run_data_wipe(yes: bool, no_reboot: bool) -> CtrlResult<()> {
         .whatever("unable to make config partition writable for `data wipe`")??;
 
     if !no_reboot {
-        reboot()?;
+        let permit = root_operator()
+            .grant_system_reboot()
+            .whatever("reboot not permitted")?;
+        reboot(RebootReason::operator(&permit))?;
     }
     Ok(())
 }

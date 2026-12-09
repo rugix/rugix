@@ -4,6 +4,7 @@ use super::BootSelection;
 use reportify::Report;
 use reportify::ResultExt;
 use reportify::bail;
+use rugix_authorization::SystemCommit;
 use rugix_boot::uboot::UBootEnv;
 use rugix_fs::durable::atomic_write;
 
@@ -54,7 +55,7 @@ impl BootFlow for RpiUboot {
         )
     }
 
-    fn commit(&self, active: &BootGroup) -> BootFlowResult<()> {
+    fn commit(&self, active: &BootGroup, _permit: &SystemCommit) -> BootFlowResult<()> {
         let config_partition = self.inner.require_config_partition()?;
         let bootpart = self.inner.boot_partition(active)?;
         config_partition
@@ -120,7 +121,7 @@ impl BootFlow for Uboot {
         )
     }
 
-    fn commit(&self, active: &BootGroup) -> BootFlowResult<()> {
+    fn commit(&self, active: &BootGroup, _permit: &SystemCommit) -> BootFlowResult<()> {
         let config_partition = self.inner.require_config_partition()?;
         let bootpart = self.inner.boot_partition(active)?;
         config_partition

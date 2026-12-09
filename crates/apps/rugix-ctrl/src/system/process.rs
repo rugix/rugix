@@ -7,14 +7,15 @@ use xscript::Run;
 use xscript::run;
 
 use crate::error::CtrlResult;
+use crate::system::boot_flows::RebootReason;
 
 /// Indicates whether the process is the init process.
 pub fn is_init_process() -> bool {
     std::process::id() == 1
 }
 
-/// Reboot the system.
-pub fn reboot() -> CtrlResult<()> {
+/// Reboot the system for `reason`.
+pub fn reboot(_reason: RebootReason<'_>) -> CtrlResult<()> {
     if is_init_process() {
         // Make sure that no data is lost.
         nix::unistd::sync();
