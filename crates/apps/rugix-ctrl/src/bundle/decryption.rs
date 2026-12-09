@@ -20,6 +20,8 @@ use tracing::info;
 use tracing::warn;
 
 use crate::error::CtrlResult;
+use crate::operations::install::signature_policies;
+use crate::operations::install::verify_bundle_signatures;
 use crate::schema::config::Config;
 use crate::schema::config::DecryptionKeyConfig;
 
@@ -59,6 +61,22 @@ pub(crate) fn unseal_bundle(
         .whatever("unable to decrypt bundle")?;
     info!(%commitment, "decrypted bundle header");
     Ok(())
+}
+
+/// Decrypt an encrypted bundle like [`unseal_bundle`], but only if its signatures
+/// satisfy the configured signature settings.
+pub(crate) fn unseal_signed_bundle(
+    config: &Config,
+    reader: &mut BundleReader,
+    key_envelopes: &[Vec<u8>],
+) -> CtrlResult<()> {
+    if !verify_bundle_signatures(&signature_policies(config, None)?, reader) {
+        bail!(
+            "encrypted bundles are decrypted only if their signatures satisfy the signature \
+            settings"
+        );
+    }
+    unseal_bundle(config, reader, key_envelopes)
 }
 
 /// Load the configured decryption keys, skipping keys that cannot be loaded.
@@ -114,8 +132,8 @@ mod tests {
     use crate::config::parse_ctrl_config;
 
     /// Verifies that a configured pre-shared key unseals an encrypted bundle with an
-    /// envelope from the request or one embedded in the bundle, and that other keys and
-    /// envelopes for other bundles do not.
+    /// envelope from the request or one embedded in the bundle, also next to an invalid
+    /// envelope, and that other keys and envelopes for other bundles do not.
     #[test]
     fn configured_keys_unseal_bundles_with_matching_envelopes() {
         let dir = tempfile::tempdir().unwrap();
@@ -159,6 +177,11 @@ mod tests {
         };
         for (bundle, envelopes, unseals) in [
             ("bundle.rugixb", vec![envelope.clone()], true),
+            (
+                "bundle.rugixb",
+                vec![b"invalid".to_vec(), envelope.clone()],
+                true,
+            ),
             ("embedded.rugixb", vec![], true),
             ("bundle.rugixb", vec![], false),
             ("bundle.rugixb", vec![other], false),

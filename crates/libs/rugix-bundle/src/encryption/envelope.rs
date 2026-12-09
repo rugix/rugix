@@ -305,7 +305,8 @@ mod tests {
     use crate::encryption::PreSharedKey;
 
     /// Verifies that an envelope round-trips through its encoding and yields the content
-    /// key to every listed recipient, but not to others.
+    /// key to every listed recipient, but not to others, and that an encoding with
+    /// trailing bytes is rejected.
     #[test]
     fn envelopes_unwrap_for_their_recipients_only() {
         let key = ContentKey::generate().unwrap();
@@ -325,6 +326,9 @@ mod tests {
         assert!(resolve_content_key(&commitment, &envelopes, &[stranger]).is_err());
         let other = ContentKey::generate().unwrap().commitment();
         assert!(resolve_content_key(&other, &envelopes, &[]).is_err());
+        let mut trailing = envelope.encode();
+        trailing.push(0);
+        assert!(KeyEnvelope::decode(&trailing).is_err());
     }
 
     /// Verifies that a wrapped key from another envelope does not unwrap under a

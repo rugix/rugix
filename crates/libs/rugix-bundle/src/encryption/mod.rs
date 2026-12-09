@@ -42,8 +42,9 @@
 //!
 //! Nonces never repeat under a key, because they are derived from positions. With
 //! AES-256-GCM, the confidentiality bound still depends on the amount of data encrypted
-//! under `K_data`: for a bundle of 1 TiB, the advantage of an attacker stays below about
-//! 2^-57, which leaves ample margin for any realistic update.
+//! under `K_data`. Following the single-key analysis of RFC 9001, Appendix B.1.1, the
+//! advantage of an attacker is about `2^-55` for a bundle of 1 TiB and below `2^-70` for
+//! bundles of a few GiB, which leaves ample margin for realistic updates.
 
 pub mod envelope;
 mod keys;

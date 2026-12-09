@@ -26,7 +26,7 @@
   `--key-envelope`. Rugix Ctrl decrypts a bundle only once its signatures satisfy the
   signature settings or its hash is given with `--bundle-hash`, and accepts a content
   key only if it matches the commitment in the signed header.
-  `--insecure-skip-bundle-verification` does not install encrypted bundles, and
+  `--insecure-skip-bundle-verification` does not apply to encrypted bundles, and
   `rugix-ctrl bundle inspect` shows the content of an encrypted bundle only if its
   signatures satisfy the signature settings.
 

@@ -1069,10 +1069,11 @@ mod tests {
         }
     }
 
-    /// Rugix Ctrl decrypts an encrypted bundle only once its header is authentic. Without
-    /// verified signatures or a bundle hash, it refuses the bundle before it loads any
-    /// key, also when verification is skipped. With the bundle hash, the configured
-    /// pre-shared key and the envelope given with the request decrypt it.
+    /// Rugix Ctrl decrypts an encrypted bundle only once its header is authentic, during
+    /// installation and inspection. Without verified signatures or a bundle hash, it
+    /// refuses the bundle before it loads any key, also when verification is skipped.
+    /// With a trusted signature or the bundle hash, the configured pre-shared key and
+    /// the envelope given with the request decrypt it.
     #[test]
     fn encrypted_bundles_are_decrypted_only_once_authenticated() {
         use rugix_bundle::builder::Encryption;
@@ -1103,18 +1104,59 @@ mod tests {
             Some(&encryption),
         )
         .unwrap();
+        let metadata = rugix_bundle::signature::signed_metadata(&path("bundle.rugixb")).unwrap();
+        for party in ["trusted", "foreign"] {
+            for command in [
+                format!("genpkey -algorithm ED25519 -out {party}-root.key"),
+                format!("genpkey -algorithm ED25519 -out {party}-signer.key"),
+                format!(
+                    "req -x509 -new -key {party}-root.key -out {party}-root.crt -subj /CN=Root \
+                     -addext basicConstraints=critical,CA:TRUE -addext keyUsage=keyCertSign"
+                ),
+                format!(
+                    "req -x509 -key {party}-signer.key -CA {party}-root.crt \
+                     -CAkey {party}-root.key -out {party}-signer.crt -subj /CN=Signer \
+                     -addext basicConstraints=critical,CA:FALSE \
+                     -addext keyUsage=digitalSignature"
+                ),
+            ] {
+                let status = std::process::Command::new("openssl")
+                    .current_dir(dir.path())
+                    .args(command.split_whitespace())
+                    .status()
+                    .unwrap();
+                assert!(status.success(), "openssl {command} failed");
+            }
+            let read = |name: String| std::fs::read(path(&name)).unwrap();
+            let signature = rugix_pki::CmsSigner::new(
+                &read(format!("{party}-signer.crt")),
+                &read(format!("{party}-signer.key")),
+            )
+            .unwrap()
+            .sign(&metadata)
+            .unwrap();
+            rugix_bundle::signature::add_signature(
+                &path("bundle.rugixb"),
+                signature,
+                &path(&format!("{party}.rugixb")),
+            )
+            .unwrap();
+        }
         let psk = PreSharedKey::generate().unwrap();
         std::fs::write(path("fleet.psk"), psk.to_pem().as_bytes()).unwrap();
         let envelope = KeyEnvelope::new(&key, &[psk]).unwrap().encode();
         let config = crate::config::parse_ctrl_config(&format!(
-            "[[encryption.keys]]\ntype = \"pre-shared\"\npath = {:?}\n",
+            "[signatures]\nroots = [{:?}]\n\n\
+             [[encryption.keys]]\ntype = \"pre-shared\"\npath = {:?}\n",
+            path("trusted-root.crt"),
             path("fleet.psk")
         ))
         .unwrap();
-        let start = |options: BundleInstallOptions| {
-            let source =
-                BundleSource::from_seekable(std::fs::File::open(path("bundle.rugixb")).unwrap())
-                    .unwrap();
+        let open = |bundle: &str| {
+            BundleSource::from_seekable(std::fs::File::open(path(bundle)).unwrap()).unwrap()
+        };
+        let start_bundle = |bundle: &str, options: BundleInstallOptions| {
+            let source = open(bundle);
             start_verified_bundle(
                 &config,
                 source,
@@ -1126,10 +1168,33 @@ mod tests {
                 ReaderOptions::default(),
             )
         };
+        let start = |options: BundleInstallOptions| start_bundle("bundle.rugixb", options);
         let error = |result: crate::error::CtrlResult<BundleReader>| match result {
             Ok(_) => panic!("unauthenticated encrypted bundle was decrypted"),
             Err(error) => format!("{error:?}"),
         };
+        let signed = start_bundle("trusted.rugixb", BundleInstallOptions::default()).unwrap();
+        assert!(!signed.is_sealed());
+        assert!(
+            error(start_bundle(
+                "foreign.rugixb",
+                BundleInstallOptions::default()
+            ))
+            .contains("verification failed")
+        );
+        for (bundle, decrypts) in [
+            ("trusted.rugixb", true),
+            ("foreign.rugixb", false),
+            ("bundle.rugixb", false),
+        ] {
+            let mut reader = BundleReader::start(open(bundle), None).unwrap();
+            let result = crate::bundle::decryption::unseal_signed_bundle(
+                &config,
+                &mut reader,
+                std::slice::from_ref(&envelope),
+            );
+            assert_eq!(result.is_ok(), decrypts, "{bundle}");
+        }
         assert!(error(start(BundleInstallOptions::default())).contains("verification failed"));
         assert!(
             error(start(BundleInstallOptions {

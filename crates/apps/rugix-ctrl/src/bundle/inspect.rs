@@ -11,7 +11,7 @@ use si_crypto_hashes::HashAlgorithm;
 use si_crypto_hashes::HashDigest;
 use tracing::warn;
 
-use crate::bundle::decryption::unseal_bundle;
+use crate::bundle::decryption::unseal_signed_bundle;
 use crate::bundle::source::BundleInput;
 use crate::bundle::source::InstallSource;
 use crate::bundle::source::with_bundle_source;
@@ -19,8 +19,6 @@ use crate::components::bundle_component_declarations;
 use crate::components::component_output;
 use crate::config::load_ctrl_config;
 use crate::error::CtrlResult;
-use crate::operations::install::signature_policies;
-use crate::operations::install::verify_bundle_signatures;
 use crate::schema::bundle::BundleAppArchiveDeliveryOutput;
 use crate::schema::bundle::BundleAppFileDeliveryOutput;
 use crate::schema::bundle::BundleCipherOutput;
@@ -60,14 +58,7 @@ pub(crate) fn inspect(
                 .whatever("unable to read bundle")?;
             let encryption = encryption_output(&reader);
             if reader.is_sealed() {
-                let config = load_ctrl_config()?;
-                if !verify_bundle_signatures(&signature_policies(&config, None)?, &reader) {
-                    bail!(
-                        "encrypted bundles are decrypted only if their signatures satisfy the \
-                        signature settings"
-                    );
-                }
-                unseal_bundle(&config, &mut reader, key_envelopes)?;
+                unseal_signed_bundle(&load_ctrl_config()?, &mut reader, key_envelopes)?;
             }
             Ok(inspect_reader(&reader)?.with_encryption(encryption))
         },
