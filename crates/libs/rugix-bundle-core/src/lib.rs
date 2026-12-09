@@ -12,7 +12,9 @@
 //!
 //! The only way to obtain payloads for installation is [`ParsedBundle::authenticate`],
 //! which checks the stored header against a [`TrustConfig`] and explicit [`Overrides`]
-//! before it decrypts anything. [`ParsedBundle::inspect`] opens a bundle for tools that
+//! before it decrypts anything. An authentic bundle provides payloads only once
+//! [`AuthenticBundle::admit`] admits it through `rugix-admission` as an
+//! [`AdmittedBundle`]. [`ParsedBundle::inspect`] opens a bundle for tools that
 //! show or unpack bundles without trusting them; its [`InspectedBundle`] cannot be used
 //! where an [`AuthenticBundle`] is required.
 //!
