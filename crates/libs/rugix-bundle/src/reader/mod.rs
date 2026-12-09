@@ -43,16 +43,21 @@
 //! let mut bundle =
 //!     BundleReader::start(source)?.authenticate(&TrustConfig::empty(), &overrides, &[])?;
 //!
+//! let mut payloads = Vec::new();
 //! while let Some(payload) = bundle.next_payload()? {
 //!     let target = OpenOptions::new()
 //!         .create(true).truncate(true).read(true).write(true)
 //!         .open(output_directory.join(format!("payload-{}.img", payload.idx())))
 //!         .whatever("unable to open payload target")?;
-//!     let info = payload.decode_into(target, None, &mut |progress| {
+//!     let decoded = payload.decode_into(target, None, &mut |progress| {
 //!         println!("consumed {}", progress.bytes_read);
 //!     })?;
-//!     println!("installed {}", info.size);
+//!     println!("installed {}", decoded.payload.size());
+//!     payloads.push(decoded.payload.into_payload()?);
 //! }
+//! // Proof that every payload of the bundle was verified.
+//! let verified = bundle.bundle().finish(&payloads)?;
+//! # let _ = verified;
 //! # Ok(())
 //! # }
 //! ```
@@ -151,6 +156,8 @@ use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
 use rugix_bundle_core::AuthenticBundle;
+use rugix_bundle_core::DeltaOutputVerifier;
+use rugix_bundle_core::Finished;
 use rugix_bundle_core::InspectedBundle;
 use rugix_bundle_core::OpenedBundle;
 use rugix_bundle_core::Overrides;
@@ -159,7 +166,6 @@ use rugix_bundle_core::PayloadVerifier;
 use rugix_bundle_core::TrustConfig;
 #[doc(inline)]
 pub use rugix_bundle_core::VerifiedBlock;
-use si_crypto_hashes::HashDigest;
 
 use crate::BUNDLE_HEADER_SIZE_LIMIT;
 use crate::BundleError;
@@ -462,6 +468,11 @@ impl<B: OpenedBundle> PayloadReader<'_, B> {
         &self.reader.readable_header().payload_index[self.idx]
     }
 
+    /// Verifier of the output of this delta payload, the content its patch produces.
+    pub fn delta_output(&self) -> BundleResult<DeltaOutputVerifier<B::Trust>> {
+        self.reader.bundle.delta_output(self.idx)
+    }
+
     /// Discard this payload's encoded bytes and validate its closing framing.
     ///
     /// Skipping does not verify the decoded payload hash. Streams drain the bytes;
@@ -476,7 +487,7 @@ impl<B: OpenedBundle> PayloadReader<'_, B> {
         Ok(())
     }
 
-    /// Resolve decoded bytes, write them in order, and return verified payload metadata.
+    /// Resolve decoded bytes, write them in order, and return the verified payload.
     ///
     /// Every block is verified before it is written. Local block candidates
     /// are read through `provider`; rejected candidates fall back to bundle bytes.
@@ -489,7 +500,7 @@ impl<B: OpenedBundle> PayloadReader<'_, B> {
         mut target: T,
         provider: Option<&dyn StoredBlockProvider>,
         progress: &mut F,
-    ) -> BundleResult<DecodedPayloadInfo> {
+    ) -> BundleResult<DecodedPayload<B::Trust>> {
         let mut verifier = self.verifier;
         let mut fetcher = BlockFetcher::new(
             &mut self.reader.cursor,
@@ -504,34 +515,28 @@ impl<B: OpenedBundle> PayloadReader<'_, B> {
         }
         self.remaining_data = NumBytes::ZERO;
         let block_index = fetcher.finish(&verifier)?;
-        let verified = verifier.finish()?;
+        let payload = verifier.finish()?;
         // The target sees the end of the payload only after its closing framing and, for
         // the last payload, that of the bundle are valid.
         skip_until_end(&mut self.reader.cursor, tags::PAYLOAD)?;
         if self.reader.next_payload >= self.reader.readable_header().payload_index.len() {
             self.reader.finish_payloads()?;
         }
-        target.finalize()?;
+        target.finalize(&payload)?;
         self.reader.mid_payload = false;
-        Ok(DecodedPayloadInfo {
-            hash: verified.hash(),
-            size: verified.size(),
-            block_index: Some(block_index),
+        Ok(DecodedPayload {
+            payload,
+            block_index,
         })
     }
 }
 
-/// Verified metadata for a fully consumed and finalized payload.
-pub struct DecodedPayloadInfo {
-    /// Hash of the complete decoded payload.
-    pub hash: HashDigest,
-    /// Total decoded bytes written to the target.
-    pub size: NumBytes,
-    /// Verified block index of the decoded payload.
-    ///
-    /// Decoding always produces one. It is absent only for output that an installer
-    /// reconstructs itself, such as the output of a static delta.
-    pub block_index: Option<crate::block_encoding::block_index::BlockIndex>,
+/// Fully consumed and finalized payload.
+pub struct DecodedPayload<T> {
+    /// The verified content, or the verified patch of a delta payload.
+    pub payload: Finished<T>,
+    /// Block index of the decoded blocks, derived from the verified block hashes.
+    pub block_index: crate::block_encoding::block_index::BlockIndex,
 }
 
 /// Ordered output for verified payload blocks and optional reads for deduplication.
@@ -565,8 +570,9 @@ pub trait PayloadTarget<T>: Sized {
         bail!("target does not support reading blocks");
     }
 
-    /// Complete output after payload verification. Files flush and synchronize here.
-    fn finalize(self) -> BundleResult<()> {
+    /// Complete output once `payload` is verified. Files flush and synchronize here.
+    #[expect(unused_variables)]
+    fn finalize(self, payload: &Finished<T>) -> BundleResult<()> {
         Ok(())
     }
 }
@@ -598,7 +604,7 @@ impl<T> PayloadTarget<T> for File {
         Ok(())
     }
 
-    fn finalize(mut self) -> BundleResult<()> {
+    fn finalize(mut self, _payload: &Finished<T>) -> BundleResult<()> {
         self.flush().whatever("unable to flush payload target")?;
         self.sync_all()
             .whatever("unable to synchronize payload target")

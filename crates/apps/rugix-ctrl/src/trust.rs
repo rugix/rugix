@@ -78,6 +78,41 @@ pub(crate) fn open_pinned_for_tests(
     )
 }
 
+/// Bundle of a test whose single payload was installed and verified.
+#[cfg(test)]
+pub(crate) fn verified_bundle_for_tests() -> rugix_bundle_core::VerifiedBundle {
+    let directory = tempfile::tempdir().unwrap();
+    let path = |name: &str| directory.path().join(name);
+    std::fs::create_dir_all(path("bundle/payloads")).unwrap();
+    std::fs::write(path("bundle/payloads/data"), b"data").unwrap();
+    std::fs::write(
+        path("bundle/rugix-bundle.toml"),
+        "update-type = \"full\"\n[[payloads]]\nfilename = \"data\"\n\
+         delivery = { type = \"slot\", slot = \"system\" }\n\
+         block-encoding = { chunker = \"fixed-4\" }\n",
+    )
+    .unwrap();
+    let hash = rugix_bundle::builder::pack(&path("bundle"), &path("bundle.rugixb")).unwrap();
+    let source = std::fs::File::open(path("bundle.rugixb")).unwrap();
+    let mut reader = rugix_bundle::reader::BundleReader::start(
+        rugix_bundle::reader::BundleSource::from_seekable(source).unwrap(),
+    )
+    .and_then(|reader| open_pinned_for_tests(reader, hash))
+    .unwrap();
+    let target = std::fs::File::create(path("target")).unwrap();
+    let payload = reader
+        .next_payload()
+        .unwrap()
+        .unwrap()
+        .decode_into(target, None, &mut |_| {})
+        .unwrap()
+        .payload
+        .into_payload()
+        .unwrap();
+    assert!(reader.next_payload().unwrap().is_none());
+    reader.bundle().finish(&[payload]).unwrap()
+}
+
 #[expect(
     clippy::disallowed_methods,
     reason = "the device configuration is the source of the device's trust anchors"

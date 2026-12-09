@@ -486,8 +486,7 @@ mod tests {
                 })?;
                 assert!(reader.progress().bytes_read >= payload_end);
                 last_position = reader.progress().bytes_read;
-                assert_eq!(info.size.get() as usize, self.payload.len());
-                assert!(info.block_index.is_some());
+                assert_eq!(info.payload.size().get() as usize, self.payload.len());
                 decoded.push(fs::read(output).unwrap());
             }
             assert_eq!(reader.progress().bytes_read, total);

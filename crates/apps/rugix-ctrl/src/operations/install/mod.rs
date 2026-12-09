@@ -1,7 +1,6 @@
 //! Bundle installation operation and implementation.
 
 use std::fs;
-use std::fs::File;
 use std::io;
 use std::io::Write;
 
@@ -16,13 +15,13 @@ use rugix_bundle::reader::PayloadTarget;
 use rugix_bundle::reader::ReaderOptions;
 use rugix_bundle_core::Authentic;
 use rugix_bundle_core::AuthenticBundle;
+use rugix_bundle_core::Finished;
 use rugix_bundle_core::TrustConfig;
 use rugix_bundle_core::VerifiedBlock;
+use rugix_bundle_core::VerifiedBundle;
 use serde::Deserialize;
 use serde::Serialize;
-use si_crypto_hashes::HashAlgorithm;
 use si_crypto_hashes::HashDigest;
-use si_crypto_hashes::Hasher;
 use tracing::info;
 use tracing::warn;
 
@@ -192,6 +191,7 @@ enum TargetInstallOutput {
     Apps,
     System {
         target: Box<SystemTarget>,
+        bundle: VerifiedBundle,
         default_reboot: SystemRebootMode,
         /// The update lock, held until the boot selection is complete.
         _update_lock: nix::fcntl::Flock<fs::File>,
@@ -298,7 +298,7 @@ fn install_bundle(
                 if let Some(group) = target.boot_group() {
                     info!("installing update to boot group {:?}", group.name());
                 }
-                let default_reboot = system::install_payloads(
+                let (default_reboot, bundle) = system::install_payloads(
                     &target.system,
                     config,
                     bundle_reader,
@@ -309,6 +309,7 @@ fn install_bundle(
                 )?;
                 Ok(TargetInstallOutput::System {
                     target: Box::new(target),
+                    bundle,
                     default_reboot,
                     _update_lock: update_lock,
                 })
@@ -322,6 +323,7 @@ fn install_bundle(
             ResolvedInstallTarget::System { reboot, .. },
             TargetInstallOutput::System {
                 target,
+                bundle,
                 default_reboot,
                 _update_lock,
             },
@@ -339,38 +341,40 @@ fn install_bundle(
             match reboot.unwrap_or(default_reboot) {
                 SystemRebootMode::Yes => {
                     let boot_group = require_update_target(boot_group, "reboot")?;
-                    info!(
-                        "instructing boot flow to try booting into {:?}",
-                        boot_group.name()
-                    );
-                    system
-                        .boot_flow()
-                        .set_try_next(boot_group)
-                        .whatever("unable to set next boot group")?;
+                    try_installed_group(system, boot_group, &bundle)?;
                     info!("rebooting");
                     system.reboot()?;
                 }
                 SystemRebootMode::No => {}
                 SystemRebootMode::Set => {
                     let boot_group = require_update_target(boot_group, "boot selection")?;
-                    info!(
-                        "instructing boot flow to try booting into {:?}",
-                        boot_group.name()
-                    );
-                    system
-                        .boot_flow()
-                        .set_try_next(boot_group)
-                        .whatever("unable to set next boot group")?;
+                    try_installed_group(system, boot_group, &bundle)?;
                 }
                 SystemRebootMode::Deferred => {
                     let target = require_update_target(boot_group, "deferred reboot")?;
-                    set_deferred_reboot_target(target.name())?;
+                    set_deferred_reboot_target(target.name(), &bundle)?;
                 }
             }
             Ok(())
         }
         _ => unreachable!("install target output does not match the prepared target"),
     }
+}
+
+/// Schedule a trial boot of the boot group that `bundle` was installed to.
+fn try_installed_group(
+    system: &System,
+    boot_group: &BootGroup,
+    _bundle: &VerifiedBundle,
+) -> CtrlResult<()> {
+    info!(
+        "instructing boot flow to try booting into {:?}",
+        boot_group.name()
+    );
+    system
+        .boot_flow()
+        .set_try_next(boot_group)
+        .whatever("unable to set next boot group")
 }
 
 fn require_update_target<T: Copy>(target: Option<T>, operation: &str) -> CtrlResult<T> {
@@ -402,41 +406,27 @@ impl ProgressCursors {
     }
 }
 
-#[derive(Debug)]
-struct HashWriter<W> {
+/// Writer that passes the bytes its inner writer accepted to `observe`, such as the
+/// output of a delta payload to its verifier.
+struct ObservedWriter<W, F> {
     writer: W,
-    hasher: Hasher,
-    size: u64,
+    observe: F,
 }
 
-impl<W> HashWriter<W> {
-    fn new(algorithm: HashAlgorithm, writer: W) -> Self {
-        Self {
-            writer,
-            hasher: algorithm.hasher(),
-            size: 0,
-        }
+impl<W, F: FnMut(&[u8])> ObservedWriter<W, F> {
+    fn new(writer: W, observe: F) -> Self {
+        Self { writer, observe }
     }
 
-    /// Return the hash and size of the written bytes.
-    fn finalize(self) -> (HashDigest, u64) {
-        (self.hasher.finalize(), self.size)
+    fn into_inner(self) -> W {
+        self.writer
     }
 }
 
-impl HashWriter<File> {
-    fn finalize_synced(mut self) -> io::Result<(HashDigest, u64)> {
-        self.writer.flush()?;
-        self.writer.sync_all()?;
-        Ok((self.hasher.finalize(), self.size))
-    }
-}
-
-impl<W: Write> Write for HashWriter<W> {
+impl<W: Write, F: FnMut(&[u8])> Write for ObservedWriter<W, F> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let written = self.writer.write(buf)?;
-        self.hasher.update(&buf[..written]);
-        self.size += written as u64;
+        (self.observe)(&buf[..written]);
         Ok(written)
     }
 
@@ -480,7 +470,7 @@ impl PayloadTarget<Authentic> for BufferedPipeTarget {
         self.writer.write_all(block.data()).whatever("write failed")
     }
 
-    fn finalize(mut self) -> rugix_bundle::BundleResult<()> {
+    fn finalize(mut self, _patch: &Finished<Authentic>) -> rugix_bundle::BundleResult<()> {
         self.writer.flush().whatever("flush failed")
     }
 }
@@ -612,7 +602,7 @@ mod tests {
 
     use super::BundleInstallOptions;
     use super::BundleKind;
-    use super::HashWriter;
+    use super::ObservedWriter;
     use super::ProgressCursors;
     use super::enforce_bundle_component_policy;
     use super::require_update_target;
@@ -628,7 +618,7 @@ mod tests {
     }
 
     #[test]
-    fn hash_writer_accounts_only_for_bytes_actually_written() {
+    fn observed_writers_observe_only_bytes_actually_written() {
         struct ShortWriter;
 
         impl Write for ShortWriter {
@@ -641,10 +631,12 @@ mod tests {
             }
         }
 
-        let mut writer = HashWriter::new(si_crypto_hashes::HashAlgorithm::Sha256, ShortWriter);
+        let mut observed = Vec::new();
+        let mut writer = ObservedWriter::new(ShortWriter, |bytes: &[u8]| {
+            observed.extend_from_slice(bytes)
+        });
         assert_eq!(writer.write(b"four").unwrap(), 2);
-        let (_, size) = writer.finalize();
-        assert_eq!(size, 2);
+        assert_eq!(observed, b"fo");
     }
 
     #[test]

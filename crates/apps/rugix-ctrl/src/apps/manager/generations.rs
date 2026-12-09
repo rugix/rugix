@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use reportify::ResultExt;
 use rugix_bundle::manifest::app_exports::ManifestExport;
+use rugix_bundle_core::VerifiedBundle;
 use tracing::error;
 use tracing::warn;
 
@@ -85,11 +86,17 @@ impl AppManager {
         Ok(())
     }
 
+    /// Mark a generation of a test as complete without installing a bundle.
+    #[cfg(test)]
+    pub fn mark_complete(gen_dir: &Path) -> AppsResult<()> {
+        Self::write_complete_marker(gen_dir)
+    }
+
     /// Mark a generation as complete (all payloads have been fully written).
     ///
     /// The marker file is fsynced, and the parent directory is fsynced afterwards,
     /// so that the marker survives a crash.
-    pub fn mark_complete(gen_dir: &Path) -> AppsResult<()> {
+    fn write_complete_marker(gen_dir: &Path) -> AppsResult<()> {
         let rugix_dir = gen_dir.join(".rugix");
         fs::create_dir_all(&rugix_dir).whatever("unable to create .rugix directory")?;
         let marker_path = rugix_dir.join("complete");
@@ -105,13 +112,16 @@ impl AppManager {
     }
 
     /// Synchronize a generation tree and only then create its durable completion marker.
-    pub fn finalize_generation(gen_dir: &Path) -> AppsResult<()> {
+    ///
+    /// Requiring the [`VerifiedBundle`] keeps a generation from being marked complete
+    /// unless every payload of the bundle installed into it was verified.
+    pub fn finalize_generation(gen_dir: &Path, _bundle: &VerifiedBundle) -> AppsResult<()> {
         finalize_generation_with(
             || {
                 rugix_fs::durable::sync_tree(gen_dir)
                     .whatever("unable to synchronize app generation")
             },
-            || Self::mark_complete(gen_dir),
+            || Self::write_complete_marker(gen_dir),
         )
     }
 

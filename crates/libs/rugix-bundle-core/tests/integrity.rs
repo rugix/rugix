@@ -4,14 +4,18 @@
 
 mod support;
 
+use rugix_bundle_core::Authentic;
 use rugix_bundle_core::AuthenticBundle;
 use rugix_bundle_core::BundleError;
+use rugix_bundle_core::Finished;
 use rugix_bundle_core::OpenedBundle;
 use rugix_bundle_core::TrustConfig;
 use rugix_bundle_core::compression::CompressionFormat;
 use rugix_bundle_core::format::BlockEncoding;
 use rugix_bundle_core::format::BundleHeader;
 use rugix_bundle_core::format::Bytes;
+use rugix_bundle_core::format::DeltaEncoding;
+use rugix_bundle_core::format::DeltaEncodingFormat;
 use rugix_bundle_core::format::PayloadEntry;
 use rugix_bundle_core::format::PayloadHeader;
 use rugix_bundle_core::format::SlotPayloadType;
@@ -27,7 +31,24 @@ const BLOCKS: [&[u8]; 3] = [b"first block", b"second block", b"third"];
 /// Bundle with one payload consisting of [`BLOCKS`], authenticated by its hash, and the
 /// encoded payload header.
 fn bundle(payload_hash: &[u8]) -> (AuthenticBundle, Vec<u8>) {
-    encoded_bundle(&BLOCKS, "casync-64", None, payload_hash)
+    encoded_bundle(&BLOCKS, "casync-64", None, payload_hash, None)
+}
+
+/// Bundle with one delta payload whose patch consists of [`BLOCKS`] and whose output has
+/// the hash of `output`, and the encoded payload header.
+fn delta_bundle(output: &[u8]) -> (AuthenticBundle, Vec<u8>) {
+    let delta_encoding = DeltaEncoding {
+        format: DeltaEncodingFormat::Xdelta,
+        inputs: Vec::new(),
+        original_hash: HashAlgorithm::Sha256.hash(output),
+    };
+    encoded_bundle(
+        &BLOCKS,
+        "casync-64",
+        None,
+        &payload_hash(),
+        Some(delta_encoding),
+    )
 }
 
 /// Bundle with one payload consisting of `blocks`, divided with `chunker` and stored with
@@ -37,6 +58,7 @@ fn encoded_bundle(
     chunker: &str,
     compression: Option<CompressionFormat>,
     payload_hash: &[u8],
+    delta_encoding: Option<DeltaEncoding>,
 ) -> (AuthenticBundle, Vec<u8>) {
     let algorithm = HashAlgorithm::Sha256;
     let block_hashes: Vec<u8> = blocks
@@ -77,7 +99,7 @@ fn encoded_bundle(
             file_hash: Bytes {
                 raw: payload_hash.to_vec(),
             },
-            delta_encoding: None,
+            delta_encoding,
         }],
     };
     let header = to_vec(&header, tags::BUNDLE_HEADER);
@@ -196,9 +218,72 @@ fn decompression_is_bounded_by_the_chunker() {
             "fixed-1",
             Some(CompressionFormat::Xz),
             payload_hash.as_bytes(),
+            None,
         );
         let mut verifier = bundle.payload(0, &payload_header).unwrap();
         assert_eq!(verifier.push_stored(0, xz(&block)).is_ok(), accepted);
         assert_eq!(verifier.next_block(), usize::from(accepted));
     }
+}
+
+/// Pushes every block of the test payload and finishes its verifier.
+fn push_all(bundle: &AuthenticBundle, payload_header: &[u8]) -> Finished<Authentic> {
+    let mut verifier = bundle.payload(0, payload_header).unwrap();
+    for (index, block) in BLOCKS.iter().enumerate() {
+        verifier.push_stored(index as u64, block.to_vec()).unwrap();
+    }
+    verifier.finish().unwrap()
+}
+
+/// Verifies that the blocks of a delta payload yield only a patch, and that its output
+/// is verified only with the patch of the same payload and the declared output hash.
+#[test]
+fn delta_output_is_verified_with_its_patch() {
+    let output = b"reconstructed output";
+    let (delta, payload_header) = delta_bundle(output);
+    assert!(push_all(&delta, &payload_header).into_payload().is_err());
+
+    let patch = push_all(&delta, &payload_header).into_patch().unwrap();
+    let mut verifier = delta.delta_output(0).unwrap();
+    verifier.update(&output[..5]);
+    verifier.update(&output[5..]);
+    let payload = verifier.finish(patch).unwrap();
+    assert_eq!(payload.index(), 0);
+    assert_eq!(payload.hash(), HashAlgorithm::Sha256.hash(output));
+    assert_eq!(payload.size().get(), output.len() as u64);
+
+    let patch = push_all(&delta, &payload_header).into_patch().unwrap();
+    let mut verifier = delta.delta_output(0).unwrap();
+    verifier.update(b"other output");
+    let error = verifier.finish(patch).unwrap_err();
+    assert_eq!(BundleError::of(&error), BundleError::Integrity);
+
+    let (other, other_header) = delta_bundle(output);
+    let patch = push_all(&other, &other_header).into_patch().unwrap();
+    let mut verifier = delta.delta_output(0).unwrap();
+    verifier.update(output);
+    assert!(verifier.finish(patch).is_err());
+
+    let (full, full_header) = bundle(&payload_hash());
+    assert!(full.delta_output(0).is_err());
+    assert!(push_all(&full, &full_header).into_patch().is_err());
+}
+
+/// Verifies that a bundle is verified only with a verified payload of the same opened
+/// bundle for each of its payloads.
+#[test]
+fn bundles_are_verified_only_with_all_their_payloads() {
+    let (opened, payload_header) = bundle(&payload_hash());
+    assert!(opened.finish(&[]).is_err());
+    let payload = push_all(&opened, &payload_header).into_payload().unwrap();
+    let again = push_all(&opened, &payload_header).into_payload().unwrap();
+    assert!(opened.finish(&[payload, again]).is_err());
+
+    let (other, other_header) = bundle(&payload_hash());
+    let foreign = push_all(&other, &other_header).into_payload().unwrap();
+    assert!(opened.finish(&[foreign]).is_err());
+
+    let payload = push_all(&opened, &payload_header).into_payload().unwrap();
+    let verified = opened.finish(&[payload]).unwrap();
+    assert_eq!(verified.hash(), opened.hash());
 }

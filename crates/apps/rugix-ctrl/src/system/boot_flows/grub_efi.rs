@@ -20,6 +20,8 @@ use super::BootFlow;
 use super::BootFlowResult;
 use super::rugix::RugixBootFlow;
 use crate::system::ConfigPartition;
+use rugix_bundle_core::VerifiedBundle;
+
 use crate::system::boot_groups::BootGroup;
 
 #[derive(Debug)]
@@ -75,7 +77,7 @@ impl BootFlow for GrubEfi {
             .whatever("unable to make config partition mountable")?
     }
 
-    fn post_install(&self, group: &BootGroup) -> BootFlowResult<()> {
+    fn post_install(&self, group: &BootGroup, _bundle: &VerifiedBundle) -> BootFlowResult<()> {
         let Some(boot_slot) = self.inner.boot_slot(group)? else {
             // Boot slot is not defined; nothing to do.
             return Ok(());

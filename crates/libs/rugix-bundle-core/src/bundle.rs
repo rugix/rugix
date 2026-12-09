@@ -39,15 +39,20 @@ use crate::format::BundleEncryption;
 use crate::format::BundleHeader;
 use crate::format::KeyEnvelope;
 use crate::format::KeyEnvelopes;
+use crate::format::PayloadEntry;
 use crate::format::PayloadHeader;
 use crate::format::SealedPayloadHeader;
 use crate::format::Signatures;
 use crate::format::StoredBundleHeader;
 use crate::format::decode::decode_slice;
 use crate::payload::Authentic;
+use crate::payload::BundleId;
+use crate::payload::DeltaOutputVerifier;
 use crate::payload::Inspected;
 use crate::payload::PayloadVerifier;
 use crate::payload::Trust;
+use crate::payload::VerifiedBundle;
+use crate::payload::VerifiedPayload;
 use crate::signatures::SignatureCheck;
 use crate::signatures::SignaturePolicy;
 use crate::signatures::check_signatures;
@@ -301,6 +306,17 @@ impl AuthenticBundle {
     pub fn authentication(&self) -> Authentication {
         self.authentication
     }
+
+    /// Check that `payloads` are the verified payloads of this bundle, one for each
+    /// payload and in order.
+    pub fn finish(&self, payloads: &[VerifiedPayload<Authentic>]) -> BundleResult<VerifiedBundle> {
+        VerifiedBundle::new(
+            self.opened.id,
+            self.hash(),
+            self.header().payload_index.len(),
+            payloads,
+        )
+    }
 }
 
 /// Bundle opened for inspection, without authentication.
@@ -389,6 +405,9 @@ pub trait OpenedBundle: sealed::Sealed {
         index: usize,
         encoded_header: &[u8],
     ) -> BundleResult<PayloadVerifier<Self::Trust>>;
+
+    /// Create the verifier of the output of delta payload `index`.
+    fn delta_output(&self, index: usize) -> BundleResult<DeltaOutputVerifier<Self::Trust>>;
 }
 
 impl OpenedBundle for AuthenticBundle {
@@ -404,6 +423,10 @@ impl OpenedBundle for AuthenticBundle {
         encoded_header: &[u8],
     ) -> BundleResult<PayloadVerifier<Authentic>> {
         self.opened.payload(index, encoded_header)
+    }
+
+    fn delta_output(&self, index: usize) -> BundleResult<DeltaOutputVerifier<Authentic>> {
+        self.opened.delta_output(index)
     }
 }
 
@@ -421,6 +444,10 @@ impl OpenedBundle for InspectedBundle {
     ) -> BundleResult<PayloadVerifier<Inspected>> {
         self.opened.payload(index, encoded_header)
     }
+
+    fn delta_output(&self, index: usize) -> BundleResult<DeltaOutputVerifier<Inspected>> {
+        self.opened.delta_output(index)
+    }
 }
 
 mod sealed {
@@ -432,6 +459,7 @@ mod sealed {
 /// Stored header with its decoded or decrypted content and the keys of an encrypted
 /// bundle.
 struct OpenedHeader {
+    id: BundleId,
     header_raw: Vec<u8>,
     hash_algorithm: HashAlgorithm,
     header: Option<BundleHeader>,
@@ -448,6 +476,7 @@ impl OpenedHeader {
             None => (None, None),
         };
         Self {
+            id: BundleId::next(),
             header_raw: parsed.header_raw,
             hash_algorithm: parsed.hash_algorithm,
             header: parsed.header,
@@ -487,7 +516,7 @@ impl OpenedHeader {
         Ok(())
     }
 
-    fn payload<T: Trust>(&self, index: usize, encoded: &[u8]) -> BundleResult<PayloadVerifier<T>> {
+    fn entry(&self, index: usize) -> BundleResult<(&BundleHeader, &PayloadEntry)> {
         let Some(header) = &self.header else {
             bail!("bundle is encrypted, its content key is required");
         };
@@ -495,6 +524,23 @@ impl OpenedHeader {
             .payload_index
             .get(index)
             .ok_or_else(|| whatever!("payload {index} is not in the bundle header"))?;
+        Ok((header, entry))
+    }
+
+    fn delta_output<T: Trust>(&self, index: usize) -> BundleResult<DeltaOutputVerifier<T>> {
+        let (_, entry) = self.entry(index)?;
+        let Some(delta_encoding) = &entry.delta_encoding else {
+            bail!("payload {index} is not a delta payload");
+        };
+        Ok(DeltaOutputVerifier::new(
+            self.id,
+            index,
+            delta_encoding.original_hash,
+        ))
+    }
+
+    fn payload<T: Trust>(&self, index: usize, encoded: &[u8]) -> BundleResult<PayloadVerifier<T>> {
+        let (header, entry) = self.entry(index)?;
         if header.hash_algorithm.hash(encoded).as_bytes() != entry.header_hash.raw {
             return Err(BundleError::Integrity.report("invalid payload header hash"));
         }
@@ -518,7 +564,9 @@ impl OpenedHeader {
             bail!("encrypted payloads must use a block encoding with block sizes");
         }
         PayloadVerifier::new(
+            self.id,
             index,
+            entry.delta_encoding.is_some(),
             self.keys.clone(),
             block_encoding,
             header.hash_algorithm,
