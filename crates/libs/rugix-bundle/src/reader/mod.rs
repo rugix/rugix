@@ -426,8 +426,14 @@ impl BundleReader {
                 let payload_header = decode_slice::<format::PayloadHeader>(
                     &keys.open_payload_header(this_payload, sealed.sealed.raw)?,
                 )?;
-                if payload_header.block_encoding.is_none() {
-                    bail!("encrypted payloads must use a block encoding");
+                // Encryption changes the size of every block, so a fixed block size cannot
+                // locate encrypted blocks.
+                if payload_header
+                    .block_encoding
+                    .as_ref()
+                    .is_none_or(|encoding| encoding.block_sizes.is_none())
+                {
+                    bail!("encrypted payloads must use a block encoding with block sizes");
                 }
                 payload_header
             }

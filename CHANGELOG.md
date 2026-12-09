@@ -23,9 +23,12 @@
 - Rugix Ctrl decrypts bundles with the pre-shared keys configured under
   `encryption.keys` in `/etc/rugix/ctrl.toml`. `rugix-ctrl update install`,
   `rugix-ctrl apps install`, and `rugix-ctrl bundle inspect` take key envelopes with
-  `--key-envelope`. Rugix Ctrl checks the signatures of a bundle before it uses a key
-  envelope, and accepts a content key only if it matches the commitment in the signed
-  header.
+  `--key-envelope`. Rugix Ctrl decrypts a bundle only once its signatures satisfy the
+  signature settings or its hash is given with `--bundle-hash`, and accepts a content
+  key only if it matches the commitment in the signed header.
+  `--insecure-skip-bundle-verification` does not install encrypted bundles, and
+  `rugix-ctrl bundle inspect` shows the content of an encrypted bundle only if its
+  signatures satisfy the signature settings.
 
 - Earlier versions of Rugix Ctrl reject encrypted bundles. Keep shipping unencrypted
   bundles until all devices, including the systems they may roll back to, run a

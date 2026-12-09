@@ -23,14 +23,22 @@ use tracing::info;
 
 use crate::args::DeltaCmd;
 use crate::encryption::encryption;
+use crate::encryption::private_temp_dir;
 use crate::unpack::unpack;
 
 /// Create a delta bundle from an old and a new bundle.
 pub(crate) fn delta(cmd: &DeltaCmd) -> BundleResult<()> {
-    let old_dir = tempfile::TempDir::new().whatever("unable to create old-bundle workspace")?;
+    // Content keys are only accepted for encrypted bundles, whose deltas would reveal
+    // their content if they were not encrypted as well.
+    if (cmd.old_content_key.is_some() || cmd.new_content_key.is_some())
+        && cmd.encryption.content_key.is_none()
+    {
+        bail!("the delta of encrypted bundles must be encrypted, use --encrypt-with");
+    }
+    let old_dir = private_temp_dir()?;
     info!(directory = ?old_dir.path(), "unpacking old update bundle");
     unpack(&cmd.old, old_dir.path(), cmd.old_content_key.as_deref())?;
-    let new_dir = tempfile::TempDir::new().whatever("unable to create new-bundle workspace")?;
+    let new_dir = private_temp_dir()?;
     info!(directory = ?new_dir.path(), "unpacking new update bundle");
     unpack(&cmd.new, new_dir.path(), cmd.new_content_key.as_deref())?;
     let old_manifest = read_manifest(old_dir.path(), "old")?;

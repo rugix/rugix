@@ -12,10 +12,10 @@
 //! key for recipients. They are delivered separately from the bundle or embedded in its
 //! unsigned metadata, and adding them does not change the bundle hash.
 //!
-//! Readers check the signatures of a bundle before they use any key envelope or
-//! decrypt anything. A content key unlocks a bundle only if it matches the signed
-//! commitment, so a wrong or tampered key envelope cannot make a bundle decrypt to
-//! anything other than the signed content.
+//! Readers authenticate the stored header, with its signatures or an expected bundle
+//! hash, before they use any key envelope or decrypt anything. A content key unlocks a
+//! bundle only if it matches the authenticated commitment, so a wrong or tampered key
+//! envelope cannot make a bundle decrypt to anything other than the signed content.
 //!
 //! # Scheme 1
 //!
@@ -26,7 +26,9 @@
 //! - The commitment is `C = HMAC-SHA-512(K, "rugix-key-commitment-v1")`, all 64 bytes.
 //! - Each bundle has a random salt of 32 bytes. With `PRK = HKDF-Extract-SHA-512(salt,
 //!   K)`, the bundle uses the 32-byte keys `K_meta = HKDF-Expand-SHA-512(PRK,
-//!   "rugix-v1-metadata")` and `K_data = HKDF-Expand-SHA-512(PRK, "rugix-v1-blocks")`.
+//!   "rugix-v1-metadata" || 0x00 || cipher)` and `K_data = HKDF-Expand-SHA-512(PRK,
+//!   "rugix-v1-blocks" || 0x00 || cipher)`, where `cipher` is the name of the cipher as
+//!   stored in the bundle, for example `aes-256-gcm`.
 //! - The [`Cipher`] is AES-256-GCM or ChaCha20-Poly1305 with 12-byte nonces, 16-byte tags
 //!   appended to the ciphertext, and empty associated data.
 //! - The bundle header is encrypted with `K_meta` and the nonce `0^96`.
@@ -37,6 +39,11 @@
 //!   they are stored, so deduplicated blocks do not count.
 //!
 //! Encrypted payloads must use a block encoding, so that every block is verified.
+//!
+//! Nonces never repeat under a key, because they are derived from positions. With
+//! AES-256-GCM, the confidentiality bound still depends on the amount of data encrypted
+//! under `K_data`: for a bundle of 1 TiB, the advantage of an attacker stays below about
+//! 2^-57, which leaves ample margin for any realistic update.
 
 pub mod envelope;
 mod keys;
@@ -84,6 +91,7 @@ mod tests {
 
     use tempfile::TempDir;
 
+    use super::BundleKeys;
     use super::Cipher;
     use super::ContentKey;
     use super::PreSharedKey;
@@ -100,6 +108,59 @@ mod tests {
     use crate::reader::BundleSource;
 
     const SLOT_NAME: &str = "confidential-slot";
+
+    /// Verifies the constructions of scheme 1 against vectors computed independently
+    /// with the Python `cryptography` package, so that a change of a label, nonce, or
+    /// key derivation cannot go unnoticed.
+    #[test]
+    fn scheme_1_matches_independent_vectors() {
+        let key = ContentKey::from_bytes(zeroize::Zeroizing::new(std::array::from_fn(|i| i as u8)));
+        let psk = PreSharedKey::from_pem(
+            pem_rfc7468::encode_string(
+                "RUGIX PRESHARED KEY",
+                pem_rfc7468::LineEnding::LF,
+                &std::array::from_fn::<u8, 32, _>(|i| 32 + i as u8),
+            )
+            .unwrap()
+            .as_bytes(),
+        )
+        .unwrap();
+        let commitment = key.commitment();
+        assert_eq!(
+            commitment.to_string(),
+            "11e767a139d57182103a6019b29ea5db9268b4401b6f0b438394f36fafef5d77\
+             e0a6f372dde9eeadc325f31696e6656d5aca6a54a730393b5a915c25e096a21d"
+        );
+        assert_eq!(psk.id().to_string(), "81709be35473786600b4c44391e96b5d");
+        let envelope = KeyEnvelope::new(&key, std::slice::from_ref(&psk)).unwrap();
+        assert_eq!(
+            hex::encode(&envelope.psk_recipients[0].wrapped_key.raw),
+            "188dd6b8867931806fc3d66302e95944ef940eb12f546976bf87b4ed01300fb1a58fdaf9e3888bec"
+        );
+        for (cipher, header, payload_header, block) in [
+            (
+                Cipher::Aes256Gcm,
+                "feaa9819fda2789164785b6ba1a5c3f06f4b23286ce3",
+                "5a210e8c969ab7efac21e9815f2713e979e8679e100a562197e31e256e55",
+                "8d267cb75cf2c3271d5cd07fd5c9b45a427603438b",
+            ),
+            (
+                Cipher::ChaCha20Poly1305,
+                "8ff39eaa20c123f0cb08ffaf18e0877cedffcf41dc4d",
+                "ad36fe451d3d5286bbd8f89a2593599adba87ef7595f28780a05a6072799",
+                "f71b10a5174c307e8ce94426616fc2894f73a240f7",
+            ),
+        ] {
+            let keys = BundleKeys::derive(&key, cipher, &[0xa5; 32]).unwrap();
+            let sealed = |result: crate::BundleResult<Vec<u8>>| hex::encode(result.unwrap());
+            assert_eq!(sealed(keys.seal_header(b"header".to_vec())), header);
+            assert_eq!(
+                sealed(keys.seal_payload_header(0, b"payload header".to_vec())),
+                payload_header
+            );
+            assert_eq!(sealed(keys.seal_block(1, 2, b"block".to_vec())), block);
+        }
+    }
 
     /// Bundle directory with a payload that contains a repeated region.
     fn bundle_dir(block_encoding: &str) -> (TempDir, Vec<u8>) {

@@ -1,7 +1,7 @@
 //! Content keys, pre-shared keys, and key commitments.
 //!
-//! Keys are stored as PEM files, labeled `RUGIX CONTENT KEY` or `RUGIX PRE-SHARED
-//! KEY`, so that one kind of key cannot be used as the other by mistake.
+//! Keys are stored as PEM files, labeled `RUGIX CONTENT KEY` or `RUGIX PRESHARED KEY`,
+//! so that one kind of key cannot be used as the other by mistake.
 
 use std::fmt;
 use std::io::Read;

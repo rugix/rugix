@@ -2,6 +2,7 @@
 
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use reportify::ResultExt;
@@ -16,6 +17,7 @@ use rugix_bundle::encryption::envelope::add_key_envelope;
 use rugix_bundle::encryption::envelope::read_key_envelope_file;
 use rugix_bundle::format::KeyEnvelope;
 use rugix_bundle::reader::BundleReader;
+use tempfile::TempDir;
 
 use crate::args::CipherArg;
 use crate::args::EncryptArgs;
@@ -91,6 +93,16 @@ pub(crate) fn unseal(reader: &mut BundleReader, content_key: Option<&Path>) -> B
         (false, Some(_)) => bail!("bundle is not encrypted, but a content key was given"),
         (false, None) => Ok(()),
     }
+}
+
+/// Create a temporary directory that only its owner can access.
+///
+/// Commands stage decrypted payloads and the inputs of encrypted bundles in it.
+pub(crate) fn private_temp_dir() -> BundleResult<TempDir> {
+    tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .whatever("unable to create temporary directory")
 }
 
 /// Write a new key file that only its owner can read.

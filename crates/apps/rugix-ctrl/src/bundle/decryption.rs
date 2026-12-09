@@ -2,9 +2,11 @@
 //!
 //! [`unseal_bundle`] unwraps the content key of an encrypted bundle from the key
 //! envelopes given with a request or embedded in the bundle, using the keys configured
-//! under `encryption` in `/etc/rugix/ctrl.toml`. Callers check the bundle's signatures
-//! before, so that the key commitment that selects the content key is authentic.
+//! under `encryption` in `/etc/rugix/ctrl.toml`. Callers must authenticate the bundle
+//! header before, with its signatures or an expected bundle hash, so that the key
+//! commitment that selects the content key is authentic.
 
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use reportify::ResultExt;
@@ -27,7 +29,7 @@ pub(crate) const MAX_KEY_ENVELOPES: usize = MAX_EMBEDDED_KEY_ENVELOPES;
 /// Decrypt the header of an encrypted bundle with a content key from `key_envelopes`
 /// or from the envelopes embedded in the bundle.
 ///
-/// Unencrypted bundles are left as they are.
+/// Invalid envelopes are skipped with a warning, like those of other content keys.
 #[tracing::instrument(level = "debug", skip_all)]
 pub(crate) fn unseal_bundle(
     config: &Config,
@@ -35,15 +37,19 @@ pub(crate) fn unseal_bundle(
     key_envelopes: &[Vec<u8>],
 ) -> CtrlResult<()> {
     let Some(commitment) = reader.key_commitment() else {
-        return Ok(());
+        bail!("bundle is not encrypted");
     };
     if key_envelopes.len() > MAX_KEY_ENVELOPES {
         bail!("at most {MAX_KEY_ENVELOPES} key envelopes may be given");
     }
     let mut envelopes = key_envelopes
         .iter()
-        .map(|envelope| KeyEnvelope::decode(envelope).whatever("invalid key envelope"))
-        .collect::<CtrlResult<Vec<_>>>()?;
+        .filter_map(|envelope| {
+            KeyEnvelope::decode(envelope)
+                .inspect_err(|error| warn!(?error, "skipping invalid key envelope"))
+                .ok()
+        })
+        .collect::<Vec<_>>();
     envelopes.extend(reader.key_envelopes().iter().cloned());
     let keys = configured_keys(config);
     let content_key = resolve_content_key(&commitment, &envelopes, &keys)
@@ -64,13 +70,29 @@ fn configured_keys(config: &Config) -> Vec<PreSharedKey> {
         .unwrap_or_default();
     keys.iter()
         .filter_map(|key| match key {
-            DecryptionKeyConfig::PreShared(key) => PreSharedKey::load(Path::new(&key.path))
-                .inspect_err(|error| {
-                    warn!(path = %key.path, ?error, "skipping decryption key that cannot be loaded");
-                })
-                .ok(),
+            DecryptionKeyConfig::PreShared(key) => {
+                let path = Path::new(&key.path);
+                warn_if_accessible_by_others(path);
+                PreSharedKey::load(path)
+                    .inspect_err(|error| {
+                        warn!(path = %key.path, ?error, "skipping decryption key that cannot be loaded");
+                    })
+                    .ok()
+            }
         })
         .collect()
+}
+
+/// Warn if users other than the owner of a key file can access it.
+fn warn_if_accessible_by_others(path: &Path) {
+    if let Ok(metadata) = std::fs::metadata(path)
+        && metadata.mode() & 0o077 != 0
+    {
+        warn!(
+            ?path,
+            "decryption key is accessible by users other than its owner"
+        );
+    }
 }
 
 #[cfg(test)]

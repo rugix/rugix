@@ -29,6 +29,7 @@ use rugix_chunker::ChunkerAlgorithm;
 use tracing::info;
 
 use crate::args::EncryptArgs;
+use crate::encryption::private_temp_dir;
 
 mod exports;
 
@@ -492,7 +493,7 @@ pub fn pack_docker_compose(cmd: &crate::args::PackDockerComposeCmd) -> BundleRes
 /// - An `app-file` payload for the binary executable.
 pub fn pack_binary(cmd: &crate::args::PackBinaryCmd) -> BundleResult<()> {
     rugix_bundle::manifest::validate_app_name(&cmd.app)?;
-    let bundle_dir = tempfile::TempDir::new().whatever("unable to create temp directory")?;
+    let bundle_dir = private_temp_dir()?;
     let payloads_dir = bundle_dir.path().join("payloads");
     fs::create_dir_all(&payloads_dir).whatever("unable to create payloads directory")?;
 
@@ -562,7 +563,7 @@ pub fn pack_binary(cmd: &crate::args::PackBinaryCmd) -> BundleResult<()> {
 ///   extra included files/directories.
 pub fn pack_generic(cmd: &crate::args::PackGenericCmd) -> BundleResult<()> {
     rugix_bundle::manifest::validate_app_name(&cmd.app)?;
-    let bundle_dir = tempfile::TempDir::new().whatever("unable to create temp directory")?;
+    let bundle_dir = private_temp_dir()?;
     let payloads_dir = bundle_dir.path().join("payloads");
     fs::create_dir_all(&payloads_dir).whatever("unable to create payloads directory")?;
 

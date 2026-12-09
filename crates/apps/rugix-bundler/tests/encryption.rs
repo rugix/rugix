@@ -84,4 +84,16 @@ fn encrypted_bundles_round_trip_through_the_bundler() {
         "encryption embed-envelope plain.rugixb fleet.rugixk out.rugixb",
         "only encrypted bundles take key envelopes",
     );
+
+    // The next release gets its own content key. Its slot is not a default delta slot,
+    // so the delta bundle carries the payload in full, which tests the encryption of the
+    // delta without requiring `xdelta3`.
+    succeeds("encryption generate-content-key next.key");
+    succeeds("bundle --encrypt-with next.key bundle next.rugixb");
+    let delta = "delta --old-content-key content.key --new-content-key next.key \
+                 encrypted.rugixb next.rugixb";
+    fails_with(&format!("{delta} delta.rugixb"), "must be encrypted");
+    succeeds(&format!("{delta} --encrypt-with next.key delta.rugixb"));
+    assert!(!succeeds("inspect delta.rugixb").contains("secret-slot"));
+    assert!(succeeds("inspect --content-key next.key delta.rugixb").contains("secret-slot"));
 }

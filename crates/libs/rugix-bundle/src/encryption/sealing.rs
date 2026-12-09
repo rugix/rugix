@@ -85,8 +85,10 @@ impl BundleKeys {
         if salt.len() != SALT_SIZE {
             bail!("encryption salt must have {SALT_SIZE} bytes");
         }
-        let derive = |label| {
-            let key = derive_key(salt, key.as_bytes(), label);
+        // Binding the keys to the cipher keeps one key from being used with two ciphers.
+        let derive = |label: &[u8]| {
+            let info = [label, &[0], cipher.as_str().as_bytes()].concat();
+            let key = derive_key(salt, key.as_bytes(), &info);
             UnboundKey::new(cipher.algorithm(), key.as_slice())
                 .map(LessSafeKey::new)
                 .whatever("unable to create cipher key")

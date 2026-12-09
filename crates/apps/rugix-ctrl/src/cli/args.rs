@@ -230,6 +230,9 @@ pub enum UpdateRebootType {
 #[derive(Debug, Parser)]
 pub enum BundleCommand {
     /// Inspect bundle metadata without installing or verifying signatures.
+    ///
+    /// Encrypted bundles are decrypted with the configured decryption keys, but only if
+    /// their signatures satisfy the configured signature settings.
     Inspect {
         /// Bundle path, HTTP(S) URL, or - to read from standard input.
         bundle: String,

@@ -77,11 +77,6 @@ pub const MAX_EMBEDDED_KEY_ENVELOPES: usize = 16;
 /// Largest section of key envelopes embedded in a bundle.
 pub const KEY_ENVELOPES_SIZE_LIMIT: NumBytes = NumBytes::kibibytes(256);
 
-/// Largest number of recipients for which a reader tries to unwrap a content key.
-///
-/// Bounds the work that envelopes of untrusted origin can cause.
-pub const MAX_UNWRAP_ATTEMPTS: usize = 16;
-
 const PSK_WRAP_LABEL: &[u8] = b"rugix-psk-wrap-v1";
 const WRAPPED_KEY_SIZE: usize = KEY_SIZE + 8;
 
@@ -124,6 +119,9 @@ impl KeyEnvelope {
             bail!("data is not a key envelope");
         }
         let envelope = <Self as crate::format::decode::Decode>::decode(&mut decoder, head)?;
+        if !decoder.into_inner().is_empty() {
+            bail!("key envelope is followed by trailing data");
+        }
         if envelope.version != KEY_ENVELOPE_VERSION {
             bail!(
                 "unsupported key envelope version {}, this version supports version \
@@ -166,15 +164,18 @@ pub fn read_key_envelope_file(path: &Path) -> BundleResult<Vec<u8>> {
 
 /// Unwrap the content key with `commitment` from `envelopes` with one of `psks`.
 ///
-/// Envelopes for other content keys and recipients for other keys are skipped. At most
-/// [`MAX_UNWRAP_ATTEMPTS`] recipients are tried. Fails unless an unwrapped key matches
-/// `commitment`.
+/// Envelopes for other content keys and recipients for other keys are skipped. Fails
+/// unless an unwrapped key matches `commitment`.
+///
+/// Every recipient that names one of `psks` is tried. The size limits of envelopes bound
+/// this work, and each attempt takes microseconds, so that recipients forged with the
+/// public identifier of a key cannot hide a genuine recipient behind them.
 pub fn resolve_content_key(
     commitment: &KeyCommitment,
     envelopes: &[KeyEnvelope],
     psks: &[PreSharedKey],
 ) -> BundleResult<ContentKey> {
-    let mut attempts = 0;
+    let psks = psks.iter().map(|psk| (psk.id(), psk)).collect::<Vec<_>>();
     for envelope in envelopes {
         if envelope.commitment().ok().as_ref() != Some(commitment) {
             continue;
@@ -183,13 +184,7 @@ pub fn resolve_content_key(
             let Ok(id) = PreSharedKeyId::from_slice(&recipient.key_id.raw) else {
                 continue;
             };
-            for psk in psks.iter().filter(|psk| psk.id() == id) {
-                if attempts == MAX_UNWRAP_ATTEMPTS {
-                    return Err(BundleError::Limit.report(format!(
-                        "no content key found within {MAX_UNWRAP_ATTEMPTS} unwrap attempts"
-                    )));
-                }
-                attempts += 1;
+            for (_, psk) in psks.iter().filter(|(psk_id, _)| *psk_id == id) {
                 match unwrap_with_psk(&recipient.wrapped_key.raw, commitment, psk) {
                     Ok(key) => return Ok(key),
                     Err(error) => debug!(key_id = %id, ?error, "unable to unwrap content key"),
@@ -199,7 +194,7 @@ pub fn resolve_content_key(
     }
     let ids = psks
         .iter()
-        .map(|psk| psk.id().to_string())
+        .map(|(id, _)| id.to_string())
         .collect::<Vec<_>>()
         .join(", ");
     bail!(

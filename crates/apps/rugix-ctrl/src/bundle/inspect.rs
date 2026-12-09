@@ -19,6 +19,8 @@ use crate::components::bundle_component_declarations;
 use crate::components::component_output;
 use crate::config::load_ctrl_config;
 use crate::error::CtrlResult;
+use crate::operations::install::signature_policies;
+use crate::operations::install::verify_bundle_signatures;
 use crate::schema::bundle::BundleAppArchiveDeliveryOutput;
 use crate::schema::bundle::BundleAppFileDeliveryOutput;
 use crate::schema::bundle::BundleCipherOutput;
@@ -38,7 +40,9 @@ use crate::schema::bundle::BundleUpdateTypeOutput;
 /// Inspect metadata without verifying signatures.
 ///
 /// An encrypted bundle is decrypted with the keys of the device configuration and a
-/// content key from `key_envelopes` or from the envelopes embedded in the bundle.
+/// content key from `key_envelopes` or from the envelopes embedded in the bundle, but
+/// only if its signatures satisfy the signature settings of the device configuration.
+/// Otherwise, the key commitment that selects the content key would not be authentic.
 #[tracing::instrument(level = "debug", skip_all)]
 pub(crate) fn inspect(
     source: InstallSource,
@@ -56,7 +60,14 @@ pub(crate) fn inspect(
                 .whatever("unable to read bundle")?;
             let encryption = encryption_output(&reader);
             if reader.is_sealed() {
-                unseal_bundle(&load_ctrl_config()?, &mut reader, key_envelopes)?;
+                let config = load_ctrl_config()?;
+                if !verify_bundle_signatures(&signature_policies(&config, None)?, &reader) {
+                    bail!(
+                        "encrypted bundles are decrypted only if their signatures satisfy the \
+                        signature settings"
+                    );
+                }
+                unseal_bundle(&config, &mut reader, key_envelopes)?;
             }
             Ok(inspect_reader(&reader)?.with_encryption(encryption))
         },
