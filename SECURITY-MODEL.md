@@ -248,11 +248,14 @@ matches the delta's input hash, applies the verified patch data, and streams the
 reconstructed output to the target slot. It checks the output's hash at the end,
 and a mismatch fails the installation before the slot is selected for booting.
 
-A system bundle can contain `execute` payloads. Rugix Ctrl passes their verified
-data to a handler command that the bundle names, which runs as root during
-installation. Changes such a handler makes outside the target slot are not
-covered by slot rollback. A signing key that a device trusts can therefore run
-any code as root on it.
+Full system and incremental bundles can contain `execute` payloads. Rugix Ctrl
+passes their verified data to a handler command that the bundle names, which
+runs as root during installation. Changes such a handler makes outside the
+target slot are not covered by slot rollback. App bundles cannot contain
+`execute` payloads, but their workloads run with the privileges that their
+orchestrator configuration grants, which can include root. A signing key that a
+device trusts can therefore run any code as root on it, whatever type of bundle
+it signs.
 
 Signature verification works as follows:
 
@@ -424,12 +427,15 @@ Tests are named by their function. Unit tests live next to the code in
   - Likelihood: Low. Impact: High.
   - Mitigations: The likelihood rates the theft of a key that the integrator
     protects as R2 requires. Once an attacker holds a key that satisfies a
-    policy on its own, its bundles verify like genuine ones. Rugix limits the
-    damage: short-lived signer certificates expire, policies can require
-    signatures from independent keys, and trusted roots can be replaced with an
-    update (see [Signing Keys](#signing-keys)). Keys can stay in an HSM through
-    external signing. Rugix Ctrl does not check revocation, so a stolen signer
-    stays usable until its certificate expires or its root is removed.
+    policy on its own, its bundles verify like genuine ones. This holds for
+    every type of bundle: full system, incremental, and app bundles can all run
+    code as root, so a key meant only for apps is as powerful as any other.
+    Rugix limits the damage: short-lived signer certificates expire, policies
+    can require signatures from independent keys, and trusted roots can be
+    replaced with an update (see [Signing Keys](#signing-keys)). Keys can stay
+    in an HSM through external signing. Rugix Ctrl does not check revocation, so
+    a stolen signer stays usable until its certificate expires or its root is
+    removed.
   - Verification: Key custody cannot be tested by Rugix. Unit:
     `test_verification_accepts_rotated_roots_in_either_order` shows that a
     device can trust an old and a new root at once;
@@ -582,15 +588,7 @@ Tests are named by their function. Unit tests live next to the code in
     tests show that a wipe creates a new volume and key; whether old data is
     unrecoverable depends on the storage and cannot be tested here.
 
-- **T18: Install a system update with a key that should only sign apps.**
-  - Actors: TA4. Assets: AT1, AT3. Boundaries: TB3.
-  - Likelihood: Medium. Impact: High.
-  - Mitigations: Rugix Ctrl applies the same signature settings to system and
-    app bundles, so every trusted signer can sign both. Integrators protect app
-    signing keys like system signing keys (R2).
-  - Verification: Design limitation without a test.
-
-- **T19: Reach app services without authorization through exports.**
+- **T18: Reach app services without authorization through exports.**
   - Actors: TA1. Assets: AT1, AT5. Boundaries: TB5.
   - Likelihood: Medium. Impact: Medium.
   - Mitigations: Exports carry no authentication. Integrators bind services to
@@ -598,7 +596,7 @@ Tests are named by their function. Unit tests live next to the code in
   - Verification: Not testable in Rugix: access control belongs to the exposing
     tool and the workload.
 
-- **T20: Read bundle contents in transit, for example proprietary software.**
+- **T19: Read bundle contents in transit, for example proprietary software.**
   - Actors: TA1. Assets: AT1. Boundaries: TB1.
   - Likelihood: Medium. Impact: Low.
   - Mitigations: Bundles are not encrypted. HTTPS protects them in transit;
@@ -608,7 +606,7 @@ Tests are named by their function. Unit tests live next to the code in
   - Verification: Not applicable: confidentiality of bundles is not a goal of
     the bundle format.
 
-- **T21: Ship malicious code through a compromised dependency or a manipulated
+- **T20: Ship malicious code through a compromised dependency or a manipulated
   Rugix release.**
   - Actors: TA5. Assets: AT1, AT6. Boundaries: TB6.
   - Likelihood: Low. Impact: High.
@@ -651,13 +649,15 @@ described here, please report it privately anyway.
   or `dangerously-insecure`, enable.
 - Code that a validly signed bundle runs, including `execute` payload handlers
   and app workloads.
+- Signing any type of bundle with a key meant for one type, for example a full
+  system update with a key meant for apps (T7).
 - Installing an older or foreign validly signed bundle that no configured
   component requirement forbids (T8).
 - Accepting a signer whose certificate was compromised but has not expired (T7).
 - Accepting a bundle that satisfies any one of several configured signature
   policies, for example a recovery policy (see [Signing Keys](#signing-keys)).
 - Effects of an incorrect device clock (T9).
-- Unencrypted bundle contents (T20) and unauthenticated exports (T19).
+- Unencrypted bundle contents (T19) and unauthenticated exports (T18).
 - Offline attacks on devices without boot integrity (T14).
 
 ## Security Requirements
@@ -701,11 +701,11 @@ explains each setting.
   authenticated source.
 - **R2:** Use a dedicated CA for update signing and a separate root per product
   or product line. Keep signing keys in an HSM or a protected CI environment,
-  protect app signing keys like system signing keys, and issue short-lived
-  signer certificates whose validity covers the time a bundle must stay
-  installable. Consider policies that require signatures from independent keys,
-  with a separate root for each requirement, and plan key recovery as described
-  in [Signing Keys](#signing-keys).
+  protect every key that satisfies a policy alike, whatever bundles it is meant
+  for, and issue short-lived signer certificates whose validity covers the time
+  a bundle must stay installable. Consider policies that require signatures from
+  independent keys, with a separate root for each requirement, and plan key
+  recovery as described in [Signing Keys](#signing-keys).
 - **R3:** Declare the system version and the product as components in every full
   system update, and the versions of apps and incremental payloads in their
   bundles. On the device, add a policy component in `/etc/rugix/components` that
@@ -787,7 +787,7 @@ Reasonably foreseeable misuse includes:
 - adding untrusted users to the daemon socket group (T11; R7),
 - leaving `rugix.init.shell_on_error` or a persistent overlay enabled in
   production (T15, T16; R4, R9),
-- exposing exported services without authentication (T19; R8), and
+- exposing exported services without authentication (T18; R8), and
 - shipping development or example images as products (R13).
 
 ### Operational Environment and Time in Use
@@ -838,11 +838,7 @@ minor or major release.
   - Reason for acceptance: Unrecoverable erasure of flash storage requires
     encryption or hardware support; R11 requires encryption where it matters.
 
-- **T18:** App signers can sign system updates.
-  - Reason for acceptance: Separate trust domains for apps are not implemented;
-    R2 requires equal protection of all signing keys.
-
-- **T21:** Releases are unsigned and without provenance, and the installer for
+- **T20:** Releases are unsigned and without provenance, and the installer for
   existing Linux systems does not check checksums and uses Docker's test
   channel.
   - Reason for acceptance: Signing and provenance are planned for the release
@@ -868,7 +864,7 @@ applicability and implementation; it is not a declaration of conformity.
     every pull request and every night. A release is published only after these
     checks pass, with exceptions recorded in `deny.toml` and `osv-scanner.toml`,
     together with SBOMs for further monitoring.
-  - Evidence: T21, `.github/workflows/build.yml`.
+  - Evidence: T20, `.github/workflows/build.yml`.
   - Left to the product: Keeping Rugix up to date (R12).
 
 - **(2)(b) Secure by default, reset to original state.** Applies to Rugix: Yes.
@@ -897,7 +893,7 @@ applicability and implementation; it is not a declaration of conformity.
 - **(2)(e) Confidentiality.** Applies to Rugix: Partly.
   - How Rugix addresses it: Encrypts the data partition. Bundles are not
     encrypted, because their confidentiality is not a goal of the bundle format.
-  - Evidence: T14, T20.
+  - Evidence: T14, T19.
   - Left to the product: Enabling encryption (R9) and confidential delivery
     where needed.
 
