@@ -163,6 +163,11 @@ fn delivery_output(entry: &format::PayloadEntry) -> CtrlResult<BundleDeliveryOut
 
 /// Preserve usable metadata and diagnostics even when a signature is malformed.
 fn signature_output(reader: &BundleReader, bytes: &[u8]) -> BundleSignatureOutput {
+    if rugix_bundle::signature::exceeds_size_limit(bytes) {
+        return BundleSignatureOutput::new(Default::default()).with_error(Some(
+            "signature exceeds the 64 KiB size limit and is ignored".into(),
+        ));
+    }
     let inspection = match rugix_pki::inspect_cms(bytes) {
         Ok(inspection) => inspection,
         Err(error) => {

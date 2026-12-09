@@ -398,7 +398,8 @@ fn signature_diagnostics_do_not_require_valid_or_trusted_signatures() {
         .sign(&rugix_bundle::signature::signed_metadata(&other_path).unwrap())
         .unwrap();
     let mut input = fixture.path.clone();
-    for (index, signature) in [matching, mismatch, b"malformed CMS".to_vec()]
+    let oversized = vec![0; rugix_bundle::signature::MAX_CMS_SIGNATURE_SIZE + 1];
+    for (index, signature) in [matching, mismatch, b"malformed CMS".to_vec(), oversized]
         .into_iter()
         .enumerate()
     {
@@ -411,7 +412,7 @@ fn signature_diagnostics_do_not_require_valid_or_trusted_signatures() {
     }
     let output = inspect(input.to_str().unwrap(), None);
     assert_eq!(output.header_hash, fixture.header_hash);
-    assert_eq!(output.signatures.len(), 3);
+    assert_eq!(output.signatures.len(), 4);
     for signature in &output.signatures[..2] {
         assert_eq!(signature.signer_subjects, vec!["CN=Inspection Signer"]);
         assert!(signature.error.is_none());
@@ -421,6 +422,13 @@ fn signature_diagnostics_do_not_require_valid_or_trusted_signatures() {
     assert!(output.signatures[2].signer_subjects.is_empty());
     assert!(output.signatures[2].header_matches.is_none());
     assert!(output.signatures[2].error.is_some());
+    assert!(output.signatures[3].signer_subjects.is_empty());
+    assert!(
+        output.signatures[3]
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("is ignored"))
+    );
     assert_eq!(output, inspect("-", Some(&metadata_prefix(&input))));
 }
 

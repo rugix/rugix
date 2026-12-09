@@ -926,7 +926,8 @@ mod tests {
             (16, 16, true),
             (17, 0, false),
             (1, max_size, true),
-            (1, max_size + 1, false),
+            // Signatures that exceed the size limit are ignored when they are checked.
+            (1, max_size + 1, true),
             // The signature section is limited to 256 KiB.
             (3, max_size, true),
             (4, max_size, false),
