@@ -5,6 +5,8 @@
 //!
 //! This library provides high-level operations for creating and verifying [CMS
 //! (Cryptographic Message Syntax) signatures](https://datatracker.ietf.org/doc/html/rfc5652).
+//! It is part of Rugix's trusted core: `rugix-bundle-core` uses it to verify bundle
+//! signatures and their certificate chains.
 //!
 //! # Features
 //!
