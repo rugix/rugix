@@ -295,8 +295,10 @@ struct BundleSealing {
 impl BundleSealing {
     /// Derive the keys of a new bundle with a random salt.
     fn new(encryption: &Encryption) -> BundleResult<Self> {
-        let mut salt = [0; SALT_SIZE];
-        aws_lc_rs::rand::fill(&mut salt).whatever("unable to generate encryption salt")?;
+        let salt: [u8; SALT_SIZE] =
+            aws_lc_rs::rand::generate(&aws_lc_rs::rand::SystemRandom::new())
+                .whatever("unable to generate encryption salt")?
+                .expose();
         Ok(Self {
             keys: BundleSealer::new(&encryption.key, encryption.cipher, &salt)?,
             cipher: encryption.cipher,
