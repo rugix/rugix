@@ -156,7 +156,12 @@ impl AppManager {
     ) -> AppsResult<AppDeployment> {
         let app_name = lock.app();
         let revision = match configuration {
-            Some((configuration, _change)) => {
+            Some((configuration, change)) => {
+                if !change.permits(app_name) {
+                    reportify::bail!(
+                        "setting the configuration of app {app_name} is not permitted"
+                    );
+                }
                 let generation_dir = self.generation_dir_unchecked(app_name, generation);
                 Some(self.store_configuration_in(app_name, &generation_dir, configuration)?)
             }

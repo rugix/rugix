@@ -167,15 +167,30 @@ pub(crate) fn authorized_for_tests(
 /// Bundle of a test whose single payload was installed and verified.
 #[cfg(test)]
 pub(crate) fn verified_bundle_for_tests() -> rugix_bundle_core::VerifiedBundle {
+    verified_bundle_with_delivery_for_tests(r#"{ type = "slot", slot = "system" }"#)
+}
+
+/// App bundle of a test for `app` whose single payload was installed and verified.
+#[cfg(test)]
+pub(crate) fn verified_app_bundle_for_tests(app: &str) -> rugix_bundle_core::VerifiedBundle {
+    verified_bundle_with_delivery_for_tests(&format!(
+        r#"{{ type = "app-file", app = "{app}", path = "data" }}"#
+    ))
+}
+
+/// Bundle of a test whose single payload with `delivery` was installed and verified.
+#[cfg(test)]
+fn verified_bundle_with_delivery_for_tests(delivery: &str) -> rugix_bundle_core::VerifiedBundle {
     let directory = tempfile::tempdir().unwrap();
     let path = |name: &str| directory.path().join(name);
     std::fs::create_dir_all(path("bundle/payloads")).unwrap();
     std::fs::write(path("bundle/payloads/data"), b"data").unwrap();
     std::fs::write(
         path("bundle/rugix-bundle.toml"),
-        "update-type = \"full\"\n[[payloads]]\nfilename = \"data\"\n\
-         delivery = { type = \"slot\", slot = \"system\" }\n\
-         block-encoding = { chunker = \"fixed-4\" }\n",
+        format!(
+            "update-type = \"full\"\n[[payloads]]\nfilename = \"data\"\n\
+             delivery = {delivery}\nblock-encoding = {{ chunker = \"fixed-4\" }}\n"
+        ),
     )
     .unwrap();
     let hash = rugix_bundle::builder::pack(&path("bundle"), &path("bundle.rugixb")).unwrap();

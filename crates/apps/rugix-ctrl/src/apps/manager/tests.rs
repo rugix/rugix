@@ -1641,3 +1641,59 @@ fn app_change_proofs_are_bound_to_their_app_manager() {
         AppState::Inactive
     ));
 }
+
+/// Verifies that an installation permits activating and configuring only the app of its
+/// app bundle.
+#[test]
+fn install_permits_cover_only_the_installed_app() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = test_manager(&tempdir);
+    setup_generation(&manager, "example", 1, "#!/bin/sh\nexit 0\n");
+    let lock = manager.lock_app("example").unwrap();
+    let authorized =
+        crate::trust::authorized_for_tests(&crate::operations::install::BundleInstallOptions {
+            app_configuration: Some(crate::apps::configuration::parse("{}").unwrap()),
+            ..Default::default()
+        });
+
+    let system = crate::trust::verified_bundle_for_tests();
+    assert!(authorized.app_activation(&system).is_none());
+    assert!(authorized.configuration_change(&system).is_none());
+
+    let other = crate::trust::verified_app_bundle_for_tests("other");
+    let configuration = crate::apps::configuration::parse("{}").unwrap();
+    let change = authorized.configuration_change(&other).unwrap();
+    assert!(
+        manager
+            .prepare_configuration(&lock, 1, Some((&configuration, change)))
+            .is_err()
+    );
+    let target = manager.prepare_configuration(&lock, 1, None).unwrap();
+    let mut activation = manager.lock_activation(&lock).unwrap();
+    let admitted = app_change_for_tests(&mut activation, "example", AppChange::Activate(1));
+    let permit = authorized.app_activation(&other).unwrap();
+    assert!(
+        manager
+            .activate_deployment(&lock, target, admitted, permit)
+            .is_err()
+    );
+    drop(activation);
+    assert!(matches!(
+        manager.read_state("example").unwrap(),
+        AppState::Inactive
+    ));
+
+    let example = crate::trust::verified_app_bundle_for_tests("example");
+    assert!(
+        authorized
+            .app_activation(&example)
+            .unwrap()
+            .permits("example")
+    );
+    assert!(
+        authorized
+            .configuration_change(&example)
+            .unwrap()
+            .permits("example")
+    );
+}

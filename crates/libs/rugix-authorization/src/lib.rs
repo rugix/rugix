@@ -21,8 +21,6 @@
 
 #![forbid(unsafe_code)]
 
-use std::marker::PhantomData;
-
 use reportify::Report;
 use reportify::bail;
 use rugix_admission::AdmissionOverride;
@@ -322,11 +320,18 @@ impl AuthorizedInstall {
         }
     }
 
-    /// Permission to set the configuration of the installed app, if the request sets it.
-    pub fn configuration_change(&self) -> Option<ConfigurationChange<'_>> {
-        self.sets_app_configuration.then_some(ConfigurationChange {
-            _evidence: PhantomData,
-        })
+    /// Permission to set the configuration of the app that the installation of `bundle`
+    /// installed, if the request sets it and `bundle` is an app bundle.
+    pub fn configuration_change<'a>(
+        &'a self,
+        bundle: &'a VerifiedBundle,
+    ) -> Option<ConfigurationChange<'a>> {
+        match bundle.scope() {
+            Scope::App(app) if self.sets_app_configuration => {
+                Some(ConfigurationChange { app: Some(app) })
+            }
+            _ => None,
+        }
     }
 }
 
@@ -375,7 +380,15 @@ impl AppActivation<'_> {
 /// Permission to set an app's configuration.
 #[derive(Debug, Clone, Copy)]
 pub struct ConfigurationChange<'a> {
-    _evidence: PhantomData<&'a ()>,
+    /// App whose configuration may be set, or `None` for any app.
+    app: Option<&'a str>,
+}
+
+impl ConfigurationChange<'_> {
+    /// Whether the permission covers `app`.
+    pub fn permits(&self, app: &str) -> bool {
+        self.app.is_none_or(|permitted| permitted == app)
+    }
 }
 
 /// Permission to manage apps, with the compatibility override the request may use.
@@ -397,11 +410,9 @@ impl AppLifecycle {
         AppActivation { app: None }
     }
 
-    /// Permission to set an app's configuration.
+    /// Permission to set the configuration of any app.
     pub fn configuration_change(&self) -> ConfigurationChange<'_> {
-        ConfigurationChange {
-            _evidence: PhantomData,
-        }
+        ConfigurationChange { app: None }
     }
 }
 

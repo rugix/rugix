@@ -214,7 +214,7 @@ pub(crate) fn install_payloads(
     // downloading the bundle again.
     let configuration = match (
         &options.app_configuration,
-        authorized.configuration_change(),
+        authorized.configuration_change(&verified_bundle),
     ) {
         (Some(configuration), Some(change)) => Some((configuration, change)),
         (Some(_), None) => bail!("setting the app configuration is not permitted"),
