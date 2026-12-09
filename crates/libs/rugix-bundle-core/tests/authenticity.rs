@@ -119,10 +119,7 @@ fn key_algorithm_restrictions_apply_to_replacement_roots() {
     let bundle = parse(&header, Some(&signatures), None)
         .authenticate(&unrestricted, &replacing_roots(&authority.root_pem), &[])
         .unwrap();
-    assert_eq!(
-        bundle.authentication(),
-        Authentication::Signatures { policy: 0 }
-    );
+    assert_eq!(bundle.authentication(), Authentication::ReplacementRoot);
 }
 
 /// Verifies that a replacement root cannot override explicit signature policies, even
@@ -215,4 +212,24 @@ fn signature_limits_bound_the_work_before_authentication() {
         panic!("17 signatures were accepted");
     };
     assert_eq!(BundleError::of(&error), BundleError::Limit);
+}
+
+/// Verifies that metadata beyond the size limits is rejected before it is decoded.
+#[test]
+fn metadata_beyond_the_size_limits_is_rejected() {
+    use rugix_bundle_core::BUNDLE_HEADER_SIZE_LIMIT;
+    use rugix_bundle_core::ParsedBundle;
+    use rugix_bundle_core::SIGNATURES_SIZE_LIMIT;
+
+    let oversized = |limit: byte_calc::NumBytes| vec![0; limit.get() as usize + 1];
+    let header = plain_header_raw();
+    for result in [
+        ParsedBundle::parse(oversized(BUNDLE_HEADER_SIZE_LIMIT), None, None),
+        ParsedBundle::parse(header, Some(&oversized(SIGNATURES_SIZE_LIMIT)), None),
+    ] {
+        let Err(error) = result else {
+            panic!("oversized metadata was accepted");
+        };
+        assert_eq!(BundleError::of(&error), BundleError::Limit);
+    }
 }

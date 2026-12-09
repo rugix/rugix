@@ -20,9 +20,37 @@ use crate::error::CtrlResult;
 use crate::schema::config::Config;
 use crate::schema::config::DecryptionKeyConfig;
 
-/// Load the trust anchors of the device configuration.
-pub(crate) fn load_device_trust() -> CtrlResult<TrustConfig> {
-    trust_from_config(&load_ctrl_config()?)
+/// Device configuration with the trust anchors it declares, loaded together so that one
+/// operation never mixes two versions of `/etc/rugix/ctrl.toml`.
+pub(crate) struct DeviceConfiguration {
+    config: Config,
+    trust: TrustConfig,
+}
+
+impl DeviceConfiguration {
+    /// Load the device configuration and its trust anchors.
+    pub(crate) fn load() -> CtrlResult<Self> {
+        let config = load_ctrl_config()?;
+        let trust = trust_from_config(&config)?;
+        Ok(Self { config, trust })
+    }
+
+    /// Device configuration of a test with the trust anchors it declares.
+    #[cfg(test)]
+    pub(crate) fn for_tests(config: Config) -> Self {
+        let trust = trust_for_tests(&config);
+        Self { config, trust }
+    }
+
+    /// The configuration.
+    pub(crate) fn config(&self) -> &Config {
+        &self.config
+    }
+
+    /// The trust anchors that the configuration declares.
+    pub(crate) fn trust(&self) -> &TrustConfig {
+        &self.trust
+    }
 }
 
 /// Trust anchors of a configuration loaded in a test.

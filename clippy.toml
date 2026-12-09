@@ -1,6 +1,6 @@
 # Constructors that widen what a device trusts. Each may be called only at an audited
 # conversion point, which states why with `#[expect(clippy::disallowed_methods)]`.
-# `scripts/check-trusted-calls.py` checks that such exceptions appear nowhere else.
+# `scripts/check_trusted_calls.py` checks that such exceptions appear nowhere else.
 disallowed-methods = [
     { path = "rugix_bundle_core::TrustConfig::from_device_configuration", reason = "trust anchors come only from the device configuration, see `rugix-ctrl/src/trust.rs`" },
     { path = "rugix_bundle_core::Overrides::trust_header_hash", reason = "verification overrides are explicit root decisions, see `rugix-ctrl/src/operations/install/overrides.rs`" },

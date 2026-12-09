@@ -18,12 +18,18 @@ use si_crypto_hashes::HashDigest;
 use tracing::info;
 use tracing::warn;
 
+use byte_calc::ByteLen;
+use byte_calc::NumBytes;
+
+use crate::BUNDLE_HEADER_SIZE_LIMIT;
 use crate::BundleError;
 use crate::BundleResult;
+use crate::SIGNATURES_SIZE_LIMIT;
 use crate::encryption::BundleKeys;
 use crate::encryption::ContentKey;
 use crate::encryption::KeyCommitment;
 use crate::encryption::check_encryption;
+use crate::encryption::envelope::KEY_ENVELOPES_SIZE_LIMIT;
 use crate::encryption::envelope::MAX_EMBEDDED_KEY_ENVELOPES;
 use crate::encryption::envelope::decode_embedded;
 use crate::encryption::envelope::resolve_content_key;
@@ -63,6 +69,23 @@ impl ParsedBundle {
         signatures: Option<&[u8]>,
         key_envelopes: Option<&[u8]>,
     ) -> BundleResult<Self> {
+        let limit = |what: &str, bytes: &[u8], limit: NumBytes| {
+            if bytes.byte_len() > limit {
+                return Err(BundleError::Limit.report(format!("{what} exceeds the {limit} limit")));
+            }
+            Ok(())
+        };
+        limit("bundle header", &header_raw, BUNDLE_HEADER_SIZE_LIMIT)?;
+        limit(
+            "signature section",
+            signatures.unwrap_or_default(),
+            SIGNATURES_SIZE_LIMIT,
+        )?;
+        limit(
+            "key envelope section",
+            key_envelopes.unwrap_or_default(),
+            KEY_ENVELOPES_SIZE_LIMIT,
+        )?;
         let stored = StoredBundleHeader::decode(&header_raw)?;
         let hash_algorithm = stored.hash_algorithm();
         let (header, encryption) = match stored {
@@ -155,15 +178,12 @@ impl ParsedBundle {
             }
             Some(Authentication::TrustedHash)
         } else if self.is_encrypted() || !overrides.skip_verification {
-            let replaced;
-            let policies = match &overrides.root_cert {
-                Some(root) => {
-                    replaced = trust.signatures.with_replaced_root(root)?;
-                    &replaced
-                }
-                None => trust.signatures.policies(),
-            };
-            self.verify_signatures(policies)
+            match &overrides.root_cert {
+                Some(root) => self
+                    .verify_signatures(&trust.signatures.with_replaced_root(root)?)
+                    .map(|_| Authentication::ReplacementRoot),
+                None => self.verify_signatures(trust.signatures.policies()),
+            }
         } else {
             None
         };
@@ -240,11 +260,14 @@ impl ParsedBundle {
 /// How the header of an [`AuthenticBundle`] was accepted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Authentication {
-    /// Signatures satisfy the configured policy with this index, or the replacement root.
+    /// Signatures satisfy the configured policy with this index.
     Signatures {
         /// Index of the satisfied policy.
         policy: usize,
     },
+    /// A signature chains to the root that an explicit override put in place of the
+    /// configured roots.
+    ReplacementRoot,
     /// The header has the hash trusted by an explicit override.
     TrustedHash,
     /// Authentication of an unencrypted bundle was skipped by an explicit override.

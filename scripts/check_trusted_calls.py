@@ -3,15 +3,17 @@
 
 Clippy's `disallowed-methods` lint, configured in `clippy.toml`, bans these
 constructors, and the workspace lints make the ban an error. Code can still silence
-the lint locally. This check fails if:
+the lint locally, directly or through a lint group. This check fails if:
 
 - `clippy.toml` no longer bans one of the constructors,
-- a crate does not use the workspace lints, or
-- the lint is allowed or expected anywhere but in the audited conversion points and
-  in test code.
+- the workspace lints no longer deny `disallowed_methods`,
+- a crate does not use the workspace lints,
+- an attribute allows or expects the lint, or a group containing it, anywhere but in
+  the audited conversion points and in test code, or
+- Rugix Ctrl opens bundles for inspection outside its inspection module.
 
-Test code is an integration test below a `tests` directory or a module declared right
-after `#[cfg(test)]`, which Rust code here keeps at the end of a source file.
+Test code is an integration test below a `tests` directory or the body of a module
+declared right after `#[cfg(test)]` that ends the source file.
 """
 
 import re
@@ -33,8 +35,16 @@ AUDITED = (
     "crates/apps/rugix-ctrl/src/operations/install/overrides.rs",
 )
 
-EXCEPTION = re.compile(r"(allow|expect)\s*\([^)]*disallowed_methods")
-TEST_MODULE = re.compile(r"^(pub(\(crate\))? )?mod \w+")
+# The only module of Rugix Ctrl that may open bundles for inspection.
+CTRL_SOURCES = "crates/apps/rugix-ctrl/src/"
+CTRL_INSPECTION = "crates/apps/rugix-ctrl/src/bundle/inspect.rs"
+
+# Lints whose exceptions silence `disallowed_methods`.
+SILENCING = r"(clippy::)?disallowed_methods|clippy::(all|style)|warnings"
+ATTRIBUTE = re.compile(r"#!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]", re.S)
+EXCEPTION = re.compile(rf"\b(allow|expect)\s*\((?:[^()]|\([^()]*\))*\b({SILENCING})\b", re.S)
+TEST_MODULE = re.compile(r"#\[cfg\(test\)\]\s*\n(pub(\(crate\))? )?mod \w+\s*\{")
+INSPECTION = re.compile(r"\.inspect\(\)|BundleReader::inspect\b|\bInspectionReader\b|\bInspectedBundle\b")
 
 
 def find_problems(project: Path) -> list[str]:
@@ -44,26 +54,52 @@ def find_problems(project: Path) -> list[str]:
     for path in BANNED:
         if f'"{path}"' not in clippy:
             problems.append(f"clippy.toml does not ban {path}")
+    workspace = (project / "Cargo.toml").read_text()
+    if not re.search(r'^disallowed_methods\s*=\s*"deny"', workspace, re.M):
+        problems.append("Cargo.toml does not deny disallowed_methods")
     for manifest in sorted(project.glob("crates/*/*/Cargo.toml")):
         if not re.search(r"^\[lints\]\s*\nworkspace\s*=\s*true", manifest.read_text(), re.M):
             problems.append(f"{manifest.relative_to(project)} does not use the workspace lints")
     for source in sorted(project.glob("crates/**/*.rs")):
         relative = source.relative_to(project).as_posix()
-        if relative in AUDITED or "/tests/" in f"/{relative}":
+        if "/tests/" in f"/{relative}":
             continue
-        lines = source.read_text().splitlines()
-        test_module = None
-        for number, line in enumerate(lines, start=1):
-            if (
-                test_module is None
-                and line.startswith("#[cfg(test)]")
-                and number < len(lines)
-                and TEST_MODULE.match(lines[number])
-            ):
-                test_module = number
-            if EXCEPTION.search(line) and test_module is None:
-                problems.append(f"{relative}:{number}: disallowed methods allowed outside audited code")
+        text = source.read_text()
+        production = production_end(text)
+
+        def line(offset: int) -> int:
+            return text.count("\n", 0, offset) + 1
+
+        if relative not in AUDITED:
+            for attribute in ATTRIBUTE.finditer(text):
+                if attribute.start() < production and EXCEPTION.search(attribute.group()):
+                    problems.append(
+                        f"{relative}:{line(attribute.start())}: "
+                        "disallowed methods silenced outside audited code"
+                    )
+        if relative.startswith(CTRL_SOURCES) and relative != CTRL_INSPECTION:
+            for usage in INSPECTION.finditer(text, 0, production):
+                problems.append(
+                    f"{relative}:{line(usage.start())}: "
+                    "bundle opened for inspection outside the inspection module"
+                )
     return problems
+
+
+def production_end(text: str) -> int:
+    """Offset where the test module that ends `text` begins, or the end of `text`."""
+    for module in TEST_MODULE.finditer(text):
+        depth = 0
+        for offset in range(module.end() - 1, len(text)):
+            if text[offset] == "{":
+                depth += 1
+            elif text[offset] == "}":
+                depth -= 1
+                if depth == 0:
+                    if not text[offset + 1 :].strip():
+                        return module.start()
+                    break
+    return len(text)
 
 
 def main() -> int:
