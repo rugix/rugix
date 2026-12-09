@@ -50,7 +50,7 @@ model is written for this environment.
 apps, for example after installation with `installer/install-rugix-apps.sh`.
 There, Rugix Ctrl neither updates the system, nor runs as init, nor manages
 state. The protections for app bundles apply, but assumptions AS2 and AS6 depend
-on how the host's administrator maintains the system, and threats T13 to T17 are
+on how the host's administrator maintains the system, and threats T12 to T16 are
 the host's responsibility.
 
 ### Assumptions
@@ -148,9 +148,7 @@ interfaces accept input from parties that may be attackers.
 
 - **Data partition** (partially trusted)
   - Used by: Rugix Ctrl, app workloads, and services that persist state.
-  - Controls: Rugix Ctrl validates relative paths and refuses symlinked path
-    components where workloads could plant them. The store detects corrupted
-    chunks.
+  - Controls: The store detects corrupted chunks.
 
 - **App exports** (untrusted)
   - Used by: Tools that make app services reachable.
@@ -160,9 +158,8 @@ interfaces accept input from parties that may be attackers.
 
 - **Bundle input of Rugix Bundler** (untrusted)
   - Used by: Users who inspect, verify, or unpack bundles.
-  - Controls: The same bundle reader and limits as Rugix Ctrl. `unpack`
-    validates output paths and refuses symlinked components. `signatures verify`
-    applies the device's checks.
+  - Controls: The same bundle reader and limits as Rugix Ctrl.
+    `signatures verify` applies the device's checks.
 
 - **Signing input of Rugix Bundler** (trusted)
   - Used by: Integrator's build environment.
@@ -382,21 +379,7 @@ Tests are named by their function. Unit tests live next to the code in
     `reject_oversized_metadata_before_set_sorting`,
     `reject_excess_signer_infos`.
 
-- **T4: Make Rugix Ctrl or Rugix Bundler read, write, or delete files outside
-  their directories through path traversal in bundle paths or symlinks planted
-  in writable directories.**
-  - Actors: TA1, TA2. Assets: AT1, AT5. Boundaries: TB1, TB7.
-  - Likelihood: Low. Impact: High.
-  - Mitigations: Paths from bundles and app configurations are validated as
-    normal relative paths. Rugix refuses existing symlinked components where
-    untrusted parties could plant them, and replaces symlinked parent
-    directories of component files.
-  - Verification: Unit: `rejects_unsafe_and_nonportable_paths`,
-    `rejects_nested_existing_symlink_components`,
-    `unpack_rejects_symlinked_payload_output_components`,
-    `bundle_component_writer_replaces_symlinked_parent_directory`.
-
-- **T5: Sign bundles with a certificate that should not sign updates, such as a
+- **T4: Sign bundles with a certificate that should not sign updates, such as a
   CA certificate or a certificate issued for another purpose.**
   - Actors: TA4. Assets: AT1. Boundaries: TB3.
   - Likelihood: Low. Impact: High.
@@ -408,7 +391,7 @@ Tests are named by their function. Unit tests live next to the code in
   - Verification: Unit: `ineligible_signer_certificates_are_rejected`,
     `signer_certificate_usage_matches_device`.
 
-- **T6: Exploit a weak or broken signature algorithm, including a future attack
+- **T5: Exploit a weak or broken signature algorithm, including a future attack
   by quantum computers.**
   - Actors: TA4. Assets: AT1. Boundaries: TB3.
   - Likelihood: Low. Impact: High.
@@ -421,7 +404,7 @@ Tests are named by their function. Unit tests live next to the code in
     `ml_dsa_87_signature_with_intermediates_verifies`,
     `signature_settings_decide_accepted_signatures`.
 
-- **T7: Steal a signing key and sign malicious bundles, which can run code as
+- **T6: Steal a signing key and sign malicious bundles, which can run code as
   root during installation.**
   - Actors: TA4. Assets: AT1, AT3. Boundaries: TB3.
   - Likelihood: Low. Impact: High.
@@ -442,7 +425,7 @@ Tests are named by their function. Unit tests live next to the code in
     `signature_settings_decide_accepted_signatures` shows that a policy demands
     a matching signature for each signer requirement.
 
-- **T8: Install a validly signed bundle that does not belong to the device, for
+- **T7: Install a validly signed bundle that does not belong to the device, for
   example an older version with known vulnerabilities, or an update for another
   product.**
   - Actors: TA1, TA2. Assets: AT1, AT4. Boundaries: TB1, TB2.
@@ -470,7 +453,7 @@ Tests are named by their function. Unit tests live next to the code in
     `component_metadata_policy_is_explicit_and_defaults_to_compatible`. No
     system test covers a configured minimum version end to end.
 
-- **T9: Manipulate the device clock: set it back to make an expired signer
+- **T8: Manipulate the device clock: set it back to make an expired signer
   certificate valid, or forward to make all certificates invalid and block
   updates.**
   - Actors: TA1, TA2. Assets: AT1, AT4. Boundaries: TB1.
@@ -483,16 +466,16 @@ Tests are named by their function. Unit tests live next to the code in
     the check relies on the chain validation of `rustls-webpki`. The device's
     time source cannot be tested by Rugix.
 
-- **T10: Prevent updates by withholding them or by serving outdated bundles.**
+- **T9: Prevent updates by withholding them or by serving outdated bundles.**
   - Actors: TA1. Assets: AT4. Boundaries: TB1.
   - Likelihood: Medium. Impact: Medium.
   - Mitigations: Outside Rugix's control: Rugix Ctrl installs what it receives
-    and cannot know which version is current. A configured minimum version (T8)
+    and cannot know which version is current. A configured minimum version (T7)
     rejects updates below it that declare the constrained component; detecting
     withheld updates is the fleet manager's task.
   - Verification: Not testable in Rugix.
 
-- **T11: Use the privileged daemon to perform operations a local client should
+- **T10: Use the privileged daemon to perform operations a local client should
   not perform.**
   - Actors: TA2. Assets: AT1, AT4. Boundaries: TB2.
   - Likelihood: Medium. Impact: Medium.
@@ -511,7 +494,7 @@ Tests are named by their function. Unit tests live next to the code in
     `http_settings_are_bounded`, `socket_directories_must_be_trusted`,
     `only_root_and_the_caller_may_act_as_the_daemon`.
 
-- **T12: Block updates by holding the daemon or the update lock, for example
+- **T11: Block updates by holding the daemon or the update lock, for example
   with slow or oversized requests.**
   - Actors: TA2. Assets: AT4. Boundaries: TB2.
   - Likelihood: Medium. Impact: Low.
@@ -526,7 +509,7 @@ Tests are named by their function. Unit tests live next to the code in
     `stream_reads_end_at_the_verification_deadline`,
     `closed_connections_cancel_their_operation`.
 
-- **T13: Make a device unbootable through a faulty update or an interrupted
+- **T12: Make a device unbootable through a faulty update or an interrupted
   installation.**
   - Actors: TA1. Assets: AT4. Boundaries: TB1.
   - Likelihood: Medium. Impact: Medium.
@@ -540,7 +523,7 @@ Tests are named by their function. Unit tests live next to the code in
     `test_forced_reboot_during_update_keeps_active_system`,
     `test_interrupted_switch_recovery_at_boot`.
 
-- **T14: Change the device's software, trust configuration, or data offline by
+- **T13: Change the device's software, trust configuration, or data offline by
   modifying its storage.**
   - Actors: TA3. Assets: AT1, AT2, AT5. Boundaries: TB4.
   - Likelihood: Medium. Impact: High.
@@ -554,7 +537,7 @@ Tests are named by their function. Unit tests live next to the code in
   - Verification: System: `test_tpm_unlocks_data_across_update`. Boot integrity
     and storage integrity are the product's and cannot be tested here.
 
-- **T15: Get a root shell through the console when initialization fails.**
+- **T14: Get a root shell through the console when initialization fails.**
   - Actors: TA3. Assets: AT1. Boundaries: TB4.
   - Likelihood: Low. Impact: High.
   - Mitigations: The init error shell is off by default and requires
@@ -563,7 +546,7 @@ Tests are named by their function. Unit tests live next to the code in
   - Verification: System: `test_init_error_without_shell_prints_opt_in_hint`,
     `test_init_error_shell_starts_after_keypress`.
 
-- **T16: Keep unwanted changes on a device, for example after a service was
+- **T15: Keep unwanted changes on a device, for example after a service was
   compromised.**
   - Actors: TA2. Assets: AT1. Boundaries: TB7.
   - Likelihood: Medium. Impact: Medium.
@@ -574,7 +557,7 @@ Tests are named by their function. Unit tests live next to the code in
     use them in production (R4). A factory reset returns all state to defaults.
   - Verification: System: `test_state_persists_across_updates_until_reset`.
 
-- **T17: Recover data from a decommissioned or transferred device.**
+- **T16: Recover data from a decommissioned or transferred device.**
   - Actors: TA3. Assets: AT5. Boundaries: TB4.
   - Likelihood: Medium. Impact: High.
   - Mitigations: `rugix-ctrl data wipe` wipes and reformats the data partition.
@@ -588,7 +571,7 @@ Tests are named by their function. Unit tests live next to the code in
     tests show that a wipe creates a new volume and key; whether old data is
     unrecoverable depends on the storage and cannot be tested here.
 
-- **T18: Reach app services without authorization through exports.**
+- **T17: Reach app services without authorization through exports.**
   - Actors: TA1. Assets: AT1, AT5. Boundaries: TB5.
   - Likelihood: Medium. Impact: Medium.
   - Mitigations: Exports carry no authentication. Integrators bind services to
@@ -596,7 +579,7 @@ Tests are named by their function. Unit tests live next to the code in
   - Verification: Not testable in Rugix: access control belongs to the exposing
     tool and the workload.
 
-- **T19: Read bundle contents in transit, for example proprietary software.**
+- **T18: Read bundle contents in transit, for example proprietary software.**
   - Actors: TA1. Assets: AT1. Boundaries: TB1.
   - Likelihood: Medium. Impact: Low.
   - Mitigations: Bundles are not encrypted. HTTPS protects them in transit;
@@ -606,7 +589,7 @@ Tests are named by their function. Unit tests live next to the code in
   - Verification: Not applicable: confidentiality of bundles is not a goal of
     the bundle format.
 
-- **T20: Ship malicious code through a compromised dependency or a manipulated
+- **T19: Ship malicious code through a compromised dependency or a manipulated
   Rugix release.**
   - Actors: TA5. Assets: AT1, AT6. Boundaries: TB6.
   - Likelihood: Low. Impact: High.
@@ -623,9 +606,9 @@ Tests are named by their function. Unit tests live next to the code in
 
 ### Layers of Protection
 
-- **AT1:** Header verification, per-block hash checks, path validation,
-  compatibility and downgrade checks, daemon feature flags, trial boot with
-  commit, read-only system with discarded overlay, the product's boot integrity.
+- **AT1:** Header verification, per-block hash checks, compatibility and
+  downgrade checks, daemon feature flags, trial boot with commit, read-only
+  system with discarded overlay, the product's boot integrity.
 - **AT2:** Configuration in the system image, read-only system, rejection of
   unknown signature settings, a daemon that cannot change trust configuration.
 - **AT3:** Integrator key custody, dedicated update CA, short-lived signer
@@ -649,16 +632,18 @@ described here, please report it privately anyway.
   or `dangerously-insecure`, enable.
 - Code that a validly signed bundle runs, including `execute` payload handlers
   and app workloads.
+- Paths in a validly signed bundle that point outside their target directory.
+  Installing a bundle already lets it run code as root.
 - Signing any type of bundle with a key meant for one type, for example a full
-  system update with a key meant for apps (T7).
+  system update with a key meant for apps (T6).
 - Installing an older or foreign validly signed bundle that no configured
-  component requirement forbids (T8).
-- Accepting a signer whose certificate was compromised but has not expired (T7).
+  component requirement forbids (T7).
+- Accepting a signer whose certificate was compromised but has not expired (T6).
 - Accepting a bundle that satisfies any one of several configured signature
   policies, for example a recovery policy (see [Signing Keys](#signing-keys)).
-- Effects of an incorrect device clock (T9).
-- Unencrypted bundle contents (T19) and unauthenticated exports (T18).
-- Offline attacks on devices without boot integrity (T14).
+- Effects of an incorrect device clock (T8).
+- Unencrypted bundle contents (T18) and unauthenticated exports (T17).
+- Offline attacks on devices without boot integrity (T13).
 
 ## Security Requirements
 
@@ -780,14 +765,14 @@ systems.
 Reasonably foreseeable misuse includes:
 
 - skipping verification or enabling `dangerously-insecure` in production (T1,
-  T11; R1),
-- signing with a general-purpose CA or with keys that are not protected (T5, T7;
+  T10; R1),
+- signing with a general-purpose CA or with keys that are not protected (T4, T6;
   R2),
-- deploying without configured minimum versions (T8; R3),
-- adding untrusted users to the daemon socket group (T11; R7),
+- deploying without configured minimum versions (T7; R3),
+- adding untrusted users to the daemon socket group (T10; R7),
 - leaving `rugix.init.shell_on_error` or a persistent overlay enabled in
-  production (T15, T16; R4, R9),
-- exposing exported services without authentication (T18; R8), and
+  production (T14, T15; R4, R9),
+- exposing exported services without authentication (T17; R8), and
 - shipping development or example images as products (R13).
 
 ### Operational Environment and Time in Use
@@ -813,32 +798,32 @@ minor or major release.
 
 ### Accepted Residual Risks
 
-- **T5:** Certificates without extended key usage can sign.
+- **T4:** Certificates without extended key usage can sign.
   - Reason for acceptance: Requiring the code-signing extended key usage would
     break existing deployments that sign without it; R2 requires a dedicated
     update CA, which limits the certificates that can chain to a trusted root.
 
-- **T8:** A vulnerable version stays installable until the integrator raises the
+- **T7:** A vulnerable version stays installable until the integrator raises the
   minimum, and a version-based conflict cannot match a component that an app or
   incremental bundle does not declare with a version.
   - Reason for acceptance: Rugix cannot know which versions are vulnerable for a
     product; the minimum and the declared components are the integrator's
     decisions under R3.
 
-- **T10:** Withheld updates are not detected.
+- **T9:** Withheld updates are not detected.
   - Reason for acceptance: Rugix Ctrl cannot know which version is current;
     detecting withheld updates is the task of the fleet manager that delivers
     them.
 
-- **T14:** Offline modification of storage, including the data partition.
+- **T13:** Offline modification of storage, including the data partition.
   - Reason for acceptance: Boot and storage integrity are properties of the
     product's platform; R9 addresses them.
 
-- **T17:** Plain data partitions may retain data after a wipe.
+- **T16:** Plain data partitions may retain data after a wipe.
   - Reason for acceptance: Unrecoverable erasure of flash storage requires
     encryption or hardware support; R11 requires encryption where it matters.
 
-- **T20:** Releases are unsigned and without provenance, and the installer for
+- **T19:** Releases are unsigned and without provenance, and the installer for
   existing Linux systems does not check checksums and uses Docker's test
   channel.
   - Reason for acceptance: Signing and provenance are planned for the release
@@ -864,20 +849,20 @@ applicability and implementation; it is not a declaration of conformity.
     every pull request and every night. A release is published only after these
     checks pass, with exceptions recorded in `deny.toml` and `osv-scanner.toml`,
     together with SBOMs for further monitoring.
-  - Evidence: T20, `.github/workflows/build.yml`.
+  - Evidence: T19, `.github/workflows/build.yml`.
   - Left to the product: Keeping Rugix up to date (R12).
 
 - **(2)(b) Secure by default, reset to original state.** Applies to Rugix: Yes.
   - How Rugix addresses it: Verification is mandatory, daemon features are off
     by default, and factory reset returns state to defaults.
-  - Evidence: T1, T11, T16.
+  - Evidence: T1, T10, T15.
   - Left to the product: Configuring roots and downgrade protection (R1, R3).
 
 - **(2)(c) Security updates.** Applies to Rugix: Yes.
   - How Rugix addresses it: Provides authenticated updates for the product.
     Fixes for Rugix itself reach devices in the integrator's next system image
     or through the Debian package.
-  - Evidence: T1, T2, T13.
+  - Evidence: T1, T2, T12.
   - Left to the product: Delivering updates, enabling automatic security updates
     by default with an easy opt-out, notifying users, and letting them postpone
     updates.
@@ -886,14 +871,14 @@ applicability and implementation; it is not a declaration of conformity.
   - How Rugix addresses it: Enforces bundle signatures and daemon access
     control, and logs installations, verification failures, and the identity of
     daemon clients.
-  - Evidence: T1, T11.
+  - Evidence: T1, T10.
   - Left to the product: Device accounts, the daemon group (R7), exports (R8),
     and reporting of unauthorized access.
 
 - **(2)(e) Confidentiality.** Applies to Rugix: Partly.
   - How Rugix addresses it: Encrypts the data partition. Bundles are not
     encrypted, because their confidentiality is not a goal of the bundle format.
-  - Evidence: T14, T19.
+  - Evidence: T13, T18.
   - Left to the product: Enabling encryption (R9) and confidential delivery
     where needed.
 
@@ -901,7 +886,7 @@ applicability and implementation; it is not a declaration of conformity.
   - How Rugix addresses it: Verifies bundles through signatures and the hash
     tree, provides a read-only system with a resettable overlay, and logs failed
     verification.
-  - Evidence: T1, T2, T4, T16.
+  - Evidence: T1, T2, T15.
   - Left to the product: Boot integrity (R9) and reporting of detected
     corruption.
 
@@ -915,14 +900,14 @@ applicability and implementation; it is not a declaration of conformity.
 - **(2)(h) Availability of essential functions.** Applies to Rugix: Yes.
   - How Rugix addresses it: Provides full system updates with trial boot and
     rollback and bounds network and daemon resources.
-  - Evidence: T12, T13.
+  - Evidence: T11, T12.
   - Left to the product: Pre-commit health checks and safe incremental updates
     (R10).
 
 - **(2)(i) Impact on other devices and networks.** Applies to Rugix: Yes.
   - How Rugix addresses it: Makes outgoing requests only for bundles it is asked
     to install, with bounded retries and concurrency.
-  - Evidence: T11.
+  - Evidence: T10.
   - Left to the product: Choosing which clients may request downloads (R7).
 
 - **(2)(j) Limited attack surface.** Applies to Rugix: Yes.
@@ -934,7 +919,7 @@ applicability and implementation; it is not a declaration of conformity.
 - **(2)(k) Exploitation mitigation.** Applies to Rugix: Yes.
   - How Rugix addresses it: Memory-safe implementation, input limits, fuzzing,
     and a read-only system.
-  - Evidence: T3, T16.
+  - Evidence: T3, T15.
   - Left to the product: Hardening the operating system (R13).
 
 - **(2)(l) Recording of security-relevant activity.** Applies to Rugix: Yes.
@@ -947,7 +932,7 @@ applicability and implementation; it is not a declaration of conformity.
 - **(2)(m) Secure removal of data and settings.** Applies to Rugix: Partly.
   - How Rugix addresses it: Wipes the data partition, with cryptographic erasure
     for encrypted partitions.
-  - Evidence: T17.
+  - Evidence: T16.
   - Left to the product: Removing data outside the data partition, using
     encryption where data must be unrecoverable, and secure transfer of data
     where applicable (R11).
@@ -961,11 +946,11 @@ describes how Silitics receives, fixes, and discloses vulnerabilities.
 
 Changes to the code that implements the protections above need a person's
 review: bundle verification and signatures, parsers of untrusted input such as
-bundles and bootloader environments, path validation, compatibility and
-downgrade checks, the privileged daemon, init, boot flows, state management,
-installation and packaging, dependency declarations, advisory exceptions, CI
-workflows, and this document. The [`CODEOWNERS`](.github/CODEOWNERS) file lists
-the exact paths and their reviewers.
+bundles and bootloader environments, compatibility and downgrade checks, the
+privileged daemon, init, boot flows, state management, installation and
+packaging, dependency declarations, advisory exceptions, CI workflows, and this
+document. The [`CODEOWNERS`](.github/CODEOWNERS) file lists the exact paths and
+their reviewers.
 
 ## Signing Keys
 

@@ -6,8 +6,7 @@
 /crates/libs/rugix-pki/ @koehlma
 /crates/libs/rugix-boot/ @koehlma
 
-# Path validation, the store, compatibility checks, and disk operations.
-/crates/libs/rugix-fs/ @koehlma
+# The store, compatibility checks, and disk operations.
 /crates/libs/rugix-store/ @koehlma
 /crates/libs/rugix-component-set/ @koehlma
 /crates/libs/rugix-disk/ @koehlma
@@ -15,9 +14,8 @@
 # Rugix Ctrl runs as root.
 /crates/apps/rugix-ctrl/ @koehlma
 
-# Signing and unpacking in Rugix Bundler.
+# Signing in Rugix Bundler.
 /crates/apps/rugix-bundler/src/signatures.rs @koehlma
-/crates/apps/rugix-bundler/src/unpack.rs @koehlma
 
 # Installation and packaging.
 /installer/ @koehlma
