@@ -613,7 +613,7 @@ chunker = "casync-64"
             .open(&decoded_path)
             .unwrap();
         let decoded = payload.decode_into(target, None, &mut |_| {}).unwrap();
-        let decoded_index = decoded.block_index.unwrap();
+        let decoded_index = decoded.block_index;
         let expected_index = compute_block_index(
             BlockIndexConfig {
                 hash_algorithm: si_crypto_hashes::HashAlgorithm::Sha512_256,

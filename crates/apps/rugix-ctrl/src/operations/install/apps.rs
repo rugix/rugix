@@ -12,7 +12,6 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::path::PathBuf;
 
-use byte_calc::NumBytes;
 use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
@@ -22,7 +21,10 @@ use rugix_bundle::reader::AuthenticReader;
 use rugix_bundle::reader::PayloadReader;
 use rugix_bundle::reader::StoredBlockProvider;
 use rugix_bundle::xdelta::xdelta_decompress;
+use rugix_bundle_core::Authentic;
 use rugix_bundle_core::AuthenticBundle;
+use rugix_bundle_core::VerifiedPatch;
+use rugix_bundle_core::VerifiedPayload;
 use rugix_fs::path::ValidatedRelativePath;
 use rugix_fs::path::ensure_no_symlink_components;
 use rugix_store::DEFAULT_CHUNKER;
@@ -36,7 +38,7 @@ use super::BufferedPipeTarget;
 use super::BundleInstallEvent;
 use super::BundleInstallOptions;
 use super::BundleKind;
-use super::HashWriter;
+use super::ObservedWriter;
 use super::enforce_bundle_component_policy;
 use super::require_compatible_components;
 use super::require_streamable;
@@ -89,6 +91,7 @@ pub(crate) fn install_payloads(
         dir: &generation_dir,
     };
     let mut payload_states: HashMap<String, payload_db::PayloadState> = HashMap::new();
+    let mut verified_payloads = Vec::new();
     let mut progress = |_source: &_| {};
 
     while let Some(payload) = bundle_reader
@@ -101,12 +104,19 @@ pub(crate) fn install_payloads(
                 .whatever("invalid app-file path")?;
             let mode = type_app_file.mode;
             let store = type_app_file.store == Some(true);
-            let state = install_app_file(&new_generation, &payload_path, mode, store, payload)?;
-            payload_states.insert(payload_path.as_str().to_owned(), state);
+            let verified = install_app_file(&new_generation, &payload_path, mode, store, payload)?;
+            payload_states.insert(payload_path.as_str().to_owned(), payload_state(&verified));
+            verified_payloads.push(verified);
             continue;
         }
 
         if let Some(format::PayloadDelivery::AppArchive(_)) = payload_entry.delivery() {
+            if payload_entry.delta_encoding.is_some() {
+                bail!(
+                    "app archive payload {} must not be a delta payload",
+                    payload.idx()
+                );
+            }
             info!(
                 app = app_name,
                 "extracting app archive payload {}",
@@ -128,8 +138,9 @@ pub(crate) fn install_payloads(
                 block_encoding.hash_algorithm,
             );
             block_provider.add_store(app_manager.store());
-            payload
+            let verified = payload
                 .decode_into(temporary_file, Some(&block_provider), &mut progress)
+                .and_then(|decoded| decoded.payload.into_payload())
                 .whatever("unable to decode app archive payload")?;
             let archive_file = File::open(temporary_archive.path())
                 .whatever("unable to reopen archive for extraction")?;
@@ -139,11 +150,16 @@ pub(crate) fn install_payloads(
             tar::Archive::new(archive_file)
                 .unpack(&generation_dir)
                 .whatever("unable to extract app archive")?;
+            verified_payloads.push(verified);
             continue;
         }
 
-        payload.skip().whatever("unable to skip payload")?;
+        bail!("payload {} is not an app payload", payload.idx());
     }
+    let verified_bundle = bundle_reader
+        .bundle()
+        .finish(&verified_payloads)
+        .whatever("bundle was not installed completely")?;
 
     AppManager::save_payload_states(&generation_dir, &payload_states)
         .whatever("unable to save app payload states")?;
@@ -170,7 +186,7 @@ pub(crate) fn install_payloads(
             .with_staged(options.skip_app_activation.then_some(true)),
         )
         .whatever("unable to write generation metadata")?;
-    AppManager::finalize_generation(&generation_dir)
+    AppManager::finalize_generation(&generation_dir, &verified_bundle)
         .whatever("unable to finalize app generation")?;
     if options.skip_app_activation {
         info!(app = %app_name, generation, "installed app generation without activating it");
@@ -225,7 +241,7 @@ fn install_app_file(
     mode: Option<u32>,
     store: bool,
     payload: PayloadReader<'_, AuthenticBundle>,
-) -> CtrlResult<payload_db::PayloadState> {
+) -> CtrlResult<VerifiedPayload<Authentic>> {
     ensure_no_symlink_components(generation.dir, payload_path)
         .whatever("app-file path contains a symbolic link")?;
     let file_path = generation.dir.join(payload_path);
@@ -265,7 +281,7 @@ fn install_app_file(
             .whatever("unable to open app file target")
     };
 
-    let (hash, size) = if let Some(delta_encoding) = delta_encoding {
+    let verified = if let Some(delta_encoding) = delta_encoding {
         info!(
             app = generation.app_name,
             path = %payload_path,
@@ -279,25 +295,28 @@ fn install_app_file(
             format::DeltaEncodingFormat::Xdelta => {}
         }
         let source = find_delta_source(generation, payload_path, &input.hashes)?;
-        let algorithm = delta_encoding.original_hash.algorithm();
-        let (hash, size) = match &mut store_writer {
+        let mut output = payload
+            .delta_output()
+            .whatever("unable to verify delta app payload")?;
+        let observe = |bytes: &[u8]| output.update(bytes);
+        let patch = match &mut store_writer {
             Some(writer) => {
-                let mut output = HashWriter::new(algorithm, writer);
-                apply_xdelta(payload, source.path(), &mut output, block_provider)?;
-                output.finalize()
+                let mut writer = ObservedWriter::new(writer, observe);
+                apply_xdelta(payload, source.path(), &mut writer, block_provider)?
             }
             None => {
-                let mut output = HashWriter::new(algorithm, open_file()?);
-                apply_xdelta(payload, source.path(), &mut output, block_provider)?;
-                output
-                    .finalize_synced()
-                    .whatever("unable to synchronize delta app payload")?
+                let mut writer = ObservedWriter::new(open_file()?, observe);
+                let patch = apply_xdelta(payload, source.path(), &mut writer, block_provider)?;
+                let mut file = writer.into_inner();
+                file.flush()
+                    .and_then(|()| file.sync_all())
+                    .whatever("unable to synchronize delta app payload")?;
+                patch
             }
         };
-        if hash != delta_encoding.original_hash {
-            bail!("decoded app file data does not match hash");
-        }
-        (hash, NumBytes::new(size))
+        output
+            .finish(patch)
+            .whatever("decoded app file data does not match hash")?
     } else {
         info!(
             app = generation.app_name,
@@ -306,12 +325,12 @@ fn install_app_file(
             payload.idx()
         );
         let mut progress = |_source: &_| {};
-        let info = match &mut store_writer {
+        match &mut store_writer {
             Some(writer) => payload.decode_into(writer, block_provider, &mut progress),
             None => payload.decode_into(open_file()?, block_provider, &mut progress),
         }
-        .whatever("unable to decode app payload")?;
-        (info.hash, info.size)
+        .and_then(|decoded| decoded.payload.into_payload())
+        .whatever("unable to decode app payload")?
     };
 
     // A later payload replaces an earlier one at the same path, wherever it is kept.
@@ -341,11 +360,18 @@ fn install_app_file(
             }
         }
     }
-    Ok(payload_db::PayloadState {
-        hashes: [(hash.algorithm(), hash)].into_iter().collect(),
-        size: Some(size),
+    Ok(verified)
+}
+
+/// Recorded state of an installed app file, which later delta payloads apply to.
+fn payload_state(payload: &VerifiedPayload<Authentic>) -> payload_db::PayloadState {
+    payload_db::PayloadState {
+        hashes: [(payload.hash().algorithm(), payload.hash())]
+            .into_iter()
+            .collect(),
+        size: Some(payload.size()),
         updated_at: Some(jiff::Timestamp::now()),
-    })
+    }
 }
 
 /// Collect local block candidates for an `app-file` payload.
@@ -461,13 +487,14 @@ fn find_delta_source(
     bail!("no suitable delta source found for app-file {payload_path}");
 }
 
-/// Apply an Xdelta payload to `source`, writing the reconstructed file to `output`.
+/// Apply an Xdelta payload to `source`, writing the reconstructed file to `output`, and
+/// return the verified patch.
 fn apply_xdelta<W: Write + Send>(
     payload: PayloadReader<'_, AuthenticBundle>,
     source: &Path,
     output: &mut W,
     block_provider: Option<&dyn StoredBlockProvider>,
-) -> CtrlResult<()> {
+) -> CtrlResult<VerifiedPatch<Authentic>> {
     require_streamable(&payload)?;
     let (mut patch_reader, patch_writer) =
         std::io::pipe().whatever("unable to create pipe for delta payload")?;
@@ -481,10 +508,13 @@ fn apply_xdelta<W: Write + Send>(
         );
         (decode_result, handle.join())
     });
-    decode_result.whatever("unable to decode delta app payload")?;
+    let patch = decode_result
+        .and_then(|decoded| decoded.payload.into_patch())
+        .whatever("unable to decode delta app payload")?;
     let xdelta_result =
         xdelta_result.map_err(|_| whatever!("delta app payload worker terminated unexpectedly"))?;
-    xdelta_result.whatever("unable to decompress delta app payload")
+    xdelta_result.whatever("unable to decompress delta app payload")?;
+    Ok(patch)
 }
 
 fn check_app_bundle_compatibility(
@@ -711,6 +741,89 @@ mod tests {
         assert_eq!(fs::read(source.path()).unwrap(), content);
     }
 
+    /// Verifies that a delta app file payload is installed only if the file it
+    /// reconstructs has the hash that the bundle declares for it.
+    #[test]
+    #[ignore = "requires the xdelta3 executable"]
+    fn delta_app_files_are_installed_only_with_their_declared_output() {
+        let tempdir = tempfile::tempdir().unwrap();
+        let manager = AppManager::new(
+            tempdir.path().join("apps"),
+            Store::new(tempdir.path().join("store")),
+            AppsConfig::new(),
+        )
+        .with_locks_dir(tempdir.path().join("app-locks"));
+        let path = ValidatedRelativePath::new("images/app.tar").unwrap();
+        let old = (0..2_000)
+            .map(|line| format!("layer {line}\n"))
+            .collect::<String>();
+        let new = old.replace("layer 1000", "layer one thousand");
+        let old_hash: HashDigest = DEFAULT_HASH_ALGORITHM.hash(old.as_bytes());
+        let old_dir = manager.generation_dir("example", 1).unwrap();
+        fs::create_dir_all(old_dir.join("images")).unwrap();
+        fs::write(old_dir.join(&path), &old).unwrap();
+        let state = PayloadState {
+            hashes: [(old_hash.algorithm(), old_hash)].into_iter().collect(),
+            ..PayloadState::default()
+        };
+        AppManager::save_payload_states(
+            &old_dir,
+            &HashMap::from([(path.as_str().to_owned(), state)]),
+        )
+        .unwrap();
+        AppManager::mark_complete(&old_dir).unwrap();
+        fs::write(tempdir.path().join("new.tar"), &new).unwrap();
+
+        for (declared, accepted) in [(new.as_str(), true), (old.as_str(), false)] {
+            let bundle_dir = tempdir.path().join("bundle");
+            let _ = fs::remove_dir_all(&bundle_dir);
+            fs::create_dir_all(bundle_dir.join("payloads")).unwrap();
+            rugix_bundle::xdelta::xdelta_compress(
+                &old_dir.join(&path),
+                &tempdir.path().join("new.tar"),
+                &bundle_dir.join("payloads/app.tar.xdelta"),
+            )
+            .unwrap();
+            let declared_hash = DEFAULT_HASH_ALGORITHM.hash(declared.as_bytes());
+            fs::write(
+                bundle_dir.join("rugix-bundle.toml"),
+                format!(
+                    r#"
+                    update-type = "full"
+                    [[payloads]]
+                    filename = "app.tar.xdelta"
+                    delivery = {{ type = "app-file", app = "example", path = "images/app.tar" }}
+                    block-encoding = {{ chunker = "fixed-4" }}
+                    delta-encoding = {{ inputs = [{{ hashes = ["{old_hash}"] }}], format = "xdelta", original-hash = "{declared_hash}" }}
+                    "#
+                ),
+            )
+            .unwrap();
+            let bundle = tempdir.path().join("bundle.rugixb");
+            let hash = rugix_bundle::builder::pack(&bundle_dir, &bundle).unwrap();
+            let source = BundleSource::from_seekable(File::open(&bundle).unwrap()).unwrap();
+            let mut reader = BundleReader::start(source)
+                .and_then(|reader| crate::trust::open_pinned_for_tests(reader, hash))
+                .unwrap();
+            let payload = reader.next_payload().unwrap().unwrap();
+            let new_dir = manager.generation_dir("example", 2).unwrap();
+            let _ = fs::remove_dir_all(&new_dir);
+            fs::create_dir_all(&new_dir).unwrap();
+            let generation = NewGeneration {
+                manager: &manager,
+                app_name: "example",
+                number: 2,
+                dir: &new_dir,
+            };
+            let result = install_app_file(&generation, &path, None, false, payload);
+            assert_eq!(result.is_ok(), accepted, "{result:?}");
+            if let Ok(verified) = result {
+                assert_eq!(verified.hash(), DEFAULT_HASH_ALGORITHM.hash(new.as_bytes()));
+                assert_eq!(fs::read_to_string(new_dir.join(&path)).unwrap(), new);
+            }
+        }
+    }
+
     /// Verifies that a stored app file payload is written to the store instead of the
     /// generation directory, replacing a file installed earlier at the same path.
     #[test]
@@ -758,7 +871,7 @@ mod tests {
             dir: &dir,
         };
         let state = install_app_file(&generation, &path, None, true, payload).unwrap();
-        assert_eq!(state.size.unwrap().get(), content.len() as u64);
+        assert_eq!(state.size().get(), content.len() as u64);
         assert!(!dir.join(&path).exists());
         let mut stored = String::new();
         manager

@@ -11,17 +11,20 @@ use reportify::ErrorExt;
 use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
+use rugix_bundle::block_encoding::block_index::BlockIndex;
 use rugix_bundle::format;
 use rugix_bundle::reader::AuthenticReader;
 use rugix_bundle::reader::BundleProgress;
-use rugix_bundle::reader::DecodedPayloadInfo;
 use rugix_bundle::reader::PayloadReader;
 use rugix_bundle::reader::PayloadTarget;
 use rugix_bundle::reader::StoredBlockProvider;
 use rugix_bundle::xdelta::xdelta_decompress;
 use rugix_bundle_core::Authentic;
 use rugix_bundle_core::AuthenticBundle;
+use rugix_bundle_core::Finished;
 use rugix_bundle_core::VerifiedBlock;
+use rugix_bundle_core::VerifiedBundle;
+use rugix_bundle_core::VerifiedPayload;
 use tracing::info;
 use tracing::trace;
 use tracing::warn;
@@ -31,7 +34,7 @@ use super::BufferedPipeTarget;
 use super::BundleInstallEvent;
 use super::BundleInstallOptions;
 use super::BundleKind;
-use super::HashWriter;
+use super::ObservedWriter;
 use super::ProgressCursors;
 use super::SystemRebootMode;
 use super::enforce_bundle_component_policy;
@@ -62,7 +65,7 @@ pub(crate) fn install_payloads(
     options: &BundleInstallOptions,
     keep_overlay: bool,
     events: &mut dyn EventSink<BundleInstallEvent>,
-) -> CtrlResult<SystemRebootMode> {
+) -> CtrlResult<(SystemRebootMode, VerifiedBundle)> {
     run_compatibility_check(options, BundleKind::System, events, |events| {
         check_system_update_compatibility(config, &bundle_reader, events)
     })?;
@@ -166,6 +169,7 @@ pub(crate) fn install_payloads(
         }
     };
 
+    let mut verified_payloads = Vec::new();
     while let Some(payload) = bundle_reader
         .next_payload()
         .whatever("unable to read payload")?
@@ -174,21 +178,25 @@ pub(crate) fn install_payloads(
         let destination = payload_destinations.get(payload.idx()).ok_or_else(|| {
             whatever!("payload {} is missing from the bundle index", payload.idx())
         })?;
-        match destination {
-            SystemPayloadDestination::Slot(slot) => {
-                install_slot_payload(
-                    system,
-                    slot,
-                    payload,
-                    compute_missing_block_indices,
-                    &mut progress,
-                )?;
-            }
+        let verified = match destination {
+            SystemPayloadDestination::Slot(slot) => install_slot_payload(
+                system,
+                slot,
+                payload,
+                compute_missing_block_indices,
+                &mut progress,
+            )?,
             SystemPayloadDestination::Execute => {
                 let Some(format::PayloadDelivery::Execute(type_execute)) = payload_entry.delivery()
                 else {
                     bail!("execute delivery disappeared after preflight");
                 };
+                if payload_entry.delta_encoding.is_some() {
+                    bail!(
+                        "execute payload {} must not be a delta payload",
+                        payload.idx()
+                    );
+                }
                 info!("executing update payload {}", payload.idx());
                 require_streamable(&payload)?;
                 let target = CustomTarget::new(
@@ -199,9 +207,11 @@ pub(crate) fn install_payloads(
                 )?;
                 payload
                     .decode_into(target, None, &mut progress)
-                    .whatever("unable to decode payload")?;
+                    .and_then(|decoded| decoded.payload.into_payload())
+                    .whatever("unable to decode payload")?
             }
-        }
+        };
+        verified_payloads.push(verified);
     }
     #[allow(
         clippy::drop_non_drop,
@@ -210,11 +220,15 @@ pub(crate) fn install_payloads(
     drop(progress);
     emit_progress(100.0, latest_bytes_read, latest_bytes_total);
 
-    let reboot_mode = prepare_boot(system, is_incremental, boot_group)?;
+    let verified_bundle = bundle_reader
+        .bundle()
+        .finish(&verified_payloads)
+        .whatever("bundle was not installed completely")?;
+    let reboot_mode = prepare_boot(system, &verified_bundle, is_incremental, boot_group)?;
     update_hooks
         .run_hooks("post-update", hook_vars, &Default::default())
         .whatever("error running `post-update` hooks")?;
-    Ok(reboot_mode)
+    Ok((reboot_mode, verified_bundle))
 }
 
 /// Prepare the boot flow to boot the updated boot group and decide whether to reboot.
@@ -222,6 +236,7 @@ pub(crate) fn install_payloads(
 /// Incremental updates change the running system in place and need no reboot.
 fn prepare_boot(
     system: &System,
+    bundle: &VerifiedBundle,
     is_incremental: bool,
     boot_group: Option<&BootGroup>,
 ) -> CtrlResult<SystemRebootMode> {
@@ -231,7 +246,7 @@ fn prepare_boot(
     let target = boot_group.ok_or_else(|| whatever!("full update requires a target boot group"))?;
     system
         .boot_flow()
-        .post_install(target)
+        .post_install(target, bundle)
         .whatever("error executing post-install step")?;
     Ok(SystemRebootMode::Yes)
 }
@@ -243,7 +258,7 @@ fn install_slot_payload<F: FnMut(&BundleProgress)>(
     payload: PayloadReader<'_, AuthenticBundle>,
     compute_missing_block_indices: bool,
     progress: &mut F,
-) -> CtrlResult<()> {
+) -> CtrlResult<VerifiedPayload<Authentic>> {
     info!(
         "installing bundle payload {} to slot {}",
         payload.idx(),
@@ -268,15 +283,17 @@ fn install_slot_payload<F: FnMut(&BundleProgress)>(
         None
     };
     let delta_encoding = payload.entry().delta_encoding.clone();
-    finalize_payload_and_record(
+    let (verified, _) = finalize_payload_and_record(
         || match &delta_encoding {
             Some(delta_encoding) => {
                 decode_delta_payload(system, slot, delta_encoding, payload, provider, progress)
+                    .map(|verified| (verified, None))
             }
             None => decode_full_payload(slot, payload, provider, progress),
         },
-        |decoded_payload_info| record_slot_state(slot, &decoded_payload_info),
-    )
+        |(verified, block_index)| record_slot_state(slot, verified, block_index.as_ref()),
+    )?;
+    Ok(verified)
 }
 
 /// Decode a payload containing the full content of a slot into the slot.
@@ -285,7 +302,7 @@ fn decode_full_payload<F: FnMut(&BundleProgress)>(
     payload: PayloadReader<'_, AuthenticBundle>,
     provider: Option<&dyn StoredBlockProvider>,
     progress: &mut F,
-) -> CtrlResult<DecodedPayloadInfo> {
+) -> CtrlResult<(VerifiedPayload<Authentic>, Option<BlockIndex>)> {
     let decoded = match slot.kind() {
         SlotKind::Block(_) | SlotKind::File { .. } => {
             payload.decode_into(open_slot_target(slot)?, provider, progress)
@@ -296,7 +313,12 @@ fn decode_full_payload<F: FnMut(&BundleProgress)>(
             payload.decode_into(target, provider, progress)
         }
     };
-    decoded.whatever("unable to decode payload")
+    let decoded = decoded.whatever("unable to decode payload")?;
+    let verified = decoded
+        .payload
+        .into_payload()
+        .whatever("unable to decode payload")?;
+    Ok((verified, Some(decoded.block_index)))
 }
 
 /// Decode a delta payload against the slot whose content it was computed from.
@@ -307,7 +329,7 @@ fn decode_delta_payload<F: FnMut(&BundleProgress)>(
     payload: PayloadReader<'_, AuthenticBundle>,
     provider: Option<&dyn StoredBlockProvider>,
     progress: &mut F,
-) -> CtrlResult<DecodedPayloadInfo> {
+) -> CtrlResult<VerifiedPayload<Authentic>> {
     if delta_encoding.inputs.len() != 1 {
         bail!("unsupported number of delta encoding inputs");
     }
@@ -326,8 +348,11 @@ fn decode_delta_payload<F: FnMut(&BundleProgress)>(
     if let SlotKind::Custom { .. } = slot.kind() {
         bail!("custom slots do not support delta updates yet")
     }
-    let target = open_slot_target(slot)?;
-    let mut target_writer = HashWriter::new(delta_encoding.original_hash.algorithm(), target);
+    let mut output = payload
+        .delta_output()
+        .whatever("unable to verify delta payload")?;
+    let mut target_writer =
+        ObservedWriter::new(open_slot_target(slot)?, |bytes: &[u8]| output.update(bytes));
     let (mut patch_reader, patch_writer) =
         std::io::pipe().whatever("unable to create pipe for delta payload")?;
     let (decode_result, xdelta_result) = std::thread::scope(|scope| {
@@ -343,21 +368,20 @@ fn decode_delta_payload<F: FnMut(&BundleProgress)>(
         trace!("finished decoding payload into pipe");
         (decode_result, handle.join())
     });
-    decode_result.whatever("unable to decode payload")?;
+    let patch = decode_result
+        .and_then(|decoded| decoded.payload.into_patch())
+        .whatever("unable to decode payload")?;
     let xdelta_result =
         xdelta_result.map_err(|_| whatever!("delta payload worker terminated unexpectedly"))?;
     xdelta_result.whatever("unable to decode delta update")?;
-    let (target_hash, target_size) = target_writer
-        .finalize_synced()
+    let mut target = target_writer.into_inner();
+    target
+        .flush()
+        .and_then(|()| target.sync_all())
         .whatever("unable to synchronize delta payload target")?;
-    if target_hash != delta_encoding.original_hash {
-        bail!("decoded slot data does not match hash");
-    }
-    Ok(DecodedPayloadInfo {
-        hash: target_hash,
-        size: byte_calc::NumBytes::new(target_size),
-        block_index: None,
-    })
+    output
+        .finish(patch)
+        .whatever("decoded slot data does not match hash")
 }
 
 /// Find a slot whose recorded content matches one of the hashes of a delta input.
@@ -412,7 +436,11 @@ fn open_slot_target(slot: &Slot) -> CtrlResult<fs::File> {
 ///
 /// Only immutable slots keep their recorded content, so only their hash and size are
 /// recorded for later delta updates.
-fn record_slot_state(slot: &Slot, decoded_payload_info: &DecodedPayloadInfo) -> CtrlResult<()> {
+fn record_slot_state(
+    slot: &Slot,
+    payload: &VerifiedPayload<Authentic>,
+    block_index: Option<&BlockIndex>,
+) -> CtrlResult<()> {
     // A file slot created by the install exists durably only once its directory is synced.
     if let SlotKind::File { path } = slot.kind() {
         let parent = path
@@ -423,22 +451,23 @@ fn record_slot_state(slot: &Slot, decoded_payload_info: &DecodedPayloadInfo) -> 
             .and_then(|directory| directory.sync_all())
             .whatever("unable to synchronize directory of file slot")?;
     }
-    store_installed_block_index(slot, decoded_payload_info)?;
+    if let Some(block_index) = block_index
+        && !matches!(slot.kind(), SlotKind::Custom { .. })
+    {
+        payload_db::store_index(slot.name(), block_index)?;
+    }
     let immutable = slot.is_immutable();
     payload_db::save_slot_state(
         slot.name(),
         &PayloadState {
             hashes: if immutable {
-                [(
-                    decoded_payload_info.hash.algorithm(),
-                    decoded_payload_info.hash,
-                )]
-                .into_iter()
-                .collect()
+                [(payload.hash().algorithm(), payload.hash())]
+                    .into_iter()
+                    .collect()
             } else {
                 Default::default()
             },
-            size: immutable.then_some(decoded_payload_info.size),
+            size: immutable.then_some(payload.size()),
             updated_at: Some(jiff::Timestamp::now()),
         },
     )
@@ -482,20 +511,6 @@ fn prepare_block_provider(
     }
     provider.add_store(&crate::state::open_store());
     Ok(provider)
-}
-
-/// Retain a verified index for an installed block or file slot payload.
-fn store_installed_block_index(
-    slot: &Slot,
-    decoded_payload_info: &DecodedPayloadInfo,
-) -> CtrlResult<()> {
-    if matches!(slot.kind(), SlotKind::Custom { .. }) {
-        return Ok(());
-    }
-    if let Some(block_index) = &decoded_payload_info.block_index {
-        payload_db::store_index(slot.name(), block_index)?;
-    }
-    Ok(())
 }
 
 fn auto_index_enabled(config: &crate::schema::config::Config, is_incremental: bool) -> bool {
@@ -690,10 +705,11 @@ fn prepare_system_update<T>(
 
 fn finalize_payload_and_record<T>(
     finalize: impl FnOnce() -> CtrlResult<T>,
-    record: impl FnOnce(T) -> CtrlResult<()>,
-) -> CtrlResult<()> {
+    record: impl FnOnce(&T) -> CtrlResult<()>,
+) -> CtrlResult<T> {
     let finalized = finalize()?;
-    record(finalized)
+    record(&finalized)?;
+    Ok(finalized)
 }
 
 #[derive(Debug)]
@@ -753,7 +769,7 @@ impl PayloadTarget<Authentic> for CustomTarget {
             .whatever("unable to write payload to custom handler")
     }
 
-    fn finalize(mut self) -> rugix_bundle::BundleResult<()> {
+    fn finalize(mut self, _payload: &Finished<Authentic>) -> rugix_bundle::BundleResult<()> {
         info!("waiting on custom update handler to finalize");
         let stdin = self
             .child
@@ -781,9 +797,6 @@ mod tests {
     /// input, and that the processes it started are killed with it.
     #[test]
     fn failed_payloads_kill_their_update_handler() {
-        use rugix_bundle::reader::PayloadTarget;
-        use rugix_bundle_core::Authentic;
-
         let directory = tempfile::tempdir().unwrap();
         let marker = directory.path().join("complete");
         let script = format!("cat > /dev/null && touch {}", marker.display());
@@ -807,7 +820,8 @@ mod tests {
         let mut target =
             super::CustomTarget::new(["/bin/sh", "-c", script.as_str()].into_iter()).unwrap();
         input(&mut target, b"complete payload");
-        PayloadTarget::<Authentic>::finalize(target).unwrap();
+        drop(target.child.stdin.take());
+        assert!(target.child.wait().unwrap().success());
         assert!(marker.exists());
     }
 
@@ -898,6 +912,7 @@ mod tests {
             true,
             &mut IgnoreEvents,
         )
+        .map(|(reboot_mode, _)| reboot_mode)
     }
 
     /// Verifies that an execute payload runs its handler with the verified payload.
