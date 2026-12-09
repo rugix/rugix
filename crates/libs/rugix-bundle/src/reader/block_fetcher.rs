@@ -863,7 +863,14 @@ mod tests {
         assert_eq!(signatures[0].raw, b"first signature");
         assert_eq!(signatures[1].raw, b"second signature");
         let existing = fs::read(&signed).unwrap();
-        assert!(crate::signature::add_signature(&rotated, vec![0; 16385], &signed).is_err());
+        assert!(
+            crate::signature::add_signature(
+                &rotated,
+                vec![0; crate::signature::MAX_CMS_SIGNATURE_SIZE + 1],
+                &signed,
+            )
+            .is_err()
+        );
         assert_eq!(fs::read(&signed).unwrap(), existing);
 
         drop(reader);

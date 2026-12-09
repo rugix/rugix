@@ -12,6 +12,7 @@ use der::asn1::Any;
 use der::asn1::ObjectIdentifier;
 use der::asn1::OctetString;
 use rugix_pki::CmsSigner;
+use rugix_pki::CmsSignerBuilder;
 use rugix_pki::CmsVerifier;
 use rugix_pki::KeyAlgorithm;
 use rugix_pki::PkiError;
@@ -326,4 +327,67 @@ fn allowed_key_algorithms_apply_to_signer_and_chain() {
             Some(expected) => assert_error_contains(result, expected),
         }
     }
+}
+
+/// An ML-DSA-87 signature with three ML-DSA-87 intermediate certificates exceeds 32 KiB
+/// and verifies.
+#[test]
+fn ml_dsa_87_signature_with_intermediates_verifies() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("ca.ext"),
+        "basicConstraints=critical,CA:TRUE\nkeyUsage=keyCertSign,cRLSign\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("ee.ext"),
+        "basicConstraints=critical,CA:FALSE\nkeyUsage=digitalSignature\n",
+    )
+    .unwrap();
+    openssl(dir.path(), "genpkey -algorithm ML-DSA-87 -out root.key");
+    openssl(
+        dir.path(),
+        "req -x509 -new -key root.key -out root.crt -days 3650 -subj /CN=Root \
+         -addext basicConstraints=critical,CA:TRUE -addext keyUsage=keyCertSign,cRLSign",
+    );
+    let mut issuer = "root".to_owned();
+    for (name, extensions) in [
+        ("intermediate1", "ca.ext"),
+        ("intermediate2", "ca.ext"),
+        ("intermediate3", "ca.ext"),
+        ("signer", "ee.ext"),
+    ] {
+        for command in [
+            format!("genpkey -algorithm ML-DSA-87 -out {name}.key"),
+            format!("req -new -key {name}.key -out {name}.csr -subj /CN={name}"),
+            format!(
+                "x509 -req -in {name}.csr -CA {issuer}.crt -CAkey {issuer}.key \
+                 -CAcreateserial -out {name}.crt -days 365 -extfile {extensions}"
+            ),
+        ] {
+            openssl(dir.path(), &command);
+        }
+        issuer = name.to_owned();
+    }
+    let read = |name: &str| std::fs::read(dir.path().join(name)).unwrap();
+    let signer = ["intermediate3", "intermediate2", "intermediate1"]
+        .into_iter()
+        .fold(
+            CmsSignerBuilder::new(&read("signer.crt"), &read("signer.key")).unwrap(),
+            |builder, name| {
+                builder
+                    .with_intermediate_cert(&read(&format!("{name}.crt")))
+                    .unwrap()
+            },
+        )
+        .build()
+        .unwrap();
+    let signature = signer.sign(b"post-quantum update").unwrap();
+    assert!(signature.len() > 32 * 1024, "{} bytes", signature.len());
+    let result = CmsVerifier::new(&read("root.crt"))
+        .unwrap()
+        .with_allowed_key_algorithms(&[KeyAlgorithm::MlDsa87])
+        .verify(&signature)
+        .unwrap();
+    assert_eq!(result.content, b"post-quantum update");
 }

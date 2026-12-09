@@ -157,8 +157,12 @@ fn check_signature(
 }
 
 /// Maximum DER-encoded CMS message size accepted in a bundle signature section.
-pub const MAX_CMS_SIGNATURE_SIZE: usize = 16 * 1024;
+///
+/// Post-quantum signatures need tens of KiB with their certificates, for example,
+/// about 36 KB for ML-DSA-87 with three intermediate certificates.
+pub const MAX_CMS_SIGNATURE_SIZE: usize = 64 * 1024;
 const MAX_CMS_SIGNATURES: usize = 16;
+const SIGNATURE_SIZE_EXCEEDED: &str = "CMS signature exceeds the 64 KiB size limit";
 
 /// Encode the header hash as the metadata to be signed by an external signer.
 pub fn signed_metadata(bundle: &Path) -> BundleResult<Vec<u8>> {
@@ -177,7 +181,7 @@ pub fn signed_metadata(bundle: &Path) -> BundleResult<Vec<u8>> {
 /// a signature of the wrong bundle.
 pub fn check_matches_bundle(bundle: &Path, signature: &[u8]) -> BundleResult<()> {
     if signature.len() > MAX_CMS_SIGNATURE_SIZE {
-        return Err(BundleError::Limit.report("CMS signature exceeds the 16 KiB size limit"));
+        return Err(BundleError::Limit.report(SIGNATURE_SIZE_EXCEEDED));
     }
     let inspection = rugix_pki::inspect_cms(signature).whatever("invalid CMS signature")?;
     let Some(content) = inspection.content else {
@@ -261,7 +265,7 @@ pub(crate) fn validate_signatures(signatures: &format::Signatures) -> BundleResu
         .iter()
         .any(|signature| signature.raw.len() > MAX_CMS_SIGNATURE_SIZE)
     {
-        return Err(BundleError::Limit.report("CMS signature exceeds the 16 KiB size limit"));
+        return Err(BundleError::Limit.report(SIGNATURE_SIZE_EXCEEDED));
     }
     Ok(())
 }
