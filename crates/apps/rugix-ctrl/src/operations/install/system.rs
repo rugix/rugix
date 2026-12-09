@@ -50,7 +50,6 @@ use crate::operations::EventSink;
 use crate::paths::DEFERRED_SPARE_REBOOT_FLAG;
 use crate::payload_db;
 use crate::payload_db::BlockProvider;
-use crate::payload_db::PayloadState;
 use crate::state::overlay_dir;
 use crate::system::System;
 use crate::system::boot_groups::BootGroup;
@@ -191,12 +190,6 @@ pub(crate) fn install_payloads(
                 else {
                     bail!("execute delivery disappeared after preflight");
                 };
-                if payload_entry.delta_encoding.is_some() {
-                    bail!(
-                        "execute payload {} must not be a delta payload",
-                        payload.idx()
-                    );
-                }
                 info!("executing update payload {}", payload.idx());
                 require_streamable(&payload)?;
                 let target = CustomTarget::new(
@@ -456,22 +449,8 @@ fn record_slot_state(
     {
         payload_db::store_index(slot.name(), block_index)?;
     }
-    let immutable = slot.is_immutable();
-    payload_db::save_slot_state(
-        slot.name(),
-        &PayloadState {
-            hashes: if immutable {
-                [(payload.hash().algorithm(), payload.hash())]
-                    .into_iter()
-                    .collect()
-            } else {
-                Default::default()
-            },
-            size: immutable.then_some(payload.size()),
-            updated_at: Some(jiff::Timestamp::now()),
-        },
-    )
-    .whatever("unable to save slot state")
+    payload_db::save_slot_state(slot.name(), payload, slot.is_immutable())
+        .whatever("unable to save slot state")
 }
 
 /// Prepare locally indexed and stored blocks for decoding a payload.
@@ -573,6 +552,13 @@ fn preflight_system_payloads(
     system: &System,
     boot_group: Option<&BootGroup>,
 ) -> CtrlResult<Vec<SystemPayloadDestination>> {
+    for (payload_idx, entry) in header.payload_index.iter().enumerate() {
+        if entry.delta_encoding.is_some()
+            && matches!(entry.delivery(), Some(format::PayloadDelivery::Execute(_)))
+        {
+            bail!("execute payload {payload_idx} must not be a delta payload");
+        }
+    }
     let deliveries = header
         .payload_index
         .iter()
@@ -769,7 +755,12 @@ impl PayloadTarget<Authentic> for CustomTarget {
             .whatever("unable to write payload to custom handler")
     }
 
-    fn finalize(mut self, _payload: &Finished<Authentic>) -> rugix_bundle::BundleResult<()> {
+    fn finalize(mut self, payload: &Finished<Authentic>) -> rugix_bundle::BundleResult<()> {
+        // The handler sees the end of its input only for verified content, never for the
+        // patch of a delta payload. Failing here kills the handler when it is dropped.
+        let Finished::Payload(_) = payload else {
+            bail!("update handlers do not receive delta payloads");
+        };
         info!("waiting on custom update handler to finalize");
         let stdin = self
             .child
@@ -1086,6 +1077,41 @@ mod tests {
             preflight_system_deliveries(false, &[execute_delivery()], &system, Some(group))
                 .is_err()
         );
+    }
+
+    /// Verifies that a delta-encoded execute payload is rejected before installation
+    /// starts.
+    #[test]
+    fn preflight_rejects_delta_execute_payloads() {
+        use rugix_bundle::format;
+
+        let system = test_system("slots = {}\nboot-groups = {}", None);
+        let hash = si_crypto_hashes::HashAlgorithm::Sha256.hash(b"");
+        let entry = |delta_encoding| format::PayloadEntry {
+            type_slot: None,
+            type_execute: Some(format::ExecutePayloadType {
+                handler: vec!["true".to_owned()],
+            }),
+            type_app_file: None,
+            type_app_archive: None,
+            header_hash: format::Bytes { raw: Vec::new() },
+            file_hash: format::Bytes { raw: Vec::new() },
+            delta_encoding,
+        };
+        let header = |delta_encoding| format::BundleHeader {
+            manifest: None,
+            is_incremental: true,
+            hash_algorithm: si_crypto_hashes::HashAlgorithm::Sha256,
+            components: None,
+            payload_index: vec![entry(delta_encoding)],
+        };
+        assert!(super::preflight_system_payloads(&header(None), &system, None).is_ok());
+        let delta = format::DeltaEncoding {
+            format: format::DeltaEncodingFormat::Xdelta,
+            inputs: Vec::new(),
+            original_hash: hash,
+        };
+        assert!(super::preflight_system_payloads(&header(Some(delta)), &system, None).is_err());
     }
 
     #[test]

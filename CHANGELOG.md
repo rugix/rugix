@@ -17,9 +17,10 @@
 
 ### Delta Payloads
 
-- Rugix Ctrl rejects execute and app-archive payloads with a delta encoding. It
-  previously handed their patch to the update handler or extracted it as an archive,
-  instead of the content the patch produces.
+- Rugix Bundler refuses to build, and Rugix Ctrl refuses to install, execute and
+  app-archive payloads with a delta encoding. Rugix Ctrl previously handed their patch
+  to the update handler or extracted it as an archive, instead of the content the patch
+  produces.
 
 ### Encrypted Bundles
 

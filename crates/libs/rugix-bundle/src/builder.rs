@@ -117,6 +117,19 @@ pub fn pack_with(
                 payload.filename
             );
         }
+        // Devices pass execute and archive payloads on as they are, which would pass on
+        // the patch instead of the content it produces.
+        if payload.delta_encoding.is_some()
+            && matches!(
+                payload.delivery,
+                manifest::DeliveryConfig::Execute(_) | manifest::DeliveryConfig::AppArchive(_)
+            )
+        {
+            bail!(
+                "payload {:?} with execute or app-archive delivery must not be delta-encoded",
+                payload.filename
+            );
+        }
         if deduplicate && payload.delta_encoding.is_some() {
             bail!(
                 "delta-encoded payload {:?} must not be deduplicated",
@@ -564,6 +577,36 @@ delta-encoding = { inputs = [], format = "xdelta", original-hash = "sha256:e3b0c
             let error = pack(&bundle_dir, &tempdir.path().join("bundle.rugixb")).unwrap_err();
             assert!(
                 format!("{error:?}").contains("must not be deduplicated"),
+                "{error:?}"
+            );
+        }
+    }
+
+    /// Verifies that execute and app-archive payloads, which devices pass on as they
+    /// are, cannot be delta-encoded.
+    #[test]
+    fn passed_on_payloads_must_not_be_delta_encoded() {
+        let tempdir = tempfile::tempdir().unwrap();
+        let bundle_dir = tempdir.path().join("bundle");
+        std::fs::create_dir_all(bundle_dir.join("payloads")).unwrap();
+        std::fs::write(bundle_dir.join("payloads/update.bin"), [0; 1024]).unwrap();
+        for delivery in [
+            r#"type = "execute", handler = ["true"]"#,
+            r#"type = "app-archive", app = "example""#,
+        ] {
+            std::fs::write(
+                bundle_dir.join("rugix-bundle.toml"),
+                format!(
+                    "update-type = \"full\"\n[[payloads]]\nfilename = \"update.bin\"\n\
+                     delivery = {{ {delivery} }}\n\
+                     block-encoding = {{ chunker = \"fixed-4\" }}\n\
+                     delta-encoding = {{ inputs = [], format = \"xdelta\", original-hash = \"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\" }}\n"
+                ),
+            )
+            .unwrap();
+            let error = pack(&bundle_dir, &tempdir.path().join("bundle.rugixb")).unwrap_err();
+            assert!(
+                format!("{error:?}").contains("must not be delta-encoded"),
                 "{error:?}"
             );
         }
