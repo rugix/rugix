@@ -130,7 +130,9 @@ refuse downgrades.
 - System tests: `test_security_admission.py` refuses an incompatible update and
   a downgrade before they take effect, and installs them as root with
   `--skip-compatibility-check`. `test_security_admission_apps.py` refuses an
-  app bundle that requires missing hardware and leaves the app uninstalled.
+  app bundle that requires missing hardware and leaves the app uninstalled, and
+  refuses to activate a generation that conflicts with an installed component,
+  which keeps the previous generation active and the refused one stopped.
 - Unit tests: `crates/libs/rugix-admission/tests/admission.rs`,
   `crates/libs/rugix-bundle-core/tests/admission.rs`, and, in Rugix Ctrl,
   `undeclared_system_updates_do_not_load_installed_components`,

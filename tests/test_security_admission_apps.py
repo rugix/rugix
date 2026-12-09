@@ -15,6 +15,7 @@ from rugix_testkit import Bundler, VMHandle
 from support import apps, exists, refused, wait_for_app_state
 
 APP_NAME = "admission-app"
+DEVICE_COMPONENT = "/etc/rugix/components/port-owner.toml"
 ORCHESTRATOR = """\
 #!/bin/bash
 set -euo pipefail
@@ -25,6 +26,7 @@ case "$1" in
 esac
 """
 COMPONENT = 'id = "app.{app}"\nversion = "{generation}"\n'
+PORT_CLAIM = '\n[[claims]]\nid = "network.tcp.9000"\n'
 HARDWARE_REQUIREMENT = '\n[[requires]]\nid = "hardware.test-board"\n'
 
 
@@ -84,3 +86,51 @@ def test_incompatible_app_bundles_are_refused(
     vm.run([*install, "--skip-compatibility-check", url], hide=True, timeout=600)
     wait_for_app_state(vm, APP_NAME, "running")
     assert exists(vm, _marker(1))
+
+
+def test_conflicting_activations_are_refused(
+    vm: VMHandle,
+    bundler: Bundler,
+    app_dir: Path,
+    bundle_url: Callable[[Path], str],
+) -> None:
+    """Activating a generation that conflicts with an installed component is
+    refused, the previous generation stays active, and the refused generation's
+    workload never starts. Root activates it explicitly.
+
+    Generation 2 claims a TCP port. After it is installed without being
+    activated, the device declares a component that claims the same port.
+    """
+    first = _pack(
+        bundler, app_dir, "first", 1, COMPONENT.format(app=APP_NAME, generation=1)
+    )
+    second = _pack(
+        bundler,
+        app_dir,
+        "second",
+        2,
+        COMPONENT.format(app=APP_NAME, generation=2) + PORT_CLAIM,
+    )
+    install = ["rugix-ctrl", "apps", "install", "--insecure-skip-bundle-verification"]
+    vm.run([*install, bundle_url(first)], hide=True, timeout=600)
+    wait_for_app_state(vm, APP_NAME, "running")
+    vm.run([*install, "--no-activate", bundle_url(second)], hide=True)
+    device_component = f'id = "device.port-owner"{PORT_CLAIM}'
+    vm.run(["mkdir", "-p", "/etc/rugix/components"], hide=True)
+    vm.run(
+        ["sh", "-c", f"printf '%s' '{device_component}' >{DEVICE_COMPONENT}"],
+        hide=True,
+    )
+
+    stderr = refused(vm, ["rugix-ctrl", "apps", "activate", APP_NAME, "2"])
+    assert "component compatibility check failed" in stderr
+    assert apps(vm)[APP_NAME]["generation"] == 1
+    assert exists(vm, _marker(1))
+    assert not exists(vm, _marker(2))
+
+    vm.run(
+        ["rugix-ctrl", "apps", "activate", "--skip-compatibility-check", APP_NAME, "2"],
+        hide=True,
+    )
+    assert apps(vm)[APP_NAME]["generation"] == 2
+    assert exists(vm, _marker(2))
