@@ -112,7 +112,9 @@ hash.
   payload block, over HTTP and from a file, without selecting the spare group,
   and checks that the handler of a payload receives only the verified blocks
   before a modified one. `test_security_integrity_delta.py` refuses a static
-  delta whose output does not match its declared hash.
+  delta whose output does not match its declared hash, without selecting the
+  spare group or recording the state of the written slots, which could otherwise
+  become the source of later deltas.
 - Unit tests: `crates/libs/rugix-bundle-core/tests/integrity.rs`, and
   `delta_app_files_are_installed_only_with_their_declared_output` and
   `preflight_rejects_delta_execute_payloads` in Rugix Ctrl.
