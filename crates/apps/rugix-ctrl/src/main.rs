@@ -20,6 +20,7 @@ mod payload_db;
 mod schema;
 mod state;
 mod system;
+mod trust;
 
 fn main() {
     http_source::setup_tls();

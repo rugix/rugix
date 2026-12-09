@@ -18,7 +18,6 @@ use si_crypto_hashes::HashDigest;
 
 use crate::BundleResult;
 use crate::format::stlv::Read as StlvRead;
-use crate::manifest::DeltaEncodingFormat;
 
 use self::decode::Decode;
 use self::decode::Decoder;
@@ -91,12 +90,14 @@ impl BundleComponentFile {
 define_struct! {
     /// Entry in the payload index of a bundle.
     pub struct PayloadEntry {
-        // Read the delivery fields through `PayloadEntry::delivery`, which checks that
-        // exactly one of them is set.
-        pub(crate) type_slot[PAYLOAD_ENTRY_TYPE_SLOT]: Option<SlotPayloadType>,
-        pub(crate) type_execute[PAYLOAD_ENTRY_TYPE_EXECUTE]: Option<ExecutePayloadType>,
-        pub(crate) type_app_file[PAYLOAD_ENTRY_TYPE_APP_FILE]: Option<AppFilePayloadType>,
-        pub(crate) type_app_archive[PAYLOAD_ENTRY_TYPE_APP_ARCHIVE]: Option<AppArchivePayloadType>,
+        /// Slot delivery. Read deliveries through [`PayloadEntry::delivery`].
+        pub type_slot[PAYLOAD_ENTRY_TYPE_SLOT]: Option<SlotPayloadType>,
+        /// Handler delivery. Read deliveries through [`PayloadEntry::delivery`].
+        pub type_execute[PAYLOAD_ENTRY_TYPE_EXECUTE]: Option<ExecutePayloadType>,
+        /// App file delivery. Read deliveries through [`PayloadEntry::delivery`].
+        pub type_app_file[PAYLOAD_ENTRY_TYPE_APP_FILE]: Option<AppFilePayloadType>,
+        /// App archive delivery. Read deliveries through [`PayloadEntry::delivery`].
+        pub type_app_archive[PAYLOAD_ENTRY_TYPE_APP_ARCHIVE]: Option<AppArchivePayloadType>,
         /// Hash of the payload header.
         pub header_hash[PAYLOAD_ENTRY_HEADER_HASH]: Bytes,
         /// Hash of the payload file.
@@ -238,7 +239,8 @@ define_struct! {
 }
 
 define_struct! {
-    pub(crate) struct BlockIndex {
+    /// Encoded block index.
+    pub struct BlockIndex {
         pub chunker[BLOCK_INDEX_CHUNKER]: ChunkerAlgorithm,
         pub hash_algorithm[BLOCK_INDEX_HASH_ALGORITHM]: HashAlgorithm,
         pub block_hashes[BLOCK_INDEX_BLOCK_HASHES]: Bytes,
@@ -408,6 +410,13 @@ impl Decode for HashAlgorithm {
             .parse::<Self>()
             .whatever("unknown hash algorithm")
     }
+}
+
+/// Encoding of a static delta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeltaEncodingFormat {
+    /// Xdelta.
+    Xdelta,
 }
 
 impl Encode for DeltaEncodingFormat {

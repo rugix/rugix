@@ -18,10 +18,11 @@ use reportify::bail;
 use reportify::whatever;
 use rugix_bundle::format;
 use rugix_bundle::format::BundleComponents;
-use rugix_bundle::reader::BundleReader;
+use rugix_bundle::reader::AuthenticReader;
 use rugix_bundle::reader::PayloadReader;
 use rugix_bundle::reader::StoredBlockProvider;
 use rugix_bundle::xdelta::xdelta_decompress;
+use rugix_bundle_core::AuthenticBundle;
 use rugix_fs::path::ValidatedRelativePath;
 use rugix_fs::path::ensure_no_symlink_components;
 use rugix_store::DEFAULT_CHUNKER;
@@ -51,7 +52,7 @@ use crate::schema::config::Config;
 pub(crate) fn install_payloads(
     config: &Config,
     app_manager: &AppManager,
-    mut bundle_reader: BundleReader,
+    mut bundle_reader: AuthenticReader,
     options: &BundleInstallOptions,
     events: &mut dyn EventSink<BundleInstallEvent>,
 ) -> CtrlResult<()> {
@@ -223,7 +224,7 @@ fn install_app_file(
     payload_path: &ValidatedRelativePath,
     mode: Option<u32>,
     store: bool,
-    payload: PayloadReader<'_>,
+    payload: PayloadReader<'_, AuthenticBundle>,
 ) -> CtrlResult<payload_db::PayloadState> {
     ensure_no_symlink_components(generation.dir, payload_path)
         .whatever("app-file path contains a symbolic link")?;
@@ -275,7 +276,7 @@ fn install_app_file(
             bail!("unsupported number of delta encoding inputs");
         };
         match delta_encoding.format {
-            rugix_bundle::manifest::DeltaEncodingFormat::Xdelta => {}
+            format::DeltaEncodingFormat::Xdelta => {}
         }
         let source = find_delta_source(generation, payload_path, &input.hashes)?;
         let algorithm = delta_encoding.original_hash.algorithm();
@@ -354,7 +355,7 @@ fn install_app_file(
 fn app_file_block_provider(
     generation: &NewGeneration<'_>,
     payload_path: &ValidatedRelativePath,
-    payload: &PayloadReader<'_>,
+    payload: &PayloadReader<'_, AuthenticBundle>,
 ) -> CtrlResult<BlockProvider> {
     let block_encoding = payload.block_encoding();
     let mut provider = BlockProvider::new(
@@ -462,7 +463,7 @@ fn find_delta_source(
 
 /// Apply an Xdelta payload to `source`, writing the reconstructed file to `output`.
 fn apply_xdelta<W: Write + Send>(
-    payload: PayloadReader<'_>,
+    payload: PayloadReader<'_, AuthenticBundle>,
     source: &Path,
     output: &mut W,
     block_provider: Option<&dyn StoredBlockProvider>,
@@ -733,9 +734,11 @@ mod tests {
         )
         .unwrap();
         let bundle = tempdir.path().join("bundle.rugixb");
-        rugix_bundle::builder::pack(&bundle_dir, &bundle).unwrap();
+        let hash = rugix_bundle::builder::pack(&bundle_dir, &bundle).unwrap();
         let source = BundleSource::from_seekable(File::open(&bundle).unwrap()).unwrap();
-        let mut reader = BundleReader::start(source, None).unwrap();
+        let mut reader = BundleReader::start(source)
+            .and_then(|reader| crate::trust::open_pinned_for_tests(reader, hash))
+            .unwrap();
         let payload = reader.next_payload().unwrap().unwrap();
 
         let manager = AppManager::new(

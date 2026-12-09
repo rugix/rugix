@@ -177,7 +177,9 @@ fn metadata_prefix(path: &Path) -> Vec<u8> {
     let source =
         rugix_bundle::reader::BundleSource::from_seekable(std::io::Cursor::new(bytes.clone()))
             .unwrap();
-    let reader = rugix_bundle::reader::BundleReader::start(source, None).unwrap();
+    let reader = rugix_bundle::reader::BundleReader::start(source)
+        .map(rugix_bundle::reader::BundleReader::inspect)
+        .unwrap();
     bytes.truncate(reader.progress().bytes_read.get() as usize);
     bytes
 }
@@ -311,7 +313,9 @@ fn embedded_manifest_preserves_json_and_handles_optional_metadata() {
     let source =
         rugix_bundle::reader::BundleSource::from_seekable(fs::File::open(&fixture.path).unwrap())
             .unwrap();
-    let reader = rugix_bundle::reader::BundleReader::start(source, None).unwrap();
+    let reader = rugix_bundle::reader::BundleReader::start(source)
+        .map(rugix_bundle::reader::BundleReader::inspect)
+        .unwrap();
     let mut header = reader.header().unwrap().clone();
     let manifest = r#"{"update-type":"future","payloads":[{"filename":"image","block-encoding":{"compression":{"type":"future"}}}],"custom-number":18446744073709551615,"nested":{"decimal":1.25,"items":[true,null,"value"]}}"#;
     for (manifest, expected, warning) in [

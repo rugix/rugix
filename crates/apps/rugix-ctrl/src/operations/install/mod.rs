@@ -8,16 +8,14 @@ use std::io::Write;
 use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
+use rugix_bundle::reader::AuthenticReader;
 use rugix_bundle::reader::BundleReader;
 use rugix_bundle::reader::BundleSource;
 use rugix_bundle::reader::PayloadReader;
 use rugix_bundle::reader::PayloadTarget;
 use rugix_bundle::reader::ReaderOptions;
-use rugix_bundle::signature::SignatureCheck;
-use rugix_bundle::signature::check_signatures;
-use rugix_bundle::signature::policy::SignaturePolicy;
-use rugix_bundle::signature::policy::load_policies;
-use rugix_bundle::signature::policy::root_verifier;
+use rugix_bundle_core::AuthenticBundle;
+use rugix_bundle_core::TrustConfig;
 use serde::Deserialize;
 use serde::Serialize;
 use si_crypto_hashes::HashAlgorithm;
@@ -26,11 +24,11 @@ use si_crypto_hashes::Hasher;
 use tracing::info;
 use tracing::warn;
 
+use self::overrides::verification_overrides;
 use super::EventSink;
 use super::Operation;
 use super::local::ExecutionContext;
 use crate::apps::manager::AppManager;
-use crate::bundle::decryption::unseal_bundle;
 use crate::bundle::source::BundleInput;
 use crate::bundle::source::BundleSourceResult;
 use crate::bundle::source::InstallSource;
@@ -176,6 +174,7 @@ pub(crate) struct BundleInstallOptions {
 }
 
 mod apps;
+mod overrides;
 mod system;
 
 enum ResolvedInstallTarget<'a> {
@@ -449,7 +448,7 @@ impl<W: Write> Write for HashWriter<W> {
 /// Handlers and patch decoders act on their input as it arrives and cannot provide
 /// earlier blocks again. Checking before starting them keeps them from acting on part of
 /// a payload.
-fn require_streamable(payload: &PayloadReader<'_>) -> CtrlResult<()> {
+fn require_streamable(payload: &PayloadReader<'_, AuthenticBundle>) -> CtrlResult<()> {
     if payload
         .reads_back_blocks()
         .whatever("unable to read block metadata of payload")?
@@ -490,9 +489,10 @@ fn with_verified_bundle<T>(
     input: BundleInput,
     options: &BundleInstallOptions,
     kind: BundleKind,
-    install: impl FnOnce(BundleReader) -> CtrlResult<T>,
+    install: impl FnOnce(AuthenticReader) -> CtrlResult<T>,
 ) -> CtrlResult<BundleSourceResult<T>> {
     let deadline = context.verification_deadline();
+    let trust = crate::trust::load_device_trust()?;
     with_bundle_source(
         source,
         input,
@@ -500,7 +500,7 @@ fn with_verified_bundle<T>(
         context.cancellation(),
         |source, size_hint, reader_options| {
             let bundle_reader =
-                start_verified_bundle(context.config(), source, options, kind, reader_options)?
+                start_verified_bundle(&trust, source, options, kind, reader_options)?
                     .with_size_hint(size_hint);
             deadline.settle_verified()?;
             install(bundle_reader)
@@ -561,125 +561,32 @@ fn require_compatible_components(
     bail!("component compatibility check failed")
 }
 
+/// Read a bundle and authenticate it with the device's trust anchors and the requested
+/// overrides, decrypting it if it is encrypted.
 fn start_verified_bundle(
-    config: &Config,
+    trust: &TrustConfig,
     source: BundleSource,
     options: &BundleInstallOptions,
     kind: BundleKind,
     reader_options: ReaderOptions,
-) -> CtrlResult<BundleReader> {
-    check_explicit_root(config, options.root_cert.as_deref())?;
-    let mut bundle_reader = match kind {
-        BundleKind::App => {
-            BundleReader::start_with_options(source, options.bundle_hash, reader_options)
-                .whatever("unable to read app bundle")?
-        }
-        BundleKind::System => {
-            BundleReader::start_with_options(source, options.bundle_hash, reader_options)
-                .whatever("unable to read bundle")?
-        }
+) -> CtrlResult<AuthenticReader> {
+    let reader = match kind {
+        BundleKind::App => BundleReader::start_with_options(source, reader_options)
+            .whatever("unable to read app bundle")?,
+        BundleKind::System => BundleReader::start_with_options(source, reader_options)
+            .whatever("unable to read bundle")?,
     };
-    // Skipping verification does not extend to encrypted bundles, which are decrypted
-    // only once their header, with the key commitment that selects the content key, is
-    // authentic.
-    let authenticated = options.bundle_hash.is_some()
-        || ((bundle_reader.is_sealed() || !options.insecure_skip_bundle_verification)
-            && verify_bundle_signatures(
-                &signature_policies(config, options.root_cert.as_deref())?,
-                &bundle_reader,
-            ));
-    if !authenticated && !options.insecure_skip_bundle_verification {
-        match kind {
-            BundleKind::App => {
-                bail!("bundle verification failed, refusing to install app bundle")
-            }
-            BundleKind::System => {
-                bail!("bundle verification failed, refusing to install update")
-            }
-        }
-    }
-    if bundle_reader.is_sealed() {
-        if !authenticated {
-            bail!(
-                "encrypted bundles require verified signatures or a bundle hash, refusing to \
-                decrypt the bundle"
-            );
-        }
-        unseal_bundle(config, &mut bundle_reader, &options.key_envelopes)?;
-    }
-    Ok(bundle_reader)
-}
-
-/// Fail if an explicit root certificate would replace configured signature policies,
-/// which may require several signatures.
-fn check_explicit_root(config: &Config, explicit_root: Option<&[u8]>) -> CtrlResult<()> {
-    let policies_configured = config
-        .signatures
-        .as_ref()
-        .is_some_and(|signatures| signatures.policies.is_some());
-    if explicit_root.is_some() && policies_configured {
-        bail!("an explicit root certificate cannot be used with configured signature policies");
-    }
-    Ok(())
-}
-
-/// Policies that bundle signatures must satisfy.
-///
-/// An explicit root certificate replaces the configured roots, see
-/// [`check_explicit_root`].
-pub(crate) fn signature_policies(
-    config: &Config,
-    explicit_root: Option<&[u8]>,
-) -> CtrlResult<Vec<SignaturePolicy>> {
-    let signatures = config.signatures.as_ref();
-    let Some(explicit_root) = explicit_root else {
-        return match signatures {
-            Some(signatures) => {
-                load_policies(signatures).whatever("unable to load signature policies")
-            }
-            None => Ok(Vec::new()),
-        };
+    let refusal = match kind {
+        BundleKind::App => "refusing to install app bundle",
+        BundleKind::System => "refusing to install update",
     };
-    let algorithms = signatures.and_then(|signatures| signatures.algorithms.as_deref());
-    let root = root_verifier(explicit_root, algorithms).whatever("invalid root certificate")?;
-    Ok(vec![SignaturePolicy::single_signer(vec![root])])
-}
-
-/// Check whether the bundle's signatures satisfy one of the policies.
-pub(crate) fn verify_bundle_signatures(
-    policies: &[SignaturePolicy],
-    bundle_reader: &BundleReader,
-) -> bool {
-    if policies.is_empty() {
-        warn!("no signature roots or policies configured");
-        return false;
-    }
-    info!(policy_count = policies.len(), "checking bundle signatures");
-    match check_signatures(bundle_reader, policies) {
-        SignatureCheck::Verified { policy, signatures } => {
-            info!(policy, ?signatures, "bundle signatures satisfy policy");
-            true
-        }
-        SignatureCheck::Rejected { unmatched } => {
-            for signer in &unmatched {
-                for failure in &signer.failures {
-                    info!(
-                        policy = signer.policy,
-                        signer = signer.signer,
-                        signature = failure.signature,
-                        error = ?failure.error,
-                        "signature does not match signer"
-                    );
-                }
-            }
-            warn!("bundle signatures satisfy no signature policy");
-            false
-        }
-        SignatureCheck::Unsigned => {
-            warn!("signature policies configured but no signatures found");
-            false
-        }
-    }
+    reader
+        .authenticate(
+            trust,
+            &verification_overrides(options),
+            &options.key_envelopes,
+        )
+        .whatever(refusal)
 }
 
 fn requires_bundle_components(config: &Config) -> bool {
@@ -695,6 +602,7 @@ mod tests {
     use std::io;
     use std::io::Write;
 
+    use rugix_bundle::reader::AuthenticReader;
     use rugix_bundle::reader::BundleReader;
     use rugix_bundle::reader::BundleSource;
     use rugix_bundle::reader::ReaderOptions;
@@ -703,14 +611,12 @@ mod tests {
     use super::BundleKind;
     use super::HashWriter;
     use super::ProgressCursors;
-    use super::check_explicit_root;
     use super::enforce_bundle_component_policy;
     use super::require_update_target;
     use super::requires_bundle_components;
-    use super::signature_policies;
     use super::start_verified_bundle;
-    use super::verify_bundle_signatures;
     use crate::schema::config::Config;
+    use crate::trust::trust_for_tests;
 
     #[test]
     fn reboot_modes_without_a_target_return_command_errors() {
@@ -850,17 +756,22 @@ mod tests {
         let ecdsa_root = path("ecdsa-root.crt");
         let ml_dsa_root = path("ml-dsa-root.crt");
         let roots = format!("[signatures]\nroots = [{ecdsa_root:?}, {ml_dsa_root:?}]\n");
-        let policies = |config: &str, explicit_root: Option<&[u8]>| {
-            let config: Config = toml::from_str(config).unwrap();
-            signature_policies(&config, explicit_root)
-        };
         let verifies_with_root = |config: &str, explicit_root: Option<&[u8]>, bundle: &str| {
+            let config: Config = toml::from_str(config).unwrap();
             let source =
                 BundleSource::from_seekable(std::fs::File::open(path(bundle)).unwrap()).unwrap();
-            verify_bundle_signatures(
-                &policies(config, explicit_root).unwrap(),
-                &BundleReader::start(source, None).unwrap(),
+            let options = BundleInstallOptions {
+                root_cert: explicit_root.map(<[u8]>::to_vec),
+                ..BundleInstallOptions::default()
+            };
+            start_verified_bundle(
+                &trust_for_tests(&config),
+                source,
+                &options,
+                BundleKind::System,
+                ReaderOptions::default(),
             )
+            .is_ok()
         };
         let verifies = |config: &str, bundle: &str| verifies_with_root(config, None, bundle);
         let ml_dsa_only = format!("{roots}algorithms = [\"ml-dsa-65\", \"ml-dsa-87\"]\n");
@@ -910,7 +821,7 @@ mod tests {
                     BundleSource::from_seekable(std::fs::File::open(path("ecdsa.rugixb")).unwrap())
                         .unwrap();
                 start_verified_bundle(
-                    &hybrid_config,
+                    &trust_for_tests(&hybrid_config),
                     source,
                     options,
                     BundleKind::System,
@@ -940,7 +851,7 @@ mod tests {
             let source =
                 BundleSource::from_seekable(std::fs::File::open(path(bundle)).unwrap()).unwrap();
             start_verified_bundle(
-                &roots_config,
+                &trust_for_tests(&roots_config),
                 source,
                 options,
                 kind,
@@ -1051,14 +962,24 @@ mod tests {
         for (config_text, explicit_root, expected) in cases {
             let config = crate::config::parse_ctrl_config(&config_text).unwrap();
             let explicit_root = explicit_root.map(|path| std::fs::read(path).unwrap());
-            check_explicit_root(&config, explicit_root.as_deref()).unwrap();
-            let policies = signature_policies(&config, explicit_root.as_deref()).unwrap();
+            let trust = trust_for_tests(&config);
+            let options = BundleInstallOptions {
+                root_cert: explicit_root.clone(),
+                ..BundleInstallOptions::default()
+            };
             let results = ["ecdsa.rugixb", "hybrid.rugixb", "unsigned.rugixb"].map(|bundle| {
                 let source = BundleSource::from_seekable(
                     std::fs::File::open(fixtures.join(bundle)).unwrap(),
                 )
                 .unwrap();
-                verify_bundle_signatures(&policies, &BundleReader::start(source, None).unwrap())
+                start_verified_bundle(
+                    &trust,
+                    source,
+                    &options,
+                    BundleKind::System,
+                    ReaderOptions::default(),
+                )
+                .is_ok()
             });
             assert_eq!(
                 results,
@@ -1158,7 +1079,7 @@ mod tests {
         let start_bundle = |bundle: &str, options: BundleInstallOptions| {
             let source = open(bundle);
             start_verified_bundle(
-                &config,
+                &trust_for_tests(&config),
                 source,
                 &BundleInstallOptions {
                     key_envelopes: vec![envelope.clone()],
@@ -1169,12 +1090,12 @@ mod tests {
             )
         };
         let start = |options: BundleInstallOptions| start_bundle("bundle.rugixb", options);
-        let error = |result: crate::error::CtrlResult<BundleReader>| match result {
+        let error = |result: crate::error::CtrlResult<AuthenticReader>| match result {
             Ok(_) => panic!("unauthenticated encrypted bundle was decrypted"),
             Err(error) => format!("{error:?}"),
         };
         let signed = start_bundle("trusted.rugixb", BundleInstallOptions::default()).unwrap();
-        assert!(!signed.is_sealed());
+        assert!(!signed.bundle().header().payload_index.is_empty());
         assert!(
             error(start_bundle(
                 "foreign.rugixb",
@@ -1187,10 +1108,9 @@ mod tests {
             ("foreign.rugixb", false),
             ("bundle.rugixb", false),
         ] {
-            let mut reader = BundleReader::start(open(bundle), None).unwrap();
-            let result = crate::bundle::decryption::unseal_signed_bundle(
-                &config,
-                &mut reader,
+            let result = BundleReader::start(open(bundle)).unwrap().authenticate(
+                &trust_for_tests(&config),
+                &rugix_bundle_core::Overrides::none(),
                 std::slice::from_ref(&envelope),
             );
             assert_eq!(result.is_ok(), decrypts, "{bundle}");
@@ -1208,6 +1128,6 @@ mod tests {
             ..BundleInstallOptions::default()
         })
         .unwrap();
-        assert!(!reader.is_sealed());
+        assert!(!reader.bundle().header().payload_index.is_empty());
     }
 }

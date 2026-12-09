@@ -1,0 +1,114 @@
+#![forbid(unsafe_code)]
+// `define_tags!` recurses once per bundle format tag.
+#![recursion_limit = "256"]
+#![warn(missing_docs)]
+
+//! Authentication, integrity verification, and decryption of Rugix bundles.
+//!
+//! This crate is part of Rugix's trusted core. It decides whether anything from a bundle
+//! may take effect on a device, so it is kept small and performs no I/O: callers read
+//! bundle bytes and hand them in, and the crate returns decoded, authenticated, and
+//! decrypted values, or an error.
+//!
+//! The only way to obtain payloads for installation is [`ParsedBundle::authenticate`],
+//! which checks the stored header against a [`TrustConfig`] and explicit [`Overrides`]
+//! before it decrypts anything. [`ParsedBundle::inspect`] opens a bundle for tools that
+//! show or unpack bundles without trusting them; its [`InspectedBundle`] cannot be used
+//! where an [`AuthenticBundle`] is required.
+//!
+//! - [`format`] defines the bundle format and decodes it.
+//! - [`signatures`] defines signature policies and checks signatures against them.
+//! - [`encryption`] defines the encryption scheme, its keys, and key envelopes.
+//! - [`compression`] decompresses metadata and blocks with bounded output.
+//! - [`schema`] contains the signature settings generated from the Sidex schemas.
+
+use byte_calc::NumBytes;
+use reportify::Report;
+
+mod bundle;
+#[cfg(doctest)]
+mod compile_fail;
+pub mod compression;
+pub mod encryption;
+pub mod format;
+pub mod schema;
+pub mod signatures;
+mod trust;
+
+pub use self::bundle::AuthenticBundle;
+pub use self::bundle::Authentication;
+pub use self::bundle::InspectedBundle;
+pub use self::bundle::OpenedBundle;
+pub use self::bundle::ParsedBundle;
+pub use self::trust::Overrides;
+pub use self::trust::TrustConfig;
+
+/// Kind of failure of a bundle operation.
+///
+/// Most failures, such as malformed bundles, are of kind [`BundleError::Other`]. Callers
+/// that react to specific kinds, for example by fetching a corrupted download again, use
+/// [`BundleError::of`] to find the most specific kind of a report, including its causes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BundleError {
+    /// Content does not match the hash that the bundle declares for it.
+    Integrity,
+    /// A size or resource limit was exceeded.
+    Limit,
+    /// Any other failure.
+    Other,
+}
+
+impl BundleError {
+    /// Most specific kind of the report or of its causes.
+    pub fn of(report: &Report<BundleError>) -> BundleError {
+        let mut kind = *report.error();
+        let mut cause = report.context().cause();
+        while kind == BundleError::Other
+            && let Some(report) = cause
+        {
+            if let Some(error) = report.downcast_error::<BundleError>() {
+                kind = *error;
+            }
+            cause = report.context().cause();
+        }
+        kind
+    }
+
+    /// Create a report of this kind with the given message.
+    pub fn report(self, message: impl reportify::IntoText) -> Report<BundleError> {
+        Report::new(self).message(message)
+    }
+}
+
+impl reportify::Error for BundleError {
+    fn message(&self) -> Option<&dyn std::fmt::Display> {
+        None
+    }
+}
+
+impl reportify::Whatever for BundleError {
+    fn new() -> Self {
+        BundleError::Other
+    }
+}
+
+/// Result with [`BundleError`] as error type.
+pub type BundleResult<T> = Result<T, Report<BundleError>>;
+
+/// Start sequence of an update bundle.
+pub const BUNDLE_MAGIC: &[u8] = &[
+    0x6b, 0x50, 0x74, 0x1c, 0x40, // Start bundle.
+    0x49, 0xaf, 0x64, 0x33, 0x40, // Start bundle header.
+];
+
+/// Largest encoded bundle header.
+pub const BUNDLE_HEADER_SIZE_LIMIT: NumBytes = NumBytes::kibibytes(128);
+
+/// Largest encoded payload header, which may contain a block index.
+pub const PAYLOAD_HEADER_SIZE_LIMIT: NumBytes = NumBytes::mebibytes(32);
+
+/// Largest encoded signature section.
+///
+/// Signature metadata is attacker-controlled and must have a bounded parsing cost.
+pub const SIGNATURES_SIZE_LIMIT: NumBytes = NumBytes::kibibytes(256);

@@ -20,9 +20,9 @@ use crate::block_encoding::block_index::BlockIndex;
 use crate::block_encoding::block_index::BlockIndexConfig;
 use crate::block_encoding::block_index::RawBlockIndex;
 use crate::block_encoding::block_table::BlockTable;
-use crate::encryption::BundleKeys;
 use crate::format;
 use crate::format::stlv::Read as StlvRead;
+use rugix_bundle_core::OpenedBundle;
 
 use super::BundleProgress;
 use super::PayloadTarget;
@@ -41,7 +41,7 @@ pub(crate) struct BlockFetcher<'source> {
     source: &'source mut Cursor,
     encoded_position: u64,
     plan: BlockPlan,
-    decryption: Option<BlockDecryption<'source>>,
+    decryption: BlockDecryption<'source>,
     ranges: Option<RangeFetcher>,
     next_block: usize,
     decoded: Vec<(NumBytes, NumBytes)>,
@@ -54,7 +54,7 @@ impl<'source> BlockFetcher<'source> {
         encoding: format::BlockEncoding,
         payload_size: NumBytes,
         provider: Option<&dyn StoredBlockProvider>,
-        decryption: Option<BlockDecryption<'source>>,
+        decryption: BlockDecryption<'source>,
         options: ReaderOptions,
     ) -> BundleResult<Self> {
         let access = source.range_source();
@@ -211,10 +211,11 @@ impl<'source> BlockFetcher<'source> {
     }
 }
 
-/// Keys and position of a payload whose blocks are decrypted.
+/// Opened bundle and position of a payload whose blocks are decrypted if the bundle is
+/// encrypted.
 #[derive(Clone, Copy)]
-pub(crate) struct BlockDecryption<'keys> {
-    pub(crate) keys: &'keys BundleKeys,
+pub(crate) struct BlockDecryption<'bundle> {
+    pub(crate) bundle: &'bundle dyn OpenedBundle,
     pub(crate) payload: usize,
 }
 
@@ -388,18 +389,11 @@ fn read_local(block: &StoredBlock, limit: NumBytes) -> BundleResult<Vec<u8>> {
     Ok(decode(block.compression, data, limit)?.0)
 }
 
-/// Decrypt the stored block `stored` of an encrypted payload.
-fn open(
-    decryption: Option<BlockDecryption<'_>>,
-    stored: u64,
-    encoded: Vec<u8>,
-) -> BundleResult<Vec<u8>> {
-    match decryption {
-        Some(decryption) => decryption
-            .keys
-            .open_block(decryption.payload, stored, encoded),
-        None => Ok(encoded),
-    }
+/// Decrypt the stored block `stored` of a payload if the bundle is encrypted.
+fn open(decryption: BlockDecryption<'_>, stored: u64, encoded: Vec<u8>) -> BundleResult<Vec<u8>> {
+    decryption
+        .bundle
+        .decrypt_block(decryption.payload, stored, encoded)
 }
 
 /// Decode block bytes, returning the decoded bytes and the compressed input, if any.
@@ -504,10 +498,10 @@ mod tests {
             let bundle = directory.path().join("bundle.rugixb");
             crate::builder::pack(directory.path(), &bundle).unwrap();
             let bytes: Arc<[u8]> = fs::read(bundle).unwrap().into();
-            let mut reader = BundleReader::start(
-                BundleSource::StreamSource(Box::new(io::Cursor::new(bytes.to_vec()))),
-                None,
-            )
+            let mut reader = BundleReader::start(BundleSource::StreamSource(Box::new(
+                io::Cursor::new(bytes.to_vec()),
+            )))
+            .map(BundleReader::inspect)
             .unwrap();
             let payload_reader = reader.next_payload().unwrap().unwrap();
             let length = payload_reader.remaining_data.get();
@@ -537,7 +531,8 @@ mod tests {
             options: ReaderOptions,
         ) -> BundleResult<Vec<Vec<u8>>> {
             let total = NumBytes::new(self.bytes.len() as u64);
-            let mut reader = BundleReader::start_with_options(source, None, options)?
+            let mut reader = BundleReader::start_with_options(source, options)
+                .map(BundleReader::inspect)?
                 .with_size_hint(Some(total));
             let mut last_position = reader.progress().bytes_read;
             let mut decoded = Vec::new();
@@ -720,7 +715,9 @@ mod tests {
             let fixture = Fixture::new("fixed-64", compressed, deduplicated, 1, 1);
             let source =
                 BundleSource::StreamSource(Box::new(io::Cursor::new(fixture.bytes.to_vec())));
-            let mut reader = BundleReader::start(source, None).unwrap();
+            let mut reader = BundleReader::start(source)
+                .map(BundleReader::inspect)
+                .unwrap();
             let payload = reader.next_payload().unwrap().unwrap();
             assert_eq!(payload.reads_back_blocks().unwrap(), deduplicated);
         }
@@ -826,8 +823,14 @@ mod tests {
         crate::signature::add_signature(&signed, b"second signature".to_vec(), &rotated).unwrap();
         assert_eq!(crate::bundle_hash(&rotated).unwrap(), expected_hash);
         let source = BundleSource::from_seekable(fs::File::open(&rotated).unwrap()).unwrap();
-        let reader = BundleReader::start(source, Some(expected_hash)).unwrap();
-        let signatures = &reader.signatures().unwrap().cms_signatures;
+        let reader = BundleReader::start(source)
+            .map(BundleReader::inspect)
+            .unwrap();
+        assert_eq!(
+            reader.bundle().header_hash(expected_hash.algorithm()),
+            expected_hash
+        );
+        let signatures = &reader.bundle().signatures().unwrap().cms_signatures;
         assert_eq!(signatures.len(), 2);
         assert_eq!(signatures[0].raw, b"first signature");
         assert_eq!(signatures[1].raw, b"second signature");
@@ -839,7 +842,9 @@ mod tests {
         drop(reader);
 
         let source = BundleSource::from_seekable(fs::File::open(&rotated).unwrap()).unwrap();
-        let mut reader = BundleReader::start(source, None).unwrap();
+        let mut reader = BundleReader::start(source)
+            .map(BundleReader::inspect)
+            .unwrap();
         for index in 0..2 {
             let output = fixture
                 .directory

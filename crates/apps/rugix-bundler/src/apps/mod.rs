@@ -757,7 +757,9 @@ mod tests {
 
         let bundle_file = File::open(output).unwrap();
         let source = BundleSource::from_seekable(bundle_file).unwrap();
-        let reader = BundleReader::start(source, None).unwrap();
+        let reader = BundleReader::start(source)
+            .map(BundleReader::inspect)
+            .unwrap();
         let components = reader.header().unwrap().components.as_ref().unwrap();
 
         assert_eq!(components.files.len(), 2);

@@ -73,6 +73,33 @@ impl fmt::Display for Cipher {
 #[error("unknown cipher, expected `aes-256-gcm` or `chacha20-poly1305`")]
 pub struct UnknownCipherError;
 
+/// Keys with which a bundle builder encrypts one bundle.
+///
+/// Only encrypts. Decryption happens inside this crate, after authentication.
+pub struct BundleSealer(BundleKeys);
+
+impl BundleSealer {
+    /// Derive the keys of a bundle with the given content key, cipher, and salt.
+    pub fn new(key: &ContentKey, cipher: Cipher, salt: &[u8]) -> BundleResult<Self> {
+        BundleKeys::derive(key, cipher, salt).map(Self)
+    }
+
+    /// Encrypt the bundle header.
+    pub fn seal_header(&self, header: Vec<u8>) -> BundleResult<Vec<u8>> {
+        self.0.seal_header(header)
+    }
+
+    /// Encrypt the header of payload `payload`.
+    pub fn seal_payload_header(&self, payload: usize, header: Vec<u8>) -> BundleResult<Vec<u8>> {
+        self.0.seal_payload_header(payload, header)
+    }
+
+    /// Encrypt the stored block `block` of payload `payload`.
+    pub fn seal_block(&self, payload: usize, block: u64, data: Vec<u8>) -> BundleResult<Vec<u8>> {
+        self.0.seal_block(payload, block, data)
+    }
+}
+
 /// Keys that a content key derives for one bundle, given its salt.
 pub(crate) struct BundleKeys {
     metadata: LessSafeKey,

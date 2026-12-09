@@ -1,6 +1,4 @@
 #![forbid(unsafe_code)]
-// `define_tags!` recurses once per bundle format tag.
-#![recursion_limit = "256"]
 
 //! Create, inspect, and consume Rugix update bundles.
 //!
@@ -8,16 +6,18 @@
 //! payloads. Payloads can use compression, deduplication, and locally stored blocks
 //! to reduce download size.
 //!
+//! The format, authentication, and decryption of bundles belong to the trusted core,
+//! [`rugix_bundle_core`]. This crate builds bundles and feeds bundle bytes to the core.
+//!
 //! - [`reader`] consumes bundles from owned range sources or forward streams. Its
 //!   documentation explains the fetch pipeline, verification, and failure handling.
 //! - [`builder`] packs a manifest directory into a bundle.
 //! - [`manifest`] defines and validates bundle manifests.
-//! - [`format`](mod@format) exposes encoded metadata and STLV operations for inspection
-//!   tools.
+//! - [`format`](mod@format) re-exports the bundle format of the core.
 //! - [`block_encoding`] builds encoded payloads and block indices.
 //! - [`compression`] compresses and decompresses blocks with bounded memory.
-//! - [`encryption`] encrypts bundles and wraps their content keys in key envelopes.
-//! - [`signature`] creates and checks bundle signatures.
+//! - [`encryption`] loads keys and embeds key envelopes in bundles.
+//! - [`signature`] signs bundles and loads signature settings.
 //! - [`schema`] contains the types generated from the Sidex schemas.
 //! - [`xdelta`] integrates Xdelta compression and decompression.
 //!
@@ -35,88 +35,36 @@ use byte_calc::NumBytes;
 use format::StoredBundleHeader;
 use reader::expect_start;
 use reader::read_into_vec;
-use reportify::Report;
 use reportify::ResultExt;
 use rugix_fs::durable::atomic_file;
 use si_crypto_hashes::HashDigest;
 
-use crate::format::stlv::SeekReader;
+use crate::seek_reader::SeekReader;
 
 pub mod block_encoding;
 pub mod builder;
 pub mod compression;
 pub mod encryption;
-pub mod format;
 pub mod manifest;
 mod metadata;
 pub mod reader;
 pub mod schema;
+mod seek_reader;
 pub mod signature;
 pub mod xdelta;
 
-/// Start sequence of an update bundle.
-pub const BUNDLE_MAGIC: &[u8] = &[
-    0x6b, 0x50, 0x74, 0x1c, 0x40, // Start bundle.
-    0x49, 0xaf, 0x64, 0x33, 0x40, // Start bundle header.
-];
-
-/// Kind of failure of a bundle operation.
-///
-/// Most failures, such as malformed bundles and I/O errors, are of kind
-/// [`BundleError::Other`]. Callers that react to specific kinds, for example by fetching
-/// a corrupted download again, use [`BundleError::of`] to find the most specific kind of
-/// a report, including its causes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum BundleError {
-    /// Content does not match the hash that the bundle declares for it.
-    Integrity,
-    /// A size or resource limit was exceeded.
-    Limit,
-    /// Any other failure.
-    Other,
-}
-
-impl BundleError {
-    /// Most specific kind of the report or of its causes.
-    pub fn of(report: &Report<BundleError>) -> BundleError {
-        let mut kind = *report.error();
-        let mut cause = report.context().cause();
-        while kind == BundleError::Other
-            && let Some(report) = cause
-        {
-            if let Some(error) = report.downcast_error::<BundleError>() {
-                kind = *error;
-            }
-            cause = report.context().cause();
-        }
-        kind
-    }
-
-    /// Create a report of this kind with the given message.
-    pub(crate) fn report(self, message: impl reportify::IntoText) -> Report<BundleError> {
-        Report::new(self).message(message)
-    }
-}
-
-impl reportify::Error for BundleError {
-    fn message(&self) -> Option<&dyn std::fmt::Display> {
-        None
-    }
-}
-
-impl reportify::Whatever for BundleError {
-    fn new() -> Self {
-        BundleError::Other
-    }
-}
-
-/// Result with [`BundleError`] as error type.
-pub type BundleResult<T> = Result<T, Report<BundleError>>;
-
-pub(crate) const BUNDLE_HEADER_SIZE_LIMIT: NumBytes = NumBytes::kibibytes(128);
-// We need a large limit here as the payload header may contain a block index.
-pub(crate) const PAYLOAD_HEADER_SIZE_LIMIT: NumBytes = NumBytes::mebibytes(32);
+pub(crate) use rugix_bundle_core::BUNDLE_HEADER_SIZE_LIMIT;
+#[doc(inline)]
+pub use rugix_bundle_core::BUNDLE_MAGIC;
+#[doc(inline)]
+pub use rugix_bundle_core::BundleError;
+#[doc(inline)]
+pub use rugix_bundle_core::BundleResult;
+pub(crate) use rugix_bundle_core::PAYLOAD_HEADER_SIZE_LIMIT;
+pub(crate) use rugix_bundle_core::SIGNATURES_SIZE_LIMIT;
+#[doc(inline)]
+pub use rugix_bundle_core::format;
+pub use seek_reader::SeekReader as StlvSeekReader;
 
 /// Smallest limit for the size of an encoded or decoded payload block.
 ///
@@ -134,9 +82,6 @@ pub fn block_size_limit(chunker: &rugix_chunker::ChunkerAlgorithm) -> NumBytes {
     let largest = chunker.max_block_size();
     BLOCK_SIZE_LIMIT.max(largest + largest / 1024 + NumBytes::kibibytes(64))
 }
-
-// Signature metadata is attacker-controlled and must have a bounded parsing cost.
-pub(crate) const SIGNATURES_SIZE_LIMIT: NumBytes = NumBytes::kibibytes(256);
 
 /// Compute the encoded header hash using the algorithm declared by the bundle.
 pub fn bundle_hash(bundle: &Path) -> BundleResult<HashDigest> {
@@ -250,5 +195,32 @@ mod tests {
         assert!(result.is_err());
         assert!(output.is_dir());
         assert_eq!(std::fs::read_dir(tempdir.path()).unwrap().count(), 1);
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod testing {
+    use rugix_bundle_core::Overrides;
+    use rugix_bundle_core::TrustConfig;
+    use si_crypto_hashes::HashDigest;
+
+    use crate::BundleResult;
+    use crate::reader::AuthenticReader;
+    use crate::reader::BundleReader;
+
+    /// Open a bundle whose header must have the trusted hash `hash`.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "tests trust the bundles they build"
+    )]
+    pub(crate) fn open_pinned(
+        reader: BundleReader,
+        hash: HashDigest,
+    ) -> BundleResult<AuthenticReader> {
+        reader.authenticate(
+            &TrustConfig::empty(),
+            &Overrides::none().trust_header_hash(hash),
+            &[],
+        )
     }
 }

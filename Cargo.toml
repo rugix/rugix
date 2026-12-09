@@ -89,6 +89,7 @@ xscript = "0.4.0"
 
 # Rugix-specific crates.
 rugix-boot = { path = "crates/libs/rugix-boot" }
+rugix-bundle-core = { path = "crates/libs/rugix-bundle-core" }
 rugix-bundle = { path = "crates/libs/rugix-bundle" }
 rugix-chunker = { path = "crates/libs/rugix-chunker" }
 rugix-cli = { path = "crates/libs/rugix-cli" }

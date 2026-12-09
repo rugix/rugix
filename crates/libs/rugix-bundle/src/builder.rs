@@ -26,7 +26,7 @@ use crate::PAYLOAD_HEADER_SIZE_LIMIT;
 use crate::atomic_output;
 use crate::block_encoding::BlockSealing;
 use crate::block_encoding::encode_payload_file;
-use crate::encryption::BundleKeys;
+use crate::encryption::BundleSealer;
 use crate::encryption::Cipher;
 use crate::encryption::ContentKey;
 use crate::encryption::KeyCommitment;
@@ -214,7 +214,11 @@ pub fn pack_with(
                 .delta_encoding
                 .as_ref()
                 .map(|encoding| format::DeltaEncoding {
-                    format: encoding.format.clone(),
+                    format: match encoding.format {
+                        crate::manifest::DeltaEncodingFormat::Xdelta => {
+                            format::DeltaEncodingFormat::Xdelta
+                        }
+                    },
                     inputs: encoding
                         .inputs
                         .iter()
@@ -282,7 +286,7 @@ pub fn pack_with(
 
 /// Keys and parameters with which a bundle is encrypted.
 struct BundleSealing {
-    keys: BundleKeys,
+    keys: BundleSealer,
     cipher: Cipher,
     salt: [u8; SALT_SIZE],
     commitment: KeyCommitment,
@@ -294,7 +298,7 @@ impl BundleSealing {
         let mut salt = [0; SALT_SIZE];
         aws_lc_rs::rand::fill(&mut salt).whatever("unable to generate encryption salt")?;
         Ok(Self {
-            keys: BundleKeys::derive(&encryption.key, encryption.cipher, &salt)?,
+            keys: BundleSealer::new(&encryption.key, encryption.cipher, &salt)?,
             cipher: encryption.cipher,
             salt,
             commitment: encryption.key.commitment(),
@@ -523,7 +527,9 @@ payloads = []
         let hash = pack(&bundle_dir, &bundle_path).unwrap();
         let bundle_file = std::fs::File::open(&bundle_path).unwrap();
         let bundle_source = BundleSource::from_seekable(bundle_file).unwrap();
-        let bundle_reader = BundleReader::start(bundle_source, Some(hash)).unwrap();
+        let bundle_reader = BundleReader::start(bundle_source)
+            .and_then(|reader| crate::testing::open_pinned(reader, hash))
+            .unwrap();
         let components = bundle_reader.header().unwrap().components.as_ref().unwrap();
 
         assert_eq!(components.files.len(), 2);
@@ -592,7 +598,9 @@ chunker = "casync-64"
         let hash = pack(&bundle_dir, &bundle_path).unwrap();
         let source =
             BundleSource::from_seekable(std::fs::File::open(&bundle_path).unwrap()).unwrap();
-        let mut reader = BundleReader::start(source, Some(hash)).unwrap();
+        let mut reader = BundleReader::start(source)
+            .and_then(|reader| crate::testing::open_pinned(reader, hash))
+            .unwrap();
         let payload = reader.next_payload().unwrap().unwrap();
         let decoded_path = tempdir.path().join("decoded.img");
         let target = std::fs::OpenOptions::new()
