@@ -571,7 +571,7 @@ fn with_verified_bundle<T>(
             // The trust anchors, including the device's keys, are dropped once the
             // bundle is authenticated.
             let bundle_reader = start_verified_bundle(
-                &context.trust()?,
+                || context.trust(),
                 source,
                 authorized.overrides(),
                 &options.key_envelopes,
@@ -666,8 +666,11 @@ fn require_compatible_components(
 
 /// Read a bundle and authenticate it with the device's trust anchors and the requested
 /// overrides, decrypting it if it is encrypted.
+///
+/// The trust configuration is loaded with `load_trust` only once the bundle metadata is
+/// read, so that signer certificates are checked at the time of authentication.
 fn start_verified_bundle(
-    trust: &TrustConfig,
+    load_trust: impl FnOnce() -> CtrlResult<TrustConfig>,
     source: BundleSource,
     overrides: &Overrides,
     key_envelopes: &[Vec<u8>],
@@ -685,7 +688,7 @@ fn start_verified_bundle(
         BundleKind::System => "refusing to install update",
     };
     reader
-        .authenticate(trust, overrides, key_envelopes)
+        .authenticate(&load_trust()?, overrides, key_envelopes)
         .whatever(refusal)
 }
 
@@ -838,7 +841,7 @@ mod tests {
                 ..BundleInstallOptions::default()
             };
             start_verified_bundle(
-                &trust_for_tests(&config),
+                || Ok(trust_for_tests(&config)),
                 source,
                 crate::trust::authorized_for_tests(&options).overrides(),
                 &options.key_envelopes,
@@ -895,7 +898,7 @@ mod tests {
                     BundleSource::from_seekable(std::fs::File::open(path("ecdsa.rugixb")).unwrap())
                         .unwrap();
                 start_verified_bundle(
-                    &trust_for_tests(&hybrid_config),
+                    || Ok(trust_for_tests(&hybrid_config)),
                     source,
                     crate::trust::authorized_for_tests(options).overrides(),
                     &options.key_envelopes,
@@ -926,7 +929,7 @@ mod tests {
             let source =
                 BundleSource::from_seekable(std::fs::File::open(path(bundle)).unwrap()).unwrap();
             start_verified_bundle(
-                &trust_for_tests(&roots_config),
+                || Ok(trust_for_tests(&roots_config)),
                 source,
                 crate::trust::authorized_for_tests(options).overrides(),
                 &options.key_envelopes,
@@ -1038,7 +1041,6 @@ mod tests {
         for (config_text, explicit_root, expected) in cases {
             let config = crate::config::parse_ctrl_config(&config_text).unwrap();
             let explicit_root = explicit_root.map(|path| std::fs::read(path).unwrap());
-            let trust = trust_for_tests(&config);
             let options = BundleInstallOptions {
                 root_cert: explicit_root.clone(),
                 ..BundleInstallOptions::default()
@@ -1049,7 +1051,7 @@ mod tests {
                 )
                 .unwrap();
                 start_verified_bundle(
-                    &trust,
+                    || Ok(trust_for_tests(&config)),
                     source,
                     crate::trust::authorized_for_tests(&options).overrides(),
                     &options.key_envelopes,
@@ -1156,7 +1158,7 @@ mod tests {
         let start_bundle = |bundle: &str, options: BundleInstallOptions| {
             let source = open(bundle);
             start_verified_bundle(
-                &trust_for_tests(&config),
+                || Ok(trust_for_tests(&config)),
                 source,
                 crate::trust::authorized_for_tests(&options).overrides(),
                 std::slice::from_ref(&envelope),

@@ -100,10 +100,6 @@ class TrustedCallTests(unittest.TestCase):
         })
         self.assertEqual(len(CHECK.find_problems(project)), len(CHECK.BANNED) + 2)
 
-
-if __name__ == "__main__":
-    unittest.main()
-
     def test_clock_free_crates_do_not_read_the_clock(self):
         """Clock reads in the PKI and bundle core are reported outside comments and tests."""
         path = "crates/libs/rugix-pki/src/verify.rs"
@@ -119,3 +115,7 @@ if __name__ == "__main__":
         ]:
             self.assertEqual(self.problems(source, path), [], source)
         self.assertEqual(self.problems("fn now() { SystemTime::now(); }\n"), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
