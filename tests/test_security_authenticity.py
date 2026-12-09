@@ -22,6 +22,7 @@ from support import (
     bundle_hash,
     openssl,
     refused,
+    spare_partitions,
     trust_test_root,
     web_page,
 )
@@ -90,8 +91,10 @@ def test_unauthentic_bundles_are_refused(
     bundle_url: Callable[[Path], str],
 ) -> None:
     """Unsigned bundles, bundles signed under an untrusted root, bundles with a
-    modified header, and bundles without the given hash are refused."""
+    modified header, and bundles without the given hash are refused before they
+    write the spare partitions."""
     trust_test_root(vm)
+    spare = spare_partitions(vm)
     for bundle in (update_bundle, foreign_update, modified_update):
         stderr = refused(
             vm,
@@ -105,6 +108,7 @@ def test_unauthentic_bundles_are_refused(
         + ["--bundle-hash", WRONG_BUNDLE_HASH, bundle_url(update_bundle)],
     )
     assert "invalid header hash" in stderr
+    assert spare_partitions(vm) == spare
     assert_boot_unchanged(vm, rugix)
 
 
@@ -151,6 +155,7 @@ def test_signer_certificates_must_be_valid(
     """Signatures do not verify while the device clock is before or after the
     validity of the signer certificate."""
     trust_test_root(vm)
+    spare = spare_partitions(vm)
     vm.run(["timedatectl", "set-ntp", "false"], check=False, hide=True)
     try:
         for date in ("2001-01-01", "2101-01-01"):
@@ -163,6 +168,7 @@ def test_signer_certificates_must_be_valid(
             assert "bundle verification failed" in stderr, date
     finally:
         vm.run(["date", "--set", f"@{int(time.time())}"], hide=True)
+    assert spare_partitions(vm) == spare
     assert_boot_unchanged(vm, rugix)
 
 

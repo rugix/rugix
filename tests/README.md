@@ -62,9 +62,12 @@ fixed number of changed blocks.
 ## Security Properties
 
 The system tests check each security property of Rugix Ctrl end to end: the VM
-refuses a violation, and, where that applies, the system keeps booting what it
-booted before. Unit tests and fuzz targets check the crates that enforce the
-property.
+refuses a violation and keeps the state that the violation would change, as
+each test states, for example the boot selection, the spare partitions, the
+recorded slot state, or the installed apps. Checking that the system still boots
+what it booted before is not enough on its own, because a refused update could
+still have written the spare partitions. Unit tests and fuzz targets check the
+crates that enforce the property.
 
 ### Authenticity
 
@@ -75,7 +78,8 @@ must be valid at the time of installation.
 
 - System tests: `test_security_authenticity.py` refuses unsigned bundles,
   signatures under an untrusted root, a modified header, a wrong bundle hash,
-  and signer certificates that are not yet or no longer valid. It installs
+  and signer certificates that are not yet or no longer valid, and checks that
+  the spare partitions and the boot selection stay unchanged. It installs
   signed bundles, bundles with their hash, and, as root, bundles with an
   explicitly skipped check. `test_update_bundle.py` also checks that refused
   bundles do not select the spare group.
@@ -91,7 +95,8 @@ only with a configured key that unwraps its content key.
 
 - System tests: `test_security_confidentiality.py` refuses encrypted bundles
   without an envelope for a device key, with an envelope for another key, and
-  without an authentic header, even if root skips the verification. It installs
+  without an authentic header, even if root skips the verification, and checks
+  that the spare partitions and the boot selection stay unchanged. It installs
   them with an embedded or a separate envelope, and as a dynamic delta over
   HTTP.
 - Unit tests: `crates/libs/rugix-bundle-core/tests/confidentiality.rs`.

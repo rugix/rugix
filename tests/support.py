@@ -59,6 +59,23 @@ def assert_boot_unchanged(vm: VMHandle, rugix: RugixCtrl) -> None:
     assert BASE_PAGE in web_page(vm)
 
 
+SPARE_PARTITIONS = """
+disk=$(lsblk -no PKNAME "$(findmnt -no SOURCE /run/rugix/mounts/data)")
+for part in /sys/block/"$disk"/"$disk"*; do
+    case "$(cat "$part/partition")" in
+        3 | 5) sha256sum "/dev/$(basename "$part")" ;;
+    esac
+done
+"""
+
+
+def spare_partitions(vm: VMHandle) -> str:
+    """Return the checksums of the partitions of the spare group `b`."""
+    checksums = vm.run(["sh", "-c", SPARE_PARTITIONS], hide=True, timeout=600).stdout
+    assert len(checksums.splitlines()) == 2, checksums
+    return checksums
+
+
 def bundle_hash(bundler: Bundler, bundle: Path) -> str:
     """Return the header hash of *bundle*, which ``--bundle-hash`` takes."""
     result = subprocess.run(
