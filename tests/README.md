@@ -122,8 +122,9 @@ hash.
 
 ### Admission
 
-Rugix Ctrl installs an update only if the installed components stay consistent,
-unless root explicitly skips the check. Version constraints between components
+Rugix Ctrl installs an update, and changes which app generations are active,
+only if the installed components stay consistent, unless root explicitly skips
+the check. Version constraints between components
 refuse downgrades.
 
 - System tests: `test_security_admission.py` refuses an incompatible update and
@@ -131,8 +132,10 @@ refuse downgrades.
   `--skip-compatibility-check`. `test_security_admission_apps.py` refuses an
   app bundle that requires missing hardware and leaves the app uninstalled.
 - Unit tests: `crates/libs/rugix-admission/tests/admission.rs`,
-  `crates/libs/rugix-bundle-core/tests/admission.rs`, and
-  `undeclared_system_updates_do_not_load_installed_components` in Rugix Ctrl.
+  `crates/libs/rugix-bundle-core/tests/admission.rs`, and, in Rugix Ctrl,
+  `undeclared_system_updates_do_not_load_installed_components`,
+  `mismatched_app_change_proofs_are_refused`, and
+  `app_change_proofs_are_bound_to_their_app_manager`.
 
 ### Trust Boundary
 
