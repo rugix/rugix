@@ -627,7 +627,10 @@ pub struct DecodedPayloadInfo {
     pub hash: HashDigest,
     /// Total decoded bytes written to the target.
     pub size: NumBytes,
-    /// Verified block index of the decoded payload, when included in the bundle.
+    /// Verified block index of the decoded payload.
+    ///
+    /// Decoding always produces one. It is absent only for output that an installer
+    /// reconstructs itself, such as the output of a static delta.
     pub block_index: Option<crate::block_encoding::block_index::BlockIndex>,
 }
 
