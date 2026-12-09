@@ -1,31 +1,26 @@
-//! Creation and verification of bundle signatures.
+//! Signing bundles and loading signature settings.
 //!
 //! A bundle signature is a CMS signature over the bundle's signed metadata, which
-//! contains the hash of the bundle header. [`check_signatures`] accepts a bundle if its
-//! signatures satisfy one of the given [policies](policy). A policy is satisfied when,
-//! for each of its signers, a signature verifies against one of the signer's roots and
-//! covers the header the reader has read.
-//!
-//! Signatures larger than [`MAX_CMS_SIGNATURE_SIZE`] are ignored with a warning, so that
-//! the limit can be raised later without making bundles that carry larger signatures
-//! invalid for this version. Other signatures of such a bundle are still checked.
-//!
-//! Rugix Ctrl and Rugix Bundler both use this check, so a bundle that the bundler
-//! accepts is accepted by devices configured with the same signature settings.
+//! contains the hash of the bundle header. Signature policies and the check of
+//! signatures against them belong to the trusted core, see
+//! [`rugix_bundle_core::signatures`]. Rugix Ctrl and Rugix Bundler both use that check,
+//! so a bundle that the bundler accepts is accepted by devices configured with the same
+//! signature settings.
 //!
 //! External signers sign the [`signed_metadata`] of a bundle. [`check_matches_bundle`]
 //! checks that a signature signs a given bundle and [`add_signature`] appends it.
+//! [`load_device_signatures`] reads the root certificates that signature settings name.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
-use reportify::Report;
 use reportify::ResultExt;
-use reportify::bail;
-use rugix_pki::CmsVerifier;
+use rugix_bundle_core::schema::signatures::CtrlSignaturesConfig;
+use rugix_bundle_core::schema::signatures::SignaturesConfig;
+#[doc(inline)]
+pub use rugix_bundle_core::signatures::*;
 use tracing::warn;
 
-use self::policy::SignaturePolicy;
-use self::policy::SignerRequirement;
 use crate::BundleError;
 use crate::BundleResult;
 use crate::bundle_hash;
@@ -34,151 +29,36 @@ use crate::format::Bytes;
 use crate::format::SignedMetadata;
 use crate::format::decode::decode_slice;
 use crate::metadata::rewrite_optional_metadata;
-use crate::reader::BundleReader;
 
-pub mod policy;
-
-/// Outcome of checking a bundle's signatures.
-#[derive(Debug)]
-pub enum SignatureCheck {
-    /// The signatures satisfy a policy.
-    Verified {
-        /// Index of the satisfied policy.
-        policy: usize,
-        /// Index of the signature accepted for each of the policy's signers.
-        signatures: Vec<usize>,
-    },
-    /// The bundle has no signatures.
-    Unsigned,
-    /// The signatures satisfy no policy.
-    Rejected {
-        /// Signers of the policies that no signature matches.
-        unmatched: Vec<UnmatchedSigner>,
-    },
-}
-
-impl SignatureCheck {
-    /// Whether a signature has been accepted.
-    pub fn is_verified(&self) -> bool {
-        matches!(self, Self::Verified { .. })
-    }
-}
-
-/// Signer of a policy that no signature matches.
-#[derive(Debug)]
-pub struct UnmatchedSigner {
-    /// Index of the policy.
-    pub policy: usize,
-    /// Index of the signer within the policy.
-    pub signer: usize,
-    /// Why each signature was rejected for the signer.
-    pub failures: Vec<SignatureFailure>,
-}
-
-/// Reason for rejecting one signature.
-#[derive(Debug)]
-pub struct SignatureFailure {
-    /// Index of the rejected signature.
-    pub signature: usize,
-    /// Why the signature was rejected.
-    pub error: Report<BundleError>,
-}
-
-/// Check the signatures of the bundle `reader` against the given policies.
+/// Read the root certificates that `settings` name and create the device's policies.
 ///
-/// One signature can match several signers, also of the same policy.
-pub fn check_signatures(reader: &BundleReader, policies: &[SignaturePolicy]) -> SignatureCheck {
-    let Some(signatures) = reader.signatures() else {
-        return SignatureCheck::Unsigned;
-    };
-    for (index, signature) in signatures.cms_signatures.iter().enumerate() {
-        if exceeds_size_limit(&signature.raw) {
-            warn!(
-                signature = index,
-                size = signature.raw.len(),
-                "ignoring CMS signature that exceeds the 64 KiB size limit"
-            );
-        }
-    }
-    let mut unmatched = Vec::new();
-    for (policy_index, policy) in policies.iter().enumerate() {
-        let mut matched = Vec::new();
-        let mut policy_unmatched = Vec::new();
-        for (signer_index, signer) in policy.signers.iter().enumerate() {
-            match find_matching_signature(reader, &signatures.cms_signatures, signer) {
-                Ok(signature) => matched.push(signature),
-                Err(failures) => policy_unmatched.push(UnmatchedSigner {
-                    policy: policy_index,
-                    signer: signer_index,
-                    failures,
-                }),
+/// Roots that cannot be read are skipped with a warning, see
+/// [`DeviceSignatures::from_settings`].
+pub fn load_device_signatures(
+    settings: Option<&SignaturesConfig>,
+) -> BundleResult<DeviceSignatures> {
+    let mut roots = BTreeMap::new();
+    for path in settings
+        .map(DeviceSignatures::root_paths)
+        .unwrap_or_default()
+    {
+        match std::fs::read(path) {
+            Ok(pem) => {
+                roots.insert(path.to_owned(), pem);
             }
-        }
-        if policy_unmatched.is_empty() {
-            return SignatureCheck::Verified {
-                policy: policy_index,
-                signatures: matched,
-            };
-        }
-        unmatched.extend(policy_unmatched);
-    }
-    SignatureCheck::Rejected { unmatched }
-}
-
-/// Find the first signature that matches the signer, or why each signature does not.
-fn find_matching_signature(
-    reader: &BundleReader,
-    signatures: &[Bytes],
-    signer: &SignerRequirement,
-) -> Result<usize, Vec<SignatureFailure>> {
-    let mut failures = Vec::new();
-    for (index, signature) in signatures.iter().enumerate() {
-        if exceeds_size_limit(&signature.raw) {
-            failures.push(SignatureFailure {
-                signature: index,
-                error: BundleError::Limit.report(SIGNATURE_SIZE_EXCEEDED),
-            });
-            continue;
-        }
-        match check_signature(reader, &signature.raw, &signer.roots) {
-            Ok(()) => return Ok(index),
-            Err(error) => failures.push(SignatureFailure {
-                signature: index,
-                error,
-            }),
+            Err(error) => warn!(root = %path, ?error, "unable to read signature root"),
         }
     }
-    Err(failures)
+    DeviceSignatures::from_settings(settings, &roots)
 }
 
-/// Check that one CMS signature verifies against a root and covers the bundle header.
-fn check_signature(
-    reader: &BundleReader,
-    signature: &[u8],
-    roots: &[CmsVerifier],
-) -> BundleResult<()> {
-    let verified = CmsVerifier::verify_with_any_root(signature, roots)
-        .whatever("signature does not verify against any trusted root")?;
-    let metadata = decode_slice::<format::SignedMetadata>(&verified.content)
-        .whatever("signed metadata is invalid")?;
-    if metadata.header_hash != reader.header_hash(metadata.header_hash.algorithm()) {
-        bail!("signature covers a different bundle header");
-    }
-    Ok(())
-}
-
-/// Maximum DER-encoded size of a CMS signature that is checked.
-///
-/// Post-quantum signatures need tens of KiB with their certificates, for example,
-/// about 36 KB for ML-DSA-87 with three intermediate certificates. Larger signatures
-/// are ignored.
-pub const MAX_CMS_SIGNATURE_SIZE: usize = 64 * 1024;
-const MAX_CMS_SIGNATURES: usize = 16;
-const SIGNATURE_SIZE_EXCEEDED: &str = "CMS signature exceeds the 64 KiB size limit and is ignored";
-
-/// Whether a signature exceeds [`MAX_CMS_SIGNATURE_SIZE`] and is therefore ignored.
-pub fn exceeds_size_limit(signature: &[u8]) -> bool {
-    signature.len() > MAX_CMS_SIGNATURE_SIZE
+/// Read the signature settings of a Rugix Ctrl configuration file and validate them.
+pub fn parse_ctrl_signatures_config(toml: &str) -> BundleResult<Option<SignaturesConfig>> {
+    let (config, unknown_fields) =
+        sidex::formats::toml::from_str_with_unknown::<CtrlSignaturesConfig>(toml)
+            .whatever("unable to parse configuration file")?;
+    validate_signatures_config(config.signatures.as_ref(), &unknown_fields)?;
+    Ok(config.signatures)
 }
 
 /// Encode the header hash as the metadata to be signed by an external signer.
@@ -228,17 +108,6 @@ pub fn add_signature(bundle: &Path, signature: Vec<u8>, out: &Path) -> BundleRes
     })
 }
 
-/// Bound the number of cryptographic attempts.
-///
-/// The size of each signature is not checked here, as [`check_signatures`] ignores
-/// signatures that exceed [`MAX_CMS_SIGNATURE_SIZE`].
-pub(crate) fn validate_signatures(signatures: &format::Signatures) -> BundleResult<()> {
-    if signatures.cms_signatures.len() > MAX_CMS_SIGNATURES {
-        return Err(BundleError::Limit.report("bundle exceeds the 16 CMS signature limit"));
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -249,9 +118,8 @@ mod tests {
     use rugix_pki::KeyAlgorithm;
 
     use super::SignatureCheck;
-    use super::check_signatures;
-    use super::policy::SignaturePolicy;
-    use super::policy::SignerRequirement;
+    use super::SignaturePolicy;
+    use super::SignerRequirement;
     use crate::reader::BundleReader;
     use crate::reader::BundleSource;
 
@@ -284,7 +152,11 @@ mod tests {
 
     fn check(bundle: &std::path::Path, policies: &[SignaturePolicy]) -> SignatureCheck {
         let source = BundleSource::from_seekable(File::open(bundle).unwrap()).unwrap();
-        check_signatures(&BundleReader::start(source, None).unwrap(), policies)
+        BundleReader::start(source)
+            .unwrap()
+            .inspect()
+            .bundle()
+            .check_signatures(policies)
     }
 
     /// Verifies that a signature is recognized as signing only its own bundle, that it is
@@ -358,15 +230,11 @@ mod tests {
                 .contains("signature covers a different bundle header")
         ));
 
-        let two_signer_policy = || SignaturePolicy {
-            signers: vec![
-                SignerRequirement {
-                    roots: vec![root()],
-                },
-                SignerRequirement {
-                    roots: vec![other_root()],
-                },
-            ],
+        let two_signer_policy = || {
+            SignaturePolicy::new(vec![
+                SignerRequirement::new(vec![root()]),
+                SignerRequirement::new(vec![other_root()]),
+            ])
         };
         assert!(matches!(
             check(&signed, &[two_signer_policy()]),
@@ -381,16 +249,10 @@ mod tests {
             check(&signed, &[two_signer_policy(), single(vec![root()])]),
             SignatureCheck::Verified { policy: 1, .. }
         ));
-        let overlapping = SignaturePolicy {
-            signers: vec![
-                SignerRequirement {
-                    roots: vec![root()],
-                },
-                SignerRequirement {
-                    roots: vec![other_root(), root()],
-                },
-            ],
-        };
+        let overlapping = SignaturePolicy::new(vec![
+            SignerRequirement::new(vec![root()]),
+            SignerRequirement::new(vec![other_root(), root()]),
+        ]);
         assert!(matches!(
             check(&signed, &[overlapping]),
             SignatureCheck::Verified { signatures, .. } if signatures == [0, 0]
@@ -517,7 +379,10 @@ mod tests {
             );
         }
         let source = BundleSource::from_seekable(File::open(&signed).unwrap()).unwrap();
-        let reader = BundleReader::start(source, None).unwrap();
-        assert_eq!(reader.signatures().unwrap().cms_signatures.len(), 1);
+        let reader = BundleReader::start(source).unwrap().inspect();
+        assert_eq!(
+            reader.bundle().signatures().unwrap().cms_signatures.len(),
+            1
+        );
     }
 }

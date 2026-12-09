@@ -1602,6 +1602,7 @@ dependencies = [
  "pem-rfc7468",
  "rcgen",
  "reportify",
+ "rugix-bundle-core",
  "rugix-chunker",
  "rugix-fs",
  "rugix-pki",
@@ -1611,6 +1612,29 @@ dependencies = [
  "sidex",
  "sidex-build-rs",
  "tempfile",
+ "thiserror 2.0.18",
+ "toml",
+ "tracing",
+ "xz2",
+ "zeroize",
+]
+
+[[package]]
+name = "rugix-bundle-core"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "byte-calc",
+ "hex",
+ "pem-rfc7468",
+ "rcgen",
+ "reportify",
+ "rugix-chunker",
+ "rugix-pki",
+ "serde",
+ "si-crypto-hashes",
+ "sidex",
+ "sidex-build-rs",
  "thiserror 2.0.18",
  "toml",
  "tracing",
@@ -1693,6 +1717,7 @@ dependencies = [
  "reportify",
  "rugix-boot",
  "rugix-bundle",
+ "rugix-bundle-core",
  "rugix-cli",
  "rugix-component-set",
  "rugix-disk",

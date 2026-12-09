@@ -1,14 +1,17 @@
 //! Consume Rugix bundles and deliver verified payload bytes without staging a
 //! complete bundle.
 //!
-//! [`BundleReader`] owns a [`BundleSource`] and lends one [`PayloadReader`] at a time.
+//! [`BundleReader`] owns a [`BundleSource`] and reads the bundle's metadata. Opening the
+//! bundle through the trusted core yields a [`PayloadsReader`], which lends one
+//! [`PayloadReader`] at a time.
 //! [`PayloadTarget`] receives decoded output, [`StoredBlockProvider`] supplies local
 //! reuse candidates, and [`BundleProgress`] reports logical consumption progress.
 //!
 //! # Consuming a Bundle
 //!
-//! Supply a [`BundleSource`] to [`BundleReader::start`], inspect its metadata, and
-//! consume each [`PayloadReader`] through [`PayloadReader::decode_into`] or
+//! Supply a [`BundleSource`] to [`BundleReader::start`], open the bundle with
+//! [`BundleReader::authenticate`] or [`BundleReader::inspect`], and consume each
+//! [`PayloadReader`] through [`PayloadReader::decode_into`] or
 //! [`PayloadReader::skip`] before requesting the next payload. Successful
 //! consumption of the final payload also validates the closing bundle framing.
 //!
@@ -17,6 +20,7 @@
 //! use reportify::ResultExt;
 //! use rugix_bundle::BundleResult;
 //! use rugix_bundle::reader::{BundleReader, BundleSource};
+//! use rugix_bundle_core::{Overrides, TrustConfig};
 //! # fn main() -> BundleResult<()> {
 //! # let temporary = tempfile::tempdir().whatever("unable to create example directory")?;
 //! # let directory = temporary.path();
@@ -35,7 +39,9 @@
 //! let source = BundleSource::from_seekable(
 //!     File::open(bundle_path).whatever("unable to open bundle")?,
 //! )?;
-//! let mut bundle = BundleReader::start(source, Some(expected_hash))?;
+//! let overrides = Overrides::none().trust_header_hash(expected_hash);
+//! let mut bundle =
+//!     BundleReader::start(source)?.authenticate(&TrustConfig::empty(), &overrides, &[])?;
 //!
 //! while let Some(payload) = bundle.next_payload()? {
 //!     let target = OpenOptions::new()
@@ -51,11 +57,10 @@
 //! # }
 //! ```
 //!
-//! The expected header hash must come from a trusted source. Passing `None`
-//! checks consistency against the hashes declared in the bundle; callers can
-//! authenticate the header by verifying [`BundleReader::signatures`] before
-//! consuming any payload. Signature verification and installation policy belong
-//! to the caller.
+//! [`BundleReader::authenticate`] checks the header against the device's trust
+//! configuration in the trusted core, [`rugix_bundle_core`], before any payload can be
+//! read. Installers accept only the resulting [`AuthenticReader`]. Readers opened with
+//! [`BundleReader::inspect`] check payloads only against the bundle's own header.
 //!
 //! # Sources and Ownership
 //!
@@ -145,7 +150,12 @@ use byte_calc::NumBytes;
 use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
-use si_crypto_hashes::HashAlgorithm;
+use rugix_bundle_core::AuthenticBundle;
+use rugix_bundle_core::InspectedBundle;
+use rugix_bundle_core::OpenedBundle;
+use rugix_bundle_core::Overrides;
+use rugix_bundle_core::ParsedBundle;
+use rugix_bundle_core::TrustConfig;
 use si_crypto_hashes::HashDigest;
 
 use crate::BUNDLE_HEADER_SIZE_LIMIT;
@@ -154,15 +164,7 @@ use crate::BundleResult;
 use crate::PAYLOAD_HEADER_SIZE_LIMIT;
 use crate::compression;
 use crate::compression::CompressionFormat;
-use crate::encryption::BundleKeys;
 use crate::encryption::ContentKey;
-use crate::encryption::KeyCommitment;
-use crate::encryption::check_encryption;
-use crate::encryption::envelope::decode_embedded;
-use crate::format::KeyEnvelope;
-use crate::format::Signatures;
-use crate::format::StoredBundleHeader;
-use crate::format::decode::decode_slice;
 use crate::format::stlv::AtomHead;
 use crate::format::stlv::Read as StlvRead;
 use crate::format::stlv::Tag;
@@ -197,48 +199,29 @@ use block_fetcher::BlockDecryption;
 use block_fetcher::BlockFetcher;
 use cursor::Cursor;
 
-/// Own a bundle source and consume its verified payloads in order.
+/// Own a bundle source whose metadata has been read but not yet authenticated.
 ///
-/// The header of an encrypted bundle is sealed until [`BundleReader::unseal`] decrypts
-/// it with the bundle's content key. Check the signatures before unsealing.
+/// [`BundleReader::authenticate`] authenticates and decrypts the bundle with the device's
+/// trust configuration and yields an [`AuthenticReader`], the only reader whose payloads
+/// installers accept. [`BundleReader::inspect`] yields an [`InspectionReader`] for tools
+/// that show or unpack bundles without trusting them.
 pub struct BundleReader {
     cursor: Cursor,
     options: ReaderOptions,
-    /// Bundle header, absent while the header of an encrypted bundle is sealed.
-    header: Option<format::BundleHeader>,
-    /// Hash algorithm of the stored bundle header.
-    hash_algorithm: HashAlgorithm,
-    /// Encryption parameters of an encrypted bundle, checked when the reader started.
-    encryption: Option<format::BundleEncryption>,
-    /// Keys of an encrypted bundle, once unsealed.
-    keys: Option<BundleKeys>,
-    header_raw: Vec<u8>,
-    signatures: Option<Signatures>,
-    key_envelopes: Vec<KeyEnvelope>,
-    next_payload: usize,
-    finished: bool,
-    /// Whether a payload was returned but not consumed completely, or reading failed.
-    ///
-    /// The reader's position within the bundle is then unknown, so it reads no further
-    /// payloads.
-    mid_payload: bool,
+    parsed: ParsedBundle,
 }
 
 impl BundleReader {
-    /// Own the input, parse its header, and optionally verify the expected header hash.
-    pub fn start(source: BundleSource, header_hash: Option<HashDigest>) -> BundleResult<Self> {
-        Self::start_with_options(source, header_hash, ReaderOptions::default())
+    /// Own the input and parse its metadata.
+    pub fn start(source: BundleSource) -> BundleResult<Self> {
+        Self::start_with_options(source, ReaderOptions::default())
     }
 
     /// Start consumption with explicit range concurrency and size limits.
     ///
     /// Limits apply to framing and payload reads from range sources. Forward
     /// streams remain sequential. Invalid response-buffer sizes return an error.
-    pub fn start_with_options(
-        source: BundleSource,
-        header_hash: Option<HashDigest>,
-        options: ReaderOptions,
-    ) -> BundleResult<Self> {
+    pub fn start_with_options(source: BundleSource, options: ReaderOptions) -> BundleResult<Self> {
         options.validate()?;
         let mut source = Cursor::new(source, options.max_range_size);
         let _ = expect_start(&mut source, tags::BUNDLE)?;
@@ -250,39 +233,17 @@ impl BundleReader {
             header_head,
             BUNDLE_HEADER_SIZE_LIMIT,
         )?;
-        if let Some(digest) = header_hash
-            && digest.algorithm().hash(&bundle_header) != digest
-        {
-            return Err(BundleError::Integrity.report("invalid header hash"));
-        }
-        let stored = StoredBundleHeader::decode(&bundle_header)?;
-        let hash_algorithm = stored.hash_algorithm();
-        let (header, encryption) = match stored {
-            StoredBundleHeader::Plain(header) => (Some(header), None),
-            StoredBundleHeader::Sealed(header) => {
-                check_encryption(&header.encryption)?;
-                (None, Some(header.encryption))
-            }
-        };
         let metadata = read_optional_metadata(&mut source, None)?;
         // At this point, we are in the payloads section.
+        let parsed = ParsedBundle::parse(
+            bundle_header,
+            metadata.signatures.as_deref(),
+            metadata.key_envelopes.as_deref(),
+        )?;
         Ok(Self {
             cursor: source,
             options,
-            header,
-            hash_algorithm,
-            encryption,
-            keys: None,
-            signatures: metadata.signatures,
-            key_envelopes: metadata
-                .key_envelopes
-                .as_ref()
-                .map(decode_embedded)
-                .unwrap_or_default(),
-            header_raw: bundle_header,
-            next_payload: 0,
-            finished: false,
-            mid_payload: false,
+            parsed,
         })
     }
 
@@ -297,91 +258,92 @@ impl BundleReader {
         self.cursor.progress()
     }
 
+    /// Unauthenticated metadata, for example whether the bundle is encrypted.
+    pub fn parsed(&self) -> &ParsedBundle {
+        &self.parsed
+    }
+
+    /// Authenticate the bundle with the device's trust configuration and decrypt it.
+    ///
+    /// See [`ParsedBundle::authenticate`].
+    pub fn authenticate(
+        self,
+        trust: &TrustConfig,
+        overrides: &Overrides,
+        extra_envelopes: &[Vec<u8>],
+    ) -> BundleResult<AuthenticReader> {
+        let bundle = self
+            .parsed
+            .authenticate(trust, overrides, extra_envelopes)?;
+        Ok(PayloadsReader::new(self.cursor, self.options, bundle))
+    }
+
+    /// Open the bundle for inspection without authenticating it.
+    pub fn inspect(self) -> InspectionReader {
+        PayloadsReader::new(self.cursor, self.options, self.parsed.inspect())
+    }
+}
+
+/// Reader of an authenticated bundle, whose payloads can be installed.
+pub type AuthenticReader = PayloadsReader<AuthenticBundle>;
+
+/// Reader of a bundle opened for inspection, without authentication.
+pub type InspectionReader = PayloadsReader<InspectedBundle>;
+
+/// Own an opened bundle and consume its verified payloads in order.
+pub struct PayloadsReader<B> {
+    cursor: Cursor,
+    options: ReaderOptions,
+    bundle: B,
+    next_payload: usize,
+    finished: bool,
+    /// Whether a payload was returned but not consumed completely, or reading failed.
+    ///
+    /// The reader's position within the bundle is then unknown, so it reads no further
+    /// payloads.
+    mid_payload: bool,
+}
+
+impl<B: OpenedBundle> PayloadsReader<B> {
+    fn new(cursor: Cursor, options: ReaderOptions, bundle: B) -> Self {
+        Self {
+            cursor,
+            options,
+            bundle,
+            next_payload: 0,
+            finished: false,
+            mid_payload: false,
+        }
+    }
+
+    /// Supply a transport's known length for progress on a forward stream.
+    pub fn with_size_hint(mut self, total: Option<NumBytes>) -> Self {
+        self.cursor.set_size_hint(total);
+        self
+    }
+
+    /// Logical parser position, distinct from actual transport traffic.
+    pub fn progress(&self) -> BundleProgress {
+        self.cursor.progress()
+    }
+
+    /// The opened bundle.
+    pub fn bundle(&self) -> &B {
+        &self.bundle
+    }
+
     /// Decoded bundle metadata, including the ordered payload index.
     ///
-    /// Fails for an encrypted bundle until [`BundleReader::unseal`] decrypted it.
+    /// Fails for an inspected encrypted bundle until it is unsealed.
     pub fn header(&self) -> BundleResult<&format::BundleHeader> {
-        self.header
-            .as_ref()
-            .ok_or_else(|| whatever!("bundle is encrypted, its content key is required"))
-    }
-
-    /// Hash algorithm of the bundle header hash.
-    pub fn hash_algorithm(&self) -> HashAlgorithm {
-        self.hash_algorithm
-    }
-
-    /// Encryption parameters of an encrypted bundle.
-    pub fn encryption(&self) -> Option<&format::BundleEncryption> {
-        self.encryption.as_ref()
-    }
-
-    /// Commitment to the content key of an encrypted bundle.
-    pub fn key_commitment(&self) -> Option<KeyCommitment> {
-        self.encryption.as_ref().map(|encryption| {
-            KeyCommitment::from_slice(&encryption.key_commitment.raw)
-                .expect("encryption parameters are checked when the reader starts")
-        })
-    }
-
-    /// Key envelopes embedded in the bundle, without the invalid ones.
-    pub fn key_envelopes(&self) -> &[KeyEnvelope] {
-        &self.key_envelopes
-    }
-
-    /// Whether the bundle is encrypted and its header has not been decrypted yet.
-    pub fn is_sealed(&self) -> bool {
-        self.header.is_none()
-    }
-
-    /// Decrypt the header of an encrypted bundle with its content key.
-    ///
-    /// Fails unless `key` matches the commitment of the bundle. Payloads are decrypted
-    /// while they are read. Check the signatures of the bundle before unsealing it, so
-    /// that the commitment and the encrypted header are authentic.
-    pub fn unseal(&mut self, key: &ContentKey) -> BundleResult<()> {
-        let Some(commitment) = self.key_commitment() else {
-            bail!("bundle is not encrypted");
-        };
-        if !commitment.matches(key) {
-            return Err(BundleError::Integrity.report("content key does not match the bundle"));
-        }
-        let encryption = self
-            .encryption
-            .as_ref()
-            .expect("bundles with a key commitment are encrypted");
-        let keys = BundleKeys::derive(key, encryption.cipher, &encryption.salt.raw)?;
-        let header = decode_slice::<format::BundleHeader>(
-            &keys.open_header(encryption.sealed_header.raw.clone())?,
-        )?;
-        if header.hash_algorithm != self.hash_algorithm {
-            bail!("sealed bundle header uses a different hash algorithm");
-        }
-        self.header = Some(header);
-        self.keys = Some(keys);
-        Ok(())
+        self.bundle.payload_index_header()
     }
 
     /// Header of a bundle whose payloads are read.
     fn readable_header(&self) -> &format::BundleHeader {
-        self.header
-            .as_ref()
+        self.bundle
+            .payload_index_header()
             .expect("payloads are only read from bundles with a readable header")
-    }
-
-    /// Original encoded header bytes used for hashing and signature verification.
-    pub fn header_raw(&self) -> &[u8] {
-        &self.header_raw
-    }
-
-    /// Hash the original header with the selected algorithm.
-    pub fn header_hash(&self, algorithm: HashAlgorithm) -> HashDigest {
-        algorithm.hash(&self.header_raw)
-    }
-
-    /// Embedded signatures for the caller to authenticate before payload consumption.
-    pub fn signatures(&self) -> Option<&Signatures> {
-        self.signatures.as_ref()
     }
 
     /// Parse the next payload header, checking its declared header hash.
@@ -390,22 +352,19 @@ impl BundleReader {
     /// `None` also verifies that all declared payloads and closing framing were read.
     ///
     /// Fails if the previous payload was not consumed completely or reading it failed.
-    pub fn next_payload(&mut self) -> BundleResult<Option<PayloadReader<'_>>> {
+    pub fn next_payload(&mut self) -> BundleResult<Option<PayloadReader<'_, B>>> {
         if self.mid_payload {
             bail!("the previous payload was not consumed completely");
         }
-        let Some(header) = &self.header else {
-            bail!("bundle is encrypted, its content key is required");
-        };
+        let payload_count = self.bundle.payload_index_header()?.payload_index.len();
         self.mid_payload = true;
-        if self.next_payload >= header.payload_index.len() {
+        if self.next_payload >= payload_count {
             self.finish_payloads()?;
             self.mid_payload = false;
             return Ok(None);
         }
         let this_payload = self.next_payload;
         self.next_payload += 1;
-        let entry = &header.payload_index[this_payload];
         let _ = expect_start(&mut self.cursor, tags::PAYLOAD)?;
         let header_atom = skip_until_start(&mut self.cursor, tags::PAYLOAD_HEADER)?;
         let mut header_bytes = Vec::new();
@@ -415,38 +374,9 @@ impl BundleReader {
             header_atom,
             PAYLOAD_HEADER_SIZE_LIMIT,
         )?;
-        if header.hash_algorithm.hash(&header_bytes).as_bytes() != entry.header_hash.raw {
-            return Err(BundleError::Integrity.report("invalid payload header hash"));
-        }
-        let payload_header = match &self.keys {
-            Some(keys) => {
-                let sealed = decode_slice::<format::SealedPayloadHeader>(&header_bytes)?;
-                let payload_header = decode_slice::<format::PayloadHeader>(
-                    &keys.open_payload_header(this_payload, sealed.sealed.raw)?,
-                )?;
-                // Encryption changes the size of every block, so a fixed block size cannot
-                // locate encrypted blocks.
-                if payload_header
-                    .block_encoding
-                    .as_ref()
-                    .is_some_and(|encoding| encoding.block_sizes.is_none())
-                {
-                    bail!("encrypted payloads must use a block encoding with block sizes");
-                }
-                payload_header
-            }
-            None => decode_slice(&header_bytes)?,
-        };
-        // Every block is verified before it is used, which requires a block encoding.
-        let format::PayloadHeader {
-            block_encoding: Some(block_encoding),
-        } = payload_header
-        else {
-            bail!(
-                "payload {this_payload} has no block encoding, which this version does not \
-                support; rebuild the bundle with `block-encoding` set for every payload"
-            );
-        };
+        let block_encoding = self
+            .bundle
+            .payload_block_encoding(this_payload, &header_bytes)?;
         let remaining_data = skip_until_value(&mut self.cursor, tags::PAYLOAD_DATA)?;
         Ok(Some(PayloadReader {
             idx: this_payload,
@@ -470,6 +400,13 @@ impl BundleReader {
     }
 }
 
+impl InspectionReader {
+    /// Decrypt an inspected encrypted bundle with an explicitly given content key.
+    pub fn unseal(&mut self, key: &ContentKey) -> BundleResult<()> {
+        self.bundle.unseal(key)
+    }
+}
+
 /// Position reached while consuming a bundle.
 #[derive(Debug, Clone, Copy)]
 pub struct BundleProgress {
@@ -481,16 +418,16 @@ pub struct BundleProgress {
 
 /// One pending payload, borrowing its bundle until consumed or skipped.
 #[must_use = "consume or skip the payload before reading the next one"]
-pub struct PayloadReader<'r> {
+pub struct PayloadReader<'r, B> {
     idx: usize,
-    reader: &'r mut BundleReader,
+    reader: &'r mut PayloadsReader<B>,
     block_encoding: format::BlockEncoding,
     remaining_data: NumBytes,
 }
 
-impl PayloadReader<'_> {
+impl<B: OpenedBundle> PayloadReader<'_, B> {
     /// The containing bundle reader and its metadata.
-    pub fn reader(&self) -> &BundleReader {
+    pub fn reader(&self) -> &PayloadsReader<B> {
         self.reader
     }
 
@@ -559,12 +496,13 @@ impl PayloadReader<'_> {
         provider: Option<&dyn StoredBlockProvider>,
         progress: &mut F,
     ) -> BundleResult<DecodedPayloadInfo> {
-        let mut payload_hasher = self.reader.hash_algorithm.hasher();
+        let hash_algorithm = self.reader.readable_header().hash_algorithm;
+        let mut payload_hasher = hash_algorithm.hasher();
         let mut bytes_written = NumBytes::ZERO;
-        let decryption = self.reader.keys.as_ref().map(|keys| BlockDecryption {
-            keys,
+        let decryption = BlockDecryption {
+            bundle: &self.reader.bundle as &dyn OpenedBundle,
             payload: self.idx,
-        });
+        };
         let mut fetcher = BlockFetcher::new(
             &mut self.reader.cursor,
             self.block_encoding,
@@ -1021,7 +959,7 @@ mod tests {
             bytes.extend(format::encode::to_vec(&empty_header(), tags::BUNDLE_HEADER));
             bytes.extend(format::encode::to_vec(&signatures, tags::SIGNATURES));
             write_segment_start(&mut bytes, tags::PAYLOADS).unwrap();
-            match BundleReader::start(stream(&bytes), None) {
+            match BundleReader::start(stream(&bytes)).map(BundleReader::inspect) {
                 Ok(_) => assert!(accepted, "count={count} size={size}"),
                 Err(error) => {
                     assert!(!accepted, "count={count} size={size}");
@@ -1050,7 +988,9 @@ mod tests {
         let mut bytes = std::fs::read(&bundle).unwrap();
 
         let wrong_hash = HashAlgorithm::Sha256.hash(b"other");
-        let Err(error) = BundleReader::start(stream(&bytes), Some(wrong_hash)) else {
+        let Err(error) = BundleReader::start(stream(&bytes))
+            .and_then(|reader| crate::testing::open_pinned(reader, wrong_hash))
+        else {
             panic!("a wrong header hash must be rejected");
         };
         assert_eq!(BundleError::of(&error), BundleError::Integrity);
@@ -1060,7 +1000,9 @@ mod tests {
             .position(|window| window == [0x5a; 4096])
             .unwrap();
         bytes[payload + 100] ^= 0xff;
-        let mut reader = BundleReader::start(stream(&bytes), Some(header_hash)).unwrap();
+        let mut reader = BundleReader::start(stream(&bytes))
+            .and_then(|reader| crate::testing::open_pinned(reader, header_hash))
+            .unwrap();
         let payload = reader.next_payload().unwrap().unwrap();
         let output = tempfile::tempfile().unwrap();
         let Err(error) = payload.decode_into(output, None, &mut |_| {}) else {
@@ -1072,7 +1014,9 @@ mod tests {
             "a reader must not continue after a failed payload"
         );
 
-        let mut reader = BundleReader::start(stream(&bytes), Some(header_hash)).unwrap();
+        let mut reader = BundleReader::start(stream(&bytes))
+            .and_then(|reader| crate::testing::open_pinned(reader, header_hash))
+            .unwrap();
         drop(reader.next_payload().unwrap().unwrap());
         assert!(
             reader.next_payload().is_err(),
@@ -1087,7 +1031,11 @@ mod tests {
         bytes.extend(format::encode::to_vec(&empty_header(), tags::BUNDLE_HEADER));
         write_segment_start(&mut bytes, tags::PAYLOADS).unwrap();
 
-        assert!(BundleReader::start(stream(&bytes), None).is_err());
+        assert!(
+            BundleReader::start(stream(&bytes))
+                .map(BundleReader::inspect)
+                .is_err()
+        );
     }
 
     #[test]
@@ -1123,23 +1071,20 @@ mod tests {
         .unwrap();
         let mut header = empty_header();
         header.payload_index.push(entry);
-        let mut reader = BundleReader {
-            cursor: super::Cursor::new(
+        let parsed = rugix_bundle_core::ParsedBundle::parse(
+            format::encode::to_vec(&header, tags::BUNDLE_HEADER),
+            None,
+            None,
+        )
+        .unwrap();
+        let mut reader = super::PayloadsReader::new(
+            super::Cursor::new(
                 stream(&bytes),
                 super::ReaderOptions::default().max_range_size,
             ),
-            options: super::ReaderOptions::default(),
-            hash_algorithm: header.hash_algorithm,
-            header: Some(header),
-            encryption: None,
-            keys: None,
-            header_raw: Vec::new(),
-            signatures: None,
-            key_envelopes: Vec::new(),
-            next_payload: 0,
-            finished: false,
-            mid_payload: false,
-        };
+            super::ReaderOptions::default(),
+            parsed.inspect(),
+        );
 
         assert!(reader.next_payload().is_err());
     }
@@ -1190,7 +1135,9 @@ mod tests {
         write_segment_end(&mut bytes, tags::PAYLOADS).unwrap();
         write_segment_end(&mut bytes, tags::BUNDLE).unwrap();
 
-        let mut reader = BundleReader::start(stream(&bytes), None).unwrap();
+        let mut reader = BundleReader::start(stream(&bytes))
+            .map(BundleReader::inspect)
+            .unwrap();
         let Err(error) = reader.next_payload() else {
             panic!("a payload without block encoding must be rejected");
         };
@@ -1208,7 +1155,9 @@ mod tests {
         write_segment_end(&mut bytes, tags::PAYLOADS).unwrap();
         write_segment_end(&mut bytes, tags::BUNDLE).unwrap();
 
-        let mut reader = BundleReader::start(stream(&bytes), None).unwrap();
+        let mut reader = BundleReader::start(stream(&bytes))
+            .map(BundleReader::inspect)
+            .unwrap();
         assert!(reader.next_payload().is_err());
     }
 
@@ -1235,9 +1184,17 @@ mod tests {
         let optional = crate::format::stlv::Tag::from_bytes([0x80, 1, 2, 3]);
         let required = crate::format::stlv::Tag::from_bytes([0x01, 1, 2, 3]);
         let bytes = bundle_with_metadata(optional);
-        assert!(BundleReader::start(stream(&bytes), None).is_ok());
+        assert!(
+            BundleReader::start(stream(&bytes))
+                .map(BundleReader::inspect)
+                .is_ok()
+        );
         let bytes = bundle_with_metadata(required);
-        assert!(BundleReader::start(stream(&bytes), None).is_err());
+        assert!(
+            BundleReader::start(stream(&bytes))
+                .map(BundleReader::inspect)
+                .is_err()
+        );
     }
 
     #[test]
@@ -1249,7 +1206,7 @@ mod tests {
     #[test]
     fn malformed_and_truncated_bundle_corpus_returns_errors() {
         fn read_all(bytes: &[u8]) -> crate::BundleResult<()> {
-            let mut reader = BundleReader::start(stream(bytes), None)?;
+            let mut reader = BundleReader::start(stream(bytes)).map(BundleReader::inspect)?;
             while let Some(payload) = reader.next_payload()? {
                 payload.skip()?;
             }

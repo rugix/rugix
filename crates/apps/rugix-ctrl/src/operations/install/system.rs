@@ -12,13 +12,14 @@ use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
 use rugix_bundle::format;
+use rugix_bundle::reader::AuthenticReader;
 use rugix_bundle::reader::BundleProgress;
-use rugix_bundle::reader::BundleReader;
 use rugix_bundle::reader::DecodedPayloadInfo;
 use rugix_bundle::reader::PayloadReader;
 use rugix_bundle::reader::PayloadTarget;
 use rugix_bundle::reader::StoredBlockProvider;
 use rugix_bundle::xdelta::xdelta_decompress;
+use rugix_bundle_core::AuthenticBundle;
 use tracing::info;
 use tracing::trace;
 use tracing::warn;
@@ -54,7 +55,7 @@ use crate::system::slots::SlotKind;
 pub(crate) fn install_payloads(
     system: &System,
     config: &crate::schema::config::Config,
-    mut bundle_reader: BundleReader,
+    mut bundle_reader: AuthenticReader,
     boot_group: Option<&BootGroup>,
     options: &BundleInstallOptions,
     keep_overlay: bool,
@@ -237,7 +238,7 @@ fn prepare_boot(
 fn install_slot_payload<F: FnMut(&BundleProgress)>(
     system: &System,
     slot: &Slot,
-    payload: PayloadReader<'_>,
+    payload: PayloadReader<'_, AuthenticBundle>,
     compute_missing_block_indices: bool,
     progress: &mut F,
 ) -> CtrlResult<()> {
@@ -279,7 +280,7 @@ fn install_slot_payload<F: FnMut(&BundleProgress)>(
 /// Decode a payload containing the full content of a slot into the slot.
 fn decode_full_payload<F: FnMut(&BundleProgress)>(
     slot: &Slot,
-    payload: PayloadReader<'_>,
+    payload: PayloadReader<'_, AuthenticBundle>,
     provider: Option<&dyn StoredBlockProvider>,
     progress: &mut F,
 ) -> CtrlResult<DecodedPayloadInfo> {
@@ -301,7 +302,7 @@ fn decode_delta_payload<F: FnMut(&BundleProgress)>(
     system: &System,
     slot: &Slot,
     delta_encoding: &format::DeltaEncoding,
-    payload: PayloadReader<'_>,
+    payload: PayloadReader<'_, AuthenticBundle>,
     provider: Option<&dyn StoredBlockProvider>,
     progress: &mut F,
 ) -> CtrlResult<DecodedPayloadInfo> {
@@ -311,7 +312,7 @@ fn decode_delta_payload<F: FnMut(&BundleProgress)>(
     require_streamable(&payload)?;
     let source = find_delta_source(system, &delta_encoding.inputs[0])?;
     match delta_encoding.format {
-        rugix_bundle::manifest::DeltaEncodingFormat::Xdelta => {}
+        format::DeltaEncodingFormat::Xdelta => {}
     }
     let source = match source.kind() {
         SlotKind::Block(_) => source.require_available_block()?.path().to_owned(),
@@ -506,7 +507,7 @@ fn auto_index_enabled(config: &crate::schema::config::Config, is_incremental: bo
 
 fn check_system_update_compatibility(
     config: &crate::schema::config::Config,
-    bundle_reader: &BundleReader,
+    bundle_reader: &AuthenticReader,
     events: &mut dyn EventSink<BundleInstallEvent>,
 ) -> CtrlResult<()> {
     let header = bundle_reader
@@ -867,10 +868,10 @@ mod tests {
             bundle_hash: Some(hash),
             ..BundleInstallOptions::default()
         };
-        let reader = BundleReader::start(
-            BundleSource::StreamSource(Box::new(io::Cursor::new(bytes.to_vec()))),
-            Some(hash),
-        )
+        let reader = BundleReader::start(BundleSource::StreamSource(Box::new(io::Cursor::new(
+            bytes.to_vec(),
+        ))))
+        .and_then(|reader| crate::trust::open_pinned_for_tests(reader, hash))
         .unwrap();
         install_payloads(
             &system,

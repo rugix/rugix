@@ -1,4 +1,4 @@
-import ::rugix_bundle::signatures::SignaturesConfig
+import ::rugix_bundle_core::signatures::SignaturesConfig
 
 /// Rugix Ctrl configuration.
 #[json(rename_all = "kebab-case")]

@@ -31,10 +31,10 @@ impl PayloadTarget for &mut Memory {
     }
 }
 
-/// Decode every payload of a bundle.
+/// Decode every payload of a bundle opened for inspection.
 fn read(source: BundleSource) -> BundleResult<Vec<Vec<u8>>> {
-    let mut reader = BundleReader::start(source, None)?;
-    if reader.is_sealed() {
+    let mut reader = BundleReader::start(source)?.inspect();
+    if reader.bundle().is_sealed() {
         reader.unseal(&CONTENT_KEY)?;
     }
     let mut payloads = Vec::new();

@@ -1,0 +1,14 @@
+[bundle]
+name = "rugix_bundle_core"
+version = "1"
+description = "Sidex schemas of the Rugix bundle core."
+authors = ["Silitics GmbH <info@silitics.com>"]
+
+[backend.json-schema]
+
+[backend.rust]
+derive = ["Clone", "Debug"]
+plugins = ["builder", "serde"]
+
+[backend.rust.types.table]
+"::core::builtins::Map" = "::std::collections::BTreeMap"

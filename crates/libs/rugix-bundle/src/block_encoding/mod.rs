@@ -22,7 +22,7 @@ use crate::BundleError;
 use crate::BundleResult;
 use crate::PAYLOAD_HEADER_SIZE_LIMIT;
 use crate::block_size_limit;
-use crate::encryption::BundleKeys;
+use crate::encryption::BundleSealer;
 use crate::format;
 use crate::format::Bytes;
 use crate::manifest::BlockEncoding;
@@ -56,7 +56,7 @@ pub(crate) fn encode_payload_file(
 /// Keys and position of a payload whose blocks are encrypted.
 #[derive(Clone, Copy)]
 pub(crate) struct BlockSealing<'keys> {
-    pub(crate) keys: &'keys BundleKeys,
+    pub(crate) keys: &'keys BundleSealer,
     pub(crate) payload: usize,
 }
 

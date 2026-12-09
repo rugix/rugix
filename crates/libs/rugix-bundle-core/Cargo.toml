@@ -1,0 +1,36 @@
+[package]
+name = "rugix-bundle-core"
+description = "Authentication, integrity verification, and decryption of Rugix bundles."
+edition = "2024"
+authors.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[dependencies]
+aws-lc-rs.workspace = true
+byte-calc.workspace = true
+hex.workspace = true
+pem-rfc7468.workspace = true
+reportify.workspace = true
+rugix-chunker.workspace = true
+rugix-pki.workspace = true
+serde.workspace = true
+si-crypto-hashes.workspace = true
+sidex.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+xz2.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+rcgen.workspace = true
+toml.workspace = true
+
+[build-dependencies]
+sidex-build-rs.workspace = true
+
+[lints]
+workspace = true
