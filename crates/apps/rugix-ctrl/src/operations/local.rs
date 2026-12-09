@@ -28,8 +28,8 @@ impl ExecutionContext<'_> {
         self.device.config()
     }
 
-    /// Trust anchors of the loaded Rugix Ctrl configuration.
-    pub(crate) fn trust(&self) -> &TrustConfig {
+    /// Load the trust anchors of the loaded Rugix Ctrl configuration.
+    pub(crate) fn trust(&self) -> CtrlResult<TrustConfig> {
         self.device.trust()
     }
 

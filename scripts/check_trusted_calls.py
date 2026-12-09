@@ -9,7 +9,9 @@ the lint locally, directly or through a lint group. This check fails if:
 - the workspace lints no longer deny `disallowed_methods`,
 - a crate does not use the workspace lints,
 - an attribute allows or expects the lint, or a group containing it, anywhere but in
-  the audited conversion points and in test code, or
+  the audited conversion points and in test code,
+- an audited conversion point silences the lint other than with
+  `#[expect(clippy::disallowed_methods, reason = "...")]`, or
 - Rugix Ctrl opens bundles for inspection outside its inspection module.
 
 Test code is an integration test below a `tests` directory or the body of a module
@@ -43,8 +45,13 @@ CTRL_INSPECTION = "crates/apps/rugix-ctrl/src/bundle/inspect.rs"
 SILENCING = r"(clippy::)?disallowed_methods|clippy::(all|style)|warnings"
 ATTRIBUTE = re.compile(r"#!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]", re.S)
 EXCEPTION = re.compile(rf"\b(allow|expect)\s*\((?:[^()]|\([^()]*\))*\b({SILENCING})\b", re.S)
+AUDITED_EXCEPTION = re.compile(
+    r'#\[expect\(\s*clippy::disallowed_methods\s*,\s*reason\s*=\s*"[^"]*"\s*,?\s*\)\]'
+)
 TEST_MODULE = re.compile(r"#\[cfg\(test\)\]\s*\n(pub(\(crate\))? )?mod \w+\s*\{")
-INSPECTION = re.compile(r"\.inspect\(\)|BundleReader::inspect\b|\bInspectionReader\b|\bInspectedBundle\b")
+INSPECTION = re.compile(
+    r"\.inspect\(\)|\b(BundleReader|ParsedBundle)::inspect\b|\bInspectionReader\b|\bInspectedBundle\b"
+)
 
 
 def find_problems(project: Path) -> list[str]:
@@ -70,13 +77,20 @@ def find_problems(project: Path) -> list[str]:
         def line(offset: int) -> int:
             return text.count("\n", 0, offset) + 1
 
-        if relative not in AUDITED:
-            for attribute in ATTRIBUTE.finditer(text):
-                if attribute.start() < production and EXCEPTION.search(attribute.group()):
+        for attribute in ATTRIBUTE.finditer(text):
+            if not EXCEPTION.search(attribute.group()):
+                continue
+            if relative in AUDITED:
+                if not AUDITED_EXCEPTION.fullmatch(attribute.group()):
                     problems.append(
                         f"{relative}:{line(attribute.start())}: "
-                        "disallowed methods silenced outside audited code"
+                        "audited code silences disallowed methods other than with an expectation"
                     )
+            elif attribute.start() < production:
+                problems.append(
+                    f"{relative}:{line(attribute.start())}: "
+                    "disallowed methods silenced outside audited code"
+                )
         if relative.startswith(CTRL_SOURCES) and relative != CTRL_INSPECTION:
             for usage in INSPECTION.finditer(text, 0, production):
                 problems.append(
