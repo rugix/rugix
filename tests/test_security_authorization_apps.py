@@ -1,8 +1,8 @@
 """Authorization of app operations: daemon clients may not manage apps unless the
 daemon's policy enables the ``app-lifecycle`` feature.
 
-Root installs the ``hello-config`` app, then a daemon client tries every app
-lifecycle operation with a signed bundle that would otherwise install. The app
+Root installs two generations of the ``hello-config`` app, so that a rollback
+is possible, then a daemon client tries every app lifecycle operation with a signed bundle that would otherwise install. The app
 keeps its generation, workload, and configuration. Once the daemon enables the
 feature, the same client installs the bundle with its configuration.
 """
@@ -86,11 +86,8 @@ def test_app_operations_require_the_app_lifecycle_feature(
     url = bundle_url(app_bundle)
     vm.upload(update_keys / "root.crt", "/etc/rugix/root.crt")
     setup_daemon_client(vm)
-    vm.run(
-        ["rugix-ctrl", "apps", "install", url],
-        hide=True,
-        timeout=600,
-    )
+    for _ in range(2):
+        vm.run(["rugix-ctrl", "apps", "install", url], hide=True, timeout=600)
     wait_for_app_state(vm, APP_NAME, "running")
     vm.run(["sh", "-c", f"echo '{json.dumps(DEVICE_CONFIG)}' >{CONFIG}"], hide=True)
     vm.run(["chmod", "644", CONFIG], hide=True)
@@ -127,5 +124,5 @@ def test_app_operations_require_the_app_lifecycle_feature(
     client_command(vm, ["apps", "install", "--config", CONFIG, url], check=True)
     wait_for_app_state(vm, APP_NAME, "running")
     info, configuration = _app_state(vm)
-    assert len(info["generations"]) == 2
+    assert len(info["generations"]) == 3
     assert configuration == DEVICE_CONFIG
