@@ -632,8 +632,6 @@ described here, please report it privately anyway.
   or `dangerously-insecure`, enable.
 - Code that a validly signed bundle runs, including `execute` payload handlers
   and app workloads.
-- Paths in a validly signed bundle that point outside their target directory.
-  Installing a bundle already lets it run code as root.
 - Signing any type of bundle with a key meant for one type, for example a full
   system update with a key meant for apps (T6).
 - Installing an older or foreign validly signed bundle that no configured
