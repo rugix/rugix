@@ -18,6 +18,12 @@ record BundleInspectOutput {
     manifest?: BundleManifestOutput,
     /// Encryption of an encrypted bundle.
     encryption?: BundleEncryptionOutput,
+    /// Version of the bundle's line, when declared.
+    version?: string,
+    /// Floor that an app bundle declares for its app, when declared.
+    version_floor?: string,
+    /// Products that the bundle is built for, when declared.
+    products?: [string],
 }
 
 /// Encryption of an encrypted bundle.

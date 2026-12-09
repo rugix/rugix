@@ -50,6 +50,15 @@ pub(crate) fn inspect(inspect_cmd: &InspectCmd) -> BundleResult<()> {
         payload.skip()?;
     }
     let header = reader.header()?;
+    if let Some(version) = &header.version {
+        println!("Version: {version}");
+    }
+    if let Some(floor) = &header.version_floor {
+        println!("Version floor: {floor}");
+    }
+    if !header.products.is_empty() {
+        println!("Products: {}", header.products.join(", "));
+    }
     println!("Payloads:");
     for (idx, entry) in header.payload_index.iter().enumerate() {
         let file = HashDigest::new(header.hash_algorithm, &entry.file_hash.raw)

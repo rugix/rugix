@@ -52,6 +52,9 @@ fuzz_target!(|data: &[u8]| {
                 },
                 delta_encoding: None,
             }],
+            version: None,
+            version_floor: None,
+            products: Vec::new(),
         },
         tags::BUNDLE_HEADER,
     );

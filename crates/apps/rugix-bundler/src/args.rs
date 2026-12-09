@@ -54,7 +54,7 @@ pub(crate) enum Cmd {
 pub(crate) enum AppsCmd {
     /// Pack an app into a bundle.
     #[clap(subcommand)]
-    Pack(AppsPackCmd),
+    Pack(Box<AppsPackCmd>),
 }
 
 #[derive(Debug, Subcommand)]
@@ -129,6 +129,9 @@ pub(crate) struct PackDockerComposeCmd {
     /// Encryption of the app bundle.
     #[clap(flatten)]
     pub(crate) encryption: EncryptArgs,
+    /// Version and products of the app bundle.
+    #[clap(flatten)]
+    pub(crate) versioning: VersioningArgs,
     /// Path to the Docker Compose file.
     pub(crate) compose_file: PathBuf,
     /// Output bundle file.
@@ -183,6 +186,9 @@ pub(crate) struct PackBinaryCmd {
     /// Encryption of the app bundle.
     #[clap(flatten)]
     pub(crate) encryption: EncryptArgs,
+    /// Version and products of the app bundle.
+    #[clap(flatten)]
+    pub(crate) versioning: VersioningArgs,
     /// Output bundle file.
     pub(crate) output: PathBuf,
 }
@@ -216,6 +222,9 @@ pub(crate) struct PackGenericCmd {
     /// Encryption of the app bundle.
     #[clap(flatten)]
     pub(crate) encryption: EncryptArgs,
+    /// Version and products of the app bundle.
+    #[clap(flatten)]
+    pub(crate) versioning: VersioningArgs,
     /// Output bundle file.
     pub(crate) output: PathBuf,
 }
@@ -334,10 +343,29 @@ pub(crate) struct BundleCmd {
     /// Encryption of the bundle.
     #[clap(flatten)]
     pub(crate) encryption: EncryptArgs,
+    /// Version and products of the bundle.
+    #[clap(flatten)]
+    pub(crate) versioning: VersioningArgs,
     /// Source bundle directory.
     pub(crate) src: PathBuf,
     /// Output bundle file.
     pub(crate) dst: PathBuf,
+}
+
+/// Version and products of a bundle, overriding those in its manifest.
+#[derive(Debug, Parser)]
+pub(crate) struct VersioningArgs {
+    /// Version of the bundle's line: the system's for system updates, the app's for app
+    /// bundles.
+    #[clap(long)]
+    pub(crate) version: Option<String>,
+    /// App bundles only: once the bundle's generation has been activated, devices refuse
+    /// versions of the app below this floor.
+    #[clap(long)]
+    pub(crate) version_floor: Option<String>,
+    /// Product that the bundle is built for. Repeat for several products.
+    #[clap(long = "product", value_name = "PRODUCT")]
+    pub(crate) products: Vec<String>,
 }
 
 #[derive(Debug, Parser)]

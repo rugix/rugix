@@ -184,6 +184,12 @@ define_tags! {
     BUNDLE_COMPONENT_FILE_PATH = 0x0e6c9a41,
     /// Component metadata file data.
     BUNDLE_COMPONENT_FILE_DATA = 0x35b2f928,
+    /// Version of the bundle's line: the system's or its app's.
+    BUNDLE_HEADER_VERSION = 0xd1fee4b9?,
+    /// Version below which an app bundle retires its app's versions.
+    BUNDLE_HEADER_VERSION_FLOOR = 0x8a3dfc86?,
+    /// Product that the bundle is built for, repeated for each product.
+    BUNDLE_HEADER_PRODUCT = 0xa2caa12b?,
 
     BLOCK_INDEX_CHUNKER = 0x5cdf21b0,
     BLOCK_INDEX_HASH_ALGORITHM = 0x1d92a080,

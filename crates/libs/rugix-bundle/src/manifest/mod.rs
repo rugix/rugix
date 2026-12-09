@@ -116,12 +116,37 @@ pub fn validate_app_name(name: &str) -> BundleResult<()> {
     Ok(())
 }
 
+/// Products that a bundle manifest lists.
+pub fn manifest_products(manifest: &BundleManifest) -> Vec<String> {
+    manifest
+        .products
+        .iter()
+        .flatten()
+        .map(|product| product.to_string())
+        .collect()
+}
+
 /// Validate every path, app name, and app delivery declared by a bundle manifest.
 ///
 /// App payloads must all name the same app. Rugix Ctrl installs an app bundle as one
 /// generation of one app, so a manifest naming several apps has no valid installation.
 /// Stored app files cannot carry a file mode.
 pub fn validate_manifest(manifest: &BundleManifest) -> BundleResult<()> {
+    // Only bundles whose payloads are all app deliveries install as an app.
+    let app_bundle = !manifest.payloads.is_empty()
+        && manifest.payloads.iter().all(|payload| {
+            matches!(
+                payload.delivery,
+                DeliveryConfig::AppFile(_) | DeliveryConfig::AppArchive(_)
+            )
+        });
+    rugix_admission::BundleVersions::parse(
+        manifest.version.as_deref(),
+        manifest.version_floor.as_deref(),
+        &manifest_products(manifest),
+        app_bundle,
+    )
+    .whatever("invalid version or products in the bundle manifest")?;
     let mut declared_app: Option<&str> = None;
     for (payload_idx, payload) in manifest.payloads.iter().enumerate() {
         ValidatedRelativePath::new(payload.filename.clone())
@@ -256,5 +281,30 @@ mod tests {
             vec![slot_payload("system.img"), archive("example")].into(),
         );
         assert!(validate_manifest(&mixed).is_ok());
+    }
+
+    /// Verifies that only bundles whose payloads all install an app may declare a version
+    /// floor, while versions and products are allowed for every bundle.
+    #[test]
+    fn floors_are_allowed_only_in_app_bundles() {
+        let app = || {
+            Payload::new(
+                DeliveryConfig::AppArchive(AppArchiveDeliveryConfig::new("example".to_owned())),
+                "app.tar".to_owned(),
+            )
+        };
+        let versioned = |payloads: Vec<Payload>, floor: Option<&str>| {
+            let mut manifest = BundleManifest::new(UpdateType::Full, payloads.into());
+            manifest.version = Some("2.0".into());
+            manifest.version_floor = floor.map(Into::into);
+            manifest.products = Some(vec!["gateway".into()].into());
+            validate_manifest(&manifest)
+        };
+        assert!(versioned(vec![app()], Some("1.0")).is_ok());
+        assert!(versioned(vec![slot_payload("system.img")], None).is_ok());
+        assert!(versioned(vec![app(), slot_payload("system.img")], None).is_ok());
+        assert!(versioned(vec![slot_payload("system.img")], Some("1.0")).is_err());
+        assert!(versioned(vec![app(), slot_payload("system.img")], Some("1.0")).is_err());
+        assert!(versioned(Vec::new(), Some("1.0")).is_err());
     }
 }

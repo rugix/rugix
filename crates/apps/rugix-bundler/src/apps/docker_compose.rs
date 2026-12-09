@@ -150,6 +150,7 @@ pub fn pack(cmd: &crate::args::PackDockerComposeCmd) -> BundleResult<()> {
         &cmd.app,
         payloads,
         &cmd.encryption,
+        &cmd.versioning,
     )
 }
 

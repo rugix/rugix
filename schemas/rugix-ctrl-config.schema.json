@@ -5,7 +5,7 @@
   "description": "Rugix Ctrl configuration.",
   "properties": {
     "signatures": {
-      "$ref": "#/$defs/rugix_bundle.signatures.SignaturesConfig"
+      "$ref": "#/$defs/rugix_bundle_core.signatures.SignaturesConfig"
     },
     "compatibility": {
       "$ref": "#/$defs/rugix_ctrl.config.CompatibilityConfig"
@@ -20,7 +20,7 @@
   "required": [],
   "unevaluatedProperties": false,
   "$defs": {
-    "rugix_bundle.signatures.SignatureKeyAlgorithm": {
+    "rugix_bundle_core.signatures.SignatureKeyAlgorithm": {
       "enum": [
         "ecdsa-p256",
         "ecdsa-p384",
@@ -33,14 +33,14 @@
       ],
       "description": "Public key algorithm of a signing key."
     },
-    "rugix_bundle.signatures.SignaturePolicy": {
+    "rugix_bundle_core.signatures.SignaturePolicy": {
       "type": "object",
       "description": "Signatures that a bundle must carry.",
       "properties": {
         "signers": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/rugix_bundle.signatures.SignerRequirement"
+            "$ref": "#/$defs/rugix_bundle_core.signatures.SignerRequirement"
           }
         }
       },
@@ -49,7 +49,7 @@
       ],
       "unevaluatedProperties": false
     },
-    "rugix_bundle.signatures.SignaturesConfig": {
+    "rugix_bundle_core.signatures.SignaturesConfig": {
       "type": "object",
       "description": "Signatures that Rugix Ctrl requires of bundles.\n\nConfigure either `roots` and `algorithms`, which require one signature, or\n`policies`.",
       "properties": {
@@ -62,20 +62,20 @@
         "algorithms": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/rugix_bundle.signatures.SignatureKeyAlgorithm"
+            "$ref": "#/$defs/rugix_bundle_core.signatures.SignatureKeyAlgorithm"
           }
         },
         "policies": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/rugix_bundle.signatures.SignaturePolicy"
+            "$ref": "#/$defs/rugix_bundle_core.signatures.SignaturePolicy"
           }
         }
       },
       "required": [],
       "unevaluatedProperties": false
     },
-    "rugix_bundle.signatures.SignerRequirement": {
+    "rugix_bundle_core.signatures.SignerRequirement": {
       "type": "object",
       "description": "Signer that a policy requires.",
       "properties": {
@@ -88,7 +88,7 @@
         "algorithms": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/rugix_bundle.signatures.SignatureKeyAlgorithm"
+            "$ref": "#/$defs/rugix_bundle_core.signatures.SignatureKeyAlgorithm"
           }
         }
       },

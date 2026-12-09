@@ -102,6 +102,9 @@ fn encoded_bundle(
             },
             delta_encoding,
         }],
+        version: None,
+        version_floor: None,
+        products: Vec::new(),
     };
     let header = to_vec(&header, tags::BUNDLE_HEADER);
     let bundle = parse(&header, None, None)

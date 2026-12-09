@@ -1120,6 +1120,9 @@ mod tests {
             hash_algorithm: si_crypto_hashes::HashAlgorithm::Sha256,
             components: None,
             payload_index: vec![entry(delta_encoding)],
+            version: None,
+            version_floor: None,
+            products: Vec::new(),
         };
         assert!(super::preflight_system_payloads(&header(None), &system, None).is_ok());
         let delta = format::DeltaEncoding {

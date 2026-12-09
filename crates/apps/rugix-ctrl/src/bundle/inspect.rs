@@ -157,7 +157,16 @@ fn inspect_header(
         signatures.into(),
     )
     .with_components(components.map(Into::into))
-    .with_manifest(manifest))
+    .with_manifest(manifest)
+    .with_version(header.version.as_deref().map(Into::into))
+    .with_version_floor(header.version_floor.as_deref().map(Into::into))
+    .with_products((!header.products.is_empty()).then(|| {
+        header
+            .products
+            .iter()
+            .map(|product| product.as_str().into())
+            .collect()
+    })))
 }
 
 /// Describe the encryption of an encrypted bundle.

@@ -13,25 +13,25 @@
     "provides": {
       "type": "array",
       "items": {
-        "$ref": "#/$defs/rugix_ctrl.component.CapabilityDeclaration"
+        "$ref": "#/$defs/rugix_admission.component.CapabilityDeclaration"
       }
     },
     "claims": {
       "type": "array",
       "items": {
-        "$ref": "#/$defs/rugix_ctrl.component.ClaimDeclaration"
+        "$ref": "#/$defs/rugix_admission.component.ClaimDeclaration"
       }
     },
     "requires": {
       "type": "array",
       "items": {
-        "$ref": "#/$defs/rugix_ctrl.component.CapabilitySelectorDeclaration"
+        "$ref": "#/$defs/rugix_admission.component.CapabilitySelectorDeclaration"
       }
     },
     "conflicts": {
       "type": "array",
       "items": {
-        "$ref": "#/$defs/rugix_ctrl.component.CapabilitySelectorDeclaration"
+        "$ref": "#/$defs/rugix_admission.component.CapabilitySelectorDeclaration"
       }
     }
   },

@@ -34,8 +34,19 @@ pub fn unpack(src: &Path, dst: &Path, content_key: Option<&Path>) -> BundleResul
     let Some(manifest) = &header.manifest else {
         bail!("unpacking requires a manifest");
     };
-    let manifest = serde_json::from_str::<BundleManifest>(manifest)
+    let mut manifest = serde_json::from_str::<BundleManifest>(manifest)
         .whatever("unable to parse embedded bundle manifest")?;
+    // Devices read the version and products from the header, not from the embedded copy of
+    // the manifest, so the unpacked manifest keeps those of the header.
+    manifest.version = header.version.as_deref().map(Into::into);
+    manifest.version_floor = header.version_floor.as_deref().map(Into::into);
+    manifest.products = (!header.products.is_empty()).then(|| {
+        header
+            .products
+            .iter()
+            .map(|product| product.as_str().into())
+            .collect()
+    });
     rugix_bundle::manifest::validate_manifest(&manifest)?;
     if manifest.payloads.len() != header.payload_index.len() {
         bail!(

@@ -71,6 +71,9 @@ fn bundle(
                 .collect(),
         }),
         payload_index: deliveries.iter().map(entry).collect(),
+        version: None,
+        version_floor: None,
+        products: Vec::new(),
     };
     let header = to_vec(&header, tags::BUNDLE_HEADER);
     parse(&header, None, None)

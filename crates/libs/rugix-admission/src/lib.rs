@@ -39,6 +39,7 @@ mod app_change;
 pub mod format;
 mod inventory;
 pub mod schema;
+mod versions;
 
 pub use rugix_component_set as component_set;
 
@@ -62,6 +63,7 @@ pub use self::inventory::Entry;
 pub use self::inventory::Inventory;
 pub use self::inventory::Origin;
 pub use self::inventory::declared_components;
+pub use self::versions::BundleVersions;
 
 /// Error of the admission crate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

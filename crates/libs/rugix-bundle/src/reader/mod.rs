@@ -869,6 +869,9 @@ mod tests {
             hash_algorithm: HashAlgorithm::Sha256,
             components: None,
             payload_index: Vec::new(),
+            version: None,
+            version_floor: None,
+            products: Vec::new(),
         }
     }
 

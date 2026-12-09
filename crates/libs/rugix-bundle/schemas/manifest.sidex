@@ -19,6 +19,21 @@ record BundleManifest {
     update_type: UpdateType,
     hash_algorithm?: HashAlgorithm,
     payloads: [Payload],
+    /// Version of the bundle's line: the system's for system updates, the app's for app
+    /// bundles.
+    ///
+    /// Devices with a configured minimum version refuse bundles without a version.
+    version?: string,
+    /// Bundles whose payloads all install an app only: once the bundle's generation has
+    /// been activated, the device refuses versions of the app below this floor. Must not
+    /// exceed `version`.
+    version_floor?: string,
+    /// Products that the bundle is built for.
+    ///
+    /// Devices with a configured product refuse system bundles that do not list it, and
+    /// app bundles that list products but not it. App bundles without products are
+    /// accepted on any device, unless the device requires products of apps.
+    products?: [string],
 }
 
 #[json(tagged=externally, rename_all="kebab-case")]

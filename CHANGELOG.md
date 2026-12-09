@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Rollback Protection
+
+- Bundles declare their version, and app bundles a version floor, in their signed
+  header. Set them with `version` and `version-floor` in the bundle manifest or with
+  `--version` and `--version-floor` of `rugix-bundler bundle` and `rugix-bundler apps
+  pack`. A floor is allowed only in app bundles and may not exceed the version. Bundles
+  can also list the products they are built for, with `products` or repeated
+  `--product`. `rugix-bundler delta` and `unpack` keep these fields, and
+  `rugix-bundler inspect` and `rugix-ctrl bundle inspect` show them. Older Rugix Ctrl
+  releases ignore them and install versioned bundles as before.
+
 ### Block Indices
 
 - This is a breaking change: every payload needs a block encoding, so that devices
