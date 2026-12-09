@@ -139,6 +139,27 @@ refuse downgrades.
   `mismatched_app_change_proofs_are_refused`, and
   `app_change_proofs_are_bound_to_their_app_manager`.
 
+### Authorization
+
+Clients of the Rugix Ctrl daemon may perform only the operations that the
+daemon's policy permits, and Rugix Ctrl's privileged effects take place only
+with evidence of an authorized request. Incremental updates never select a boot
+group.
+
+- System tests: `test_security_authorization.py` refuses every operation family
+  without its daemon feature and every override without dangerously insecure
+  mode, before they take effect. `test_ctrl_daemon.py` checks that clients
+  install verified updates within the default policy.
+  `test_update_incremental_reboot.py` refuses boot group selections of
+  incremental updates and checks that an explicit reboot keeps the boot
+  selection.
+- Unit tests: `crates/libs/rugix-authorization/tests/authorization.rs`, which
+  checks every operation against every combination of daemon features, the
+  daemon policy tests in Rugix Ctrl's `src/daemon/policy.rs`, and, in Rugix
+  Ctrl, `installation_evidence_follows_the_authorized_action`,
+  `incremental_updates_do_not_select_boot_groups`, and
+  `install_permits_cover_only_the_installed_app`.
+
 ### Trust Boundary
 
 Only audited places create the values that widen what a device trusts, see the
