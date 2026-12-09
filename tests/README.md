@@ -59,6 +59,53 @@ least a 50% reduction and checks that the updated system boots. The comparison
 allows filesystem metadata to change between baked images without assuming a
 fixed number of changed blocks.
 
+## Security Properties
+
+The system tests check each security property of Rugix Ctrl end to end: the VM
+refuses a violation, and, where that applies, the system keeps booting what it
+booted before. Unit tests and fuzz targets check the crates that enforce the
+property.
+
+### Authenticity
+
+Rugix Ctrl installs a bundle only if its header is authentic: its signatures
+satisfy the signature settings, it has the hash given with `--bundle-hash`, or
+root explicitly skips the check of an unencrypted bundle. Signer certificates
+must be valid at the time of installation.
+
+- System tests: `test_security_authenticity.py` refuses unsigned bundles,
+  signatures under an untrusted root, a modified header, a wrong bundle hash,
+  and signer certificates that are not yet or no longer valid. It installs
+  signed bundles, bundles with their hash, and, as root, bundles with an
+  explicitly skipped check. `test_update_bundle.py` also checks that refused
+  bundles do not select the spare group.
+- Unit tests: `crates/libs/rugix-bundle-core/tests/authenticity.rs`,
+  `crates/libs/rugix-pki/tests/security.rs` and `test_signatures.rs`, and
+  `signature_settings_decide_accepted_signatures` in Rugix Ctrl.
+- Fuzz targets: `bundle_metadata` and `cms_signature`.
+
+### Confidentiality
+
+Rugix Ctrl decrypts an encrypted bundle only after its header is authentic, and
+only with a configured key that unwraps its content key.
+
+- System tests: `test_security_confidentiality.py` refuses encrypted bundles
+  without an envelope for a device key, with an envelope for another key, and
+  without an authentic header, even if root skips the verification. It installs
+  them with an embedded or a separate envelope, and as a dynamic delta over
+  HTTP.
+- Unit tests: `crates/libs/rugix-bundle-core/tests/confidentiality.rs`.
+- Fuzz targets: `key_envelope` and `bundle_reader`.
+
+### Trust Boundary
+
+Only audited places create the values that widen what a device trusts, see the
+crate documentation of the core crates.
+
+- Unit tests: `scripts/tests/test_check_trusted_calls.py` tests the check in
+  `scripts/check_trusted_calls.py` that enforces this, and compile-fail doc
+  tests in the core crates check that their proofs cannot be created by hand.
+
 ## Project Layout
 
 This directory is a Rugix Bakery project. `rugix-bakery.toml` declares the test
