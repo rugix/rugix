@@ -16,6 +16,12 @@
 //! show or unpack bundles without trusting them; its [`InspectedBundle`] cannot be used
 //! where an [`AuthenticBundle`] is required.
 //!
+//! Installers read payloads only through the proofs that this crate creates. A
+//! [`PayloadVerifier`] accepts the blocks of one payload of a bundle and returns a
+//! [`VerifiedBlock`] for each block that matches its hash, which is the only block a
+//! payload target accepts, and a [`VerifiedPayload`] once every block and the hash of
+//! the payload match.
+//!
 //! - [`format`] defines the bundle format and decodes it.
 //! - [`signatures`] defines signature policies and checks signatures against them.
 //! - [`encryption`] defines the encryption scheme, its keys, and key envelopes.
