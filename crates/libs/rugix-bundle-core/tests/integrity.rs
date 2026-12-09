@@ -4,8 +4,8 @@
 
 mod support;
 
+use rugix_bundle_core::AdmittedBundle;
 use rugix_bundle_core::Authentic;
-use rugix_bundle_core::AuthenticBundle;
 use rugix_bundle_core::BundleError;
 use rugix_bundle_core::Finished;
 use rugix_bundle_core::OpenedBundle;
@@ -22,6 +22,7 @@ use rugix_bundle_core::format::SlotPayloadType;
 use rugix_bundle_core::format::encode::to_vec;
 use rugix_bundle_core::format::tags;
 use si_crypto_hashes::HashAlgorithm;
+use support::admitted;
 use support::parse;
 use support::trusting;
 
@@ -30,13 +31,13 @@ const BLOCKS: [&[u8]; 3] = [b"first block", b"second block", b"third"];
 
 /// Bundle with one payload consisting of [`BLOCKS`], authenticated by its hash, and the
 /// encoded payload header.
-fn bundle(payload_hash: &[u8]) -> (AuthenticBundle, Vec<u8>) {
+fn bundle(payload_hash: &[u8]) -> (AdmittedBundle, Vec<u8>) {
     encoded_bundle(&BLOCKS, "casync-64", None, payload_hash, None)
 }
 
 /// Bundle with one delta payload whose patch consists of [`BLOCKS`] and whose output has
 /// the hash of `output`, and the encoded payload header.
-fn delta_bundle(output: &[u8]) -> (AuthenticBundle, Vec<u8>) {
+fn delta_bundle(output: &[u8]) -> (AdmittedBundle, Vec<u8>) {
     let delta_encoding = DeltaEncoding {
         format: DeltaEncodingFormat::Xdelta,
         inputs: Vec::new(),
@@ -59,7 +60,7 @@ fn encoded_bundle(
     compression: Option<CompressionFormat>,
     payload_hash: &[u8],
     delta_encoding: Option<DeltaEncoding>,
-) -> (AuthenticBundle, Vec<u8>) {
+) -> (AdmittedBundle, Vec<u8>) {
     let algorithm = HashAlgorithm::Sha256;
     let block_hashes: Vec<u8> = blocks
         .iter()
@@ -110,7 +111,7 @@ fn encoded_bundle(
             &[],
         )
         .unwrap();
-    (bundle, payload_header)
+    (admitted(bundle), payload_header)
 }
 
 fn xz(data: &[u8]) -> Vec<u8> {
@@ -227,7 +228,7 @@ fn decompression_is_bounded_by_the_chunker() {
 }
 
 /// Pushes every block of the test payload and finishes its verifier.
-fn push_all(bundle: &AuthenticBundle, payload_header: &[u8]) -> Finished<Authentic> {
+fn push_all(bundle: &AdmittedBundle, payload_header: &[u8]) -> Finished<Authentic> {
     let mut verifier = bundle.payload(0, payload_header).unwrap();
     for (index, block) in BLOCKS.iter().enumerate() {
         verifier.push_stored(index as u64, block.to_vec()).unwrap();

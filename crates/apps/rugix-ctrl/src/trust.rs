@@ -9,6 +9,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use reportify::ResultExt;
+use rugix_admission::AdmissionPolicy;
 use rugix_bundle::encryption::PreSharedKey;
 use rugix_bundle::encryption::load_pre_shared_key;
 use rugix_bundle::signature::load_device_signatures;
@@ -45,6 +46,21 @@ impl DeviceConfiguration {
         &self.config
     }
 
+    /// Admission policy that the configuration declares.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the device configuration is the source of the admission policy"
+    )]
+    pub(crate) fn admission_policy(&self) -> AdmissionPolicy {
+        AdmissionPolicy::from_device_configuration(
+            self.config
+                .compatibility
+                .as_ref()
+                .and_then(|compatibility| compatibility.require_bundle_components)
+                .unwrap_or(false),
+        )
+    }
+
     /// Load the trust anchors that the configuration declares.
     ///
     /// The root certificates and keys are read for each call, so that a running daemon
@@ -78,6 +94,26 @@ pub(crate) fn open_pinned_for_tests(
     )
 }
 
+/// Admit an authenticated bundle in a test without checking its compatibility.
+#[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tests admit the bundles they build"
+)]
+pub(crate) fn admitted_for_tests(
+    reader: rugix_bundle::reader::AuthenticReader,
+) -> rugix_bundle::reader::AdmittedReader {
+    let (reader, _) = reader
+        .admit(
+            &AdmissionPolicy::from_device_configuration(false),
+            &rugix_admission::Inventory::<()>::default(),
+            Some(&rugix_admission::AdmissionOverride::skip_compatibility_check()),
+        )
+        .unwrap()
+        .unwrap_or_else(|_| unreachable!("skipped admission never rejects"));
+    reader
+}
+
 /// Bundle of a test whose single payload was installed and verified.
 #[cfg(test)]
 pub(crate) fn verified_bundle_for_tests() -> rugix_bundle_core::VerifiedBundle {
@@ -98,6 +134,7 @@ pub(crate) fn verified_bundle_for_tests() -> rugix_bundle_core::VerifiedBundle {
         rugix_bundle::reader::BundleSource::from_seekable(source).unwrap(),
     )
     .and_then(|reader| open_pinned_for_tests(reader, hash))
+    .map(admitted_for_tests)
     .unwrap();
     let target = std::fs::File::create(path("target")).unwrap();
     let payload = reader

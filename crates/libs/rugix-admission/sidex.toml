@@ -1,0 +1,11 @@
+[bundle]
+name = "rugix_admission"
+version = "1"
+description = "Sidex schemas of Rugix's update admission."
+authors = ["Silitics GmbH <info@silitics.com>"]
+
+[backend.json-schema]
+
+[backend.rust]
+derive = ["Clone", "Debug"]
+plugins = ["builder", "serde"]

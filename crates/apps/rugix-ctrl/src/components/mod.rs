@@ -3,25 +3,27 @@
 //! This module loads declarations from system, local, runtime, application, and
 //! bundle sources and evaluates candidate component sets for lifecycle operations.
 
-use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::Path;
 use std::path::PathBuf;
 use std::str;
 
-use format::parse_component;
 use reportify::ErrorExt;
 use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
+use rugix_admission::ComponentSource;
+use rugix_admission::Entry;
+use rugix_admission::Inventory;
+use rugix_admission::Origin;
+use rugix_admission::format::parse_component;
 use rugix_bundle::format::BundleComponents;
 use rugix_component_set::Capability;
 use rugix_component_set::CapabilitySelector;
 use rugix_component_set::Claim;
 use rugix_component_set::Component;
 use rugix_component_set::ComponentId;
-use rugix_component_set::ComponentSet;
 use rugix_component_set::Problem;
 
 use crate::apps::manager::AppManager;
@@ -42,8 +44,6 @@ use crate::schema::output::DuplicateClaimProblemOutput;
 use crate::schema::output::DuplicateComponentProblemOutput;
 use crate::schema::output::LoadedComponentOutput;
 use crate::schema::output::UnsatisfiedRequirementProblemOutput;
-
-mod format;
 
 const SYSTEM_COMPONENTS_DIR: &str = "/usr/lib/rugix/components";
 const LOCAL_COMPONENTS_DIR: &str = "/etc/rugix/components";
@@ -92,7 +92,7 @@ impl InstalledComponents {
             .components
             .iter()
             .filter(|component| component.component.id().as_str() == component_id)
-            .map(LoadedComponent::output)
+            .map(loaded_component_output)
             .collect::<Vec<_>>();
         if components.is_empty() {
             bail!("component {component_id:?} not found");
@@ -105,7 +105,7 @@ impl InstalledComponents {
 
     /// Check the loaded component set for internal consistency.
     pub fn check_output(&self) -> ComponentsCheckOutput {
-        let report = self.component_set().check();
+        let report = self.inventory().component_set().check();
         let consistent = report.is_consistent();
         let problems = report
             .problems()
@@ -120,52 +120,23 @@ impl InstalledComponents {
         )
     }
 
-    /// Check whether replacing system components with bundle-declared components is
-    /// consistent.
-    pub fn check_system_update(
-        &self,
-        bundle_components: &BundleComponents,
-    ) -> CtrlResult<ComponentsCheckOutput> {
-        let mut candidate = self.without_locations(is_system_location);
-        candidate.load_bundle_components(bundle_components)?;
-        Ok(candidate.check_output())
-    }
-
-    /// Check whether replacing installed components declared by an incremental
-    /// bundle with the bundle-declared components is consistent.
-    pub fn check_incremental_update(
-        &self,
-        bundle_components: &BundleComponents,
-    ) -> CtrlResult<ComponentsCheckOutput> {
-        let bundle_components = bundle_component_declarations(bundle_components)?;
-        let mut candidate = self.without_component_ids(
-            bundle_components
-                .iter()
-                .map(|(_, component)| component.id()),
-        );
-        candidate.add_bundle_components(bundle_components);
-        Ok(candidate.check_output())
-    }
-
     /// Check whether replacing touched app components with bundle-declared components is
     /// consistent.
     pub fn check_app_update(
         &self,
-        touched_apps: &[String],
+        app: &str,
         bundle_components: Option<&BundleComponents>,
     ) -> CtrlResult<ComponentsCheckOutput> {
-        let mut candidate =
-            self.without_locations(|location| is_touched_app_location(location, touched_apps));
-        if let Some(bundle_components) = bundle_components {
-            candidate.load_bundle_components(bundle_components)?;
-        }
-        Ok(candidate.check_output())
+        let declared = bundle_components
+            .map(bundle_component_declarations)
+            .transpose()?;
+        let candidate = self.inventory().app_update(app, declared.as_deref());
+        Ok(Self::from_inventory(candidate).check_output())
     }
 
     /// Check whether removing the active components for an app is consistent.
     pub fn check_app_removal(&self, app: &str) -> ComponentsCheckOutput {
-        self.without_locations(|location| is_app_location(location, app))
-            .check_output()
+        Self::from_inventory(self.inventory().app_removal(app)).check_output()
     }
 
     /// Check whether replacing the active components for an app with components
@@ -176,13 +147,15 @@ impl InstalledComponents {
         generation: u64,
         component_root: impl Into<PathBuf>,
     ) -> CtrlResult<ComponentsCheckOutput> {
-        let mut candidate = self.without_locations(|location| is_app_location(location, app));
-        candidate.load_root(ComponentLocation::app(
+        let (root, components) = load_root_components(ComponentLocation::app(
             app.to_owned(),
             generation,
             component_root,
         ))?;
-        Ok(candidate.check_output())
+        Ok(
+            Self::from_inventory(self.inventory().app_generation(app, root, components))
+                .check_output(),
+        )
     }
 
     /// Whether changing the active generation of an app adds problems to the installed
@@ -195,27 +168,32 @@ impl InstalledComponents {
         app: &str,
         generation: Option<(u64, PathBuf)>,
     ) -> CtrlResult<bool> {
-        let mut candidate = self.without_locations(|location| is_app_location(location, app));
-        if let Some((generation, component_root)) = generation {
-            candidate.load_root(ComponentLocation::app(
-                app.to_owned(),
-                generation,
-                component_root,
-            ))?;
-        }
-        let existing = normalized_problems(&self.component_set());
-        Ok(normalized_problems(&candidate.component_set())
-            .iter()
-            .any(|problem| !existing.contains(problem)))
+        let generation = generation
+            .map(|(generation, component_root)| {
+                load_root_components(ComponentLocation::app(
+                    app.to_owned(),
+                    generation,
+                    component_root,
+                ))
+            })
+            .transpose()?;
+        Ok(self.inventory().app_change_adds_problems(app, generation))
     }
 
-    fn component_set(&self) -> ComponentSet {
-        ComponentSet::new(
-            self.components
-                .iter()
-                .map(|component| component.component.clone())
-                .collect(),
-        )
+    /// The installed components as an inventory for admission decisions.
+    pub(crate) fn inventory(&self) -> Inventory<ComponentLocation> {
+        Inventory {
+            roots: self.roots.clone(),
+            components: self.components.clone(),
+        }
+    }
+
+    /// Installed components of an inventory, for reporting.
+    pub(crate) fn from_inventory(inventory: Inventory<ComponentLocation>) -> Self {
+        Self {
+            roots: inventory.roots,
+            components: inventory.components,
+        }
     }
 
     fn root_outputs(&self) -> Vec<ComponentRootOutput> {
@@ -228,38 +206,15 @@ impl InstalledComponents {
     fn component_outputs(&self) -> Vec<LoadedComponentOutput> {
         self.components
             .iter()
-            .map(LoadedComponent::output)
+            .map(loaded_component_output)
             .collect()
     }
 
     fn load_root(&mut self, root: ComponentLocation) -> CtrlResult<()> {
-        for path in find_component_files(&root.path)? {
-            let component = read_component_file(&path)?;
-            self.components.push(LoadedComponent {
-                source: root.file_location(path),
-                component,
-            });
-        }
-
+        let (root, components) = load_root_components(root)?;
+        self.components.extend(components);
         self.roots.push(root);
         Ok(())
-    }
-
-    fn load_bundle_components(&mut self, bundle_components: &BundleComponents) -> CtrlResult<()> {
-        let components = bundle_component_declarations(bundle_components)?;
-        self.add_bundle_components(components);
-        Ok(())
-    }
-
-    fn add_bundle_components(&mut self, components: Vec<(String, Component)>) {
-        let root = ComponentLocation::bundle_root();
-        for (path, component) in components {
-            self.components.push(LoadedComponent {
-                source: root.bundle_file_location(&path),
-                component,
-            });
-        }
-        self.roots.push(root);
     }
 
     fn load_active_app_roots(&mut self, manager: &AppManager) -> CtrlResult<()> {
@@ -288,43 +243,6 @@ impl InstalledComponents {
             component: synthetic_host_component(),
         });
         self.roots.push(root);
-    }
-
-    fn without_locations(&self, remove: impl Fn(&ComponentLocation) -> bool) -> Self {
-        Self {
-            roots: self
-                .roots
-                .iter()
-                .filter(|root| !remove(root))
-                .cloned()
-                .collect(),
-            components: self
-                .components
-                .iter()
-                .filter(|component| !remove(&component.source))
-                .cloned()
-                .collect(),
-        }
-    }
-
-    fn without_component_ids<'a>(
-        &self,
-        component_ids: impl IntoIterator<Item = &'a ComponentId>,
-    ) -> Self {
-        let component_ids = component_ids.into_iter().collect::<Vec<_>>();
-        Self {
-            roots: self.roots.clone(),
-            components: self
-                .components
-                .iter()
-                .filter(|component| {
-                    !component_ids
-                        .iter()
-                        .any(|id| component.component.id() == *id)
-                })
-                .cloned()
-                .collect(),
-        }
     }
 
     fn problem_output(&self, problem: &Problem) -> ComponentProblemOutput {
@@ -425,37 +343,64 @@ pub fn validate_bundle_components(bundle_components: &BundleComponents) -> CtrlR
 pub(crate) fn bundle_component_declarations(
     bundle_components: &BundleComponents,
 ) -> CtrlResult<Vec<(String, Component)>> {
-    let mut paths = HashSet::new();
-    let mut files = bundle_components.files.iter().collect::<Vec<_>>();
-    files.sort_by(|left, right| left.path.cmp(&right.path));
+    let files = bundle_components
+        .files
+        .iter()
+        .map(|file| (file.path.as_str(), file.data.raw.as_slice()))
+        .collect::<Vec<_>>();
+    rugix_admission::declared_components(&files).whatever("invalid bundle component metadata")
+}
+
+/// Installed component with the location it was loaded from.
+type LoadedComponent = Entry<ComponentLocation>;
+
+fn loaded_component_output(loaded: &LoadedComponent) -> LoadedComponentOutput {
+    LoadedComponentOutput::new(
+        loaded.source.source_output(),
+        component_output(&loaded.component),
+    )
+}
+
+/// Load the components below `root`.
+fn load_root_components(
+    root: ComponentLocation,
+) -> CtrlResult<(ComponentLocation, Vec<LoadedComponent>)> {
     let mut components = Vec::new();
-    for file in files {
-        validate_bundle_component_path(&file.path)?;
-        if !paths.insert(file.path.as_str()) {
-            bail!("duplicate bundle component file path: {:?}", file.path);
+    for path in find_component_files(&root.path)? {
+        let component = read_component_file(&path)?;
+        components.push(LoadedComponent {
+            source: root.file_location(path),
+            component,
+        });
+    }
+    Ok((root, components))
+}
+
+impl ComponentSource for ComponentLocation {
+    fn origin(&self) -> Origin<'_> {
+        match (&self.kind, &self.app) {
+            (ComponentSourceKindOutput::System, _) => Origin::System,
+            (ComponentSourceKindOutput::App, Some(app)) => Origin::App(app),
+            _ => Origin::Other,
         }
-        components.push((file.path.clone(), read_bundle_component_file(file)?));
     }
-    Ok(components)
-}
 
-#[derive(Debug, Clone)]
-struct LoadedComponent {
-    source: ComponentLocation,
-    component: Component,
-}
+    fn bundle_file(path: &str) -> Self {
+        Self::bundle_root().bundle_file_location(path)
+    }
 
-impl LoadedComponent {
-    fn output(&self) -> LoadedComponentOutput {
-        LoadedComponentOutput::new(
-            self.source.source_output(),
-            component_output(&self.component),
-        )
+    fn bundle_root() -> Self {
+        Self {
+            kind: ComponentSourceKindOutput::Bundle,
+            path: PathBuf::from("components"),
+            app: None,
+            generation: None,
+        }
     }
 }
 
 #[derive(Debug, Clone)]
-struct ComponentLocation {
+pub(crate) struct ComponentLocation {
     kind: ComponentSourceKindOutput,
     path: PathBuf,
     app: Option<String>,
@@ -478,15 +423,6 @@ impl ComponentLocation {
             path: path.into(),
             app: Some(app),
             generation: Some(generation),
-        }
-    }
-
-    fn bundle_root() -> Self {
-        Self {
-            kind: ComponentSourceKindOutput::Bundle,
-            path: PathBuf::from("components"),
-            app: None,
-            generation: None,
         }
     }
 
@@ -537,33 +473,6 @@ impl ComponentLocation {
             .with_app(self.app.clone().map(Into::into))
             .with_generation(self.generation)
     }
-}
-
-/// Problems of a component set, independent of the order in which components were loaded.
-fn normalized_problems(component_set: &ComponentSet) -> Vec<Problem> {
-    let mut problems = component_set.check().problems().to_vec();
-    for problem in &mut problems {
-        if let Problem::DuplicateClaim { components, .. } = problem {
-            components.sort();
-        }
-    }
-    problems
-}
-
-fn is_system_location(location: &ComponentLocation) -> bool {
-    matches!(&location.kind, ComponentSourceKindOutput::System)
-}
-
-fn is_app_location(location: &ComponentLocation, app: &str) -> bool {
-    matches!(&location.kind, ComponentSourceKindOutput::App) && location.app.as_deref() == Some(app)
-}
-
-fn is_touched_app_location(location: &ComponentLocation, touched_apps: &[String]) -> bool {
-    location
-        .app
-        .as_deref()
-        .is_some_and(|app| touched_apps.iter().any(|touched| touched == app))
-        && matches!(&location.kind, ComponentSourceKindOutput::App)
 }
 
 fn synthetic_host_component() -> Component {
@@ -725,29 +634,7 @@ fn read_component_file(path: &Path) -> CtrlResult<Component> {
     let content = fs::read_to_string(path)
         .whatever("unable to read component file")
         .field_debug("path", path)?;
-    parse_component(path, &content)
-}
-
-fn read_bundle_component_file(
-    file: &rugix_bundle::format::BundleComponentFile,
-) -> CtrlResult<Component> {
-    validate_bundle_component_path(&file.path)?;
-    let content = str::from_utf8(&file.data.raw)
-        .whatever("bundle component file is not UTF-8")
-        .field_debug("path", &file.path)?;
-    parse_component(Path::new(&file.path), content).field_debug("path", &file.path)
-}
-
-fn validate_bundle_component_path(path: &str) -> CtrlResult<()> {
-    // A validated path has one spelling, so that distinct paths name distinct files.
-    if rugix_fs::path::ValidatedRelativePath::new(path).is_err() {
-        bail!("invalid bundle component path: {path:?}");
-    }
-    let path = Path::new(path);
-    if !is_component_file(path) {
-        bail!("unsupported bundle component file extension: {path:?}");
-    }
-    Ok(())
+    parse_component(path, &content).whatever("invalid component file")
 }
 
 fn is_component_file(path: &Path) -> bool {
@@ -768,6 +655,23 @@ fn is_regular_file(path: &Path) -> CtrlResult<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Check the components after a system update that declares `bundle_components`.
+    fn check_update(
+        components: &InstalledComponents,
+        scope: Scope,
+        bundle_components: &BundleComponents,
+    ) -> CtrlResult<ComponentsCheckOutput> {
+        let declared = bundle_component_declarations(bundle_components)?;
+        let candidate = match scope {
+            Scope::System => components.inventory().system_update(&declared),
+            Scope::Incremental => components.inventory().incremental_update(&declared),
+            Scope::App(app) => components.inventory().app_update(&app, Some(&declared)),
+        };
+        Ok(InstalledComponents::from_inventory(candidate).check_output())
+    }
+
+    use rugix_admission::Scope;
     use rugix_bundle::format::BundleComponentFile;
 
     #[test]
@@ -1016,15 +920,18 @@ id = "network.tcp.8080"
             }],
         };
 
-        let output = components
-            .check_system_update(&bundle_components([(
+        let output = check_update(
+            &components,
+            Scope::System,
+            &bundle_components([(
                 "os.toml",
                 r#"
 id = "system.os"
 version = "2.0.0"
 "#,
-            )]))
-            .unwrap();
+            )]),
+        )
+        .unwrap();
 
         assert!(output.consistent);
         assert_eq!(output.components.len(), 1);
@@ -1063,15 +970,18 @@ version = "2.0.0"
             ],
         };
 
-        let output = components
-            .check_incremental_update(&bundle_components([(
+        let output = check_update(
+            &components,
+            Scope::Incremental,
+            &bundle_components([(
                 "runtime.toml",
                 r#"
 id = "runtime.container"
 version = "2.0.0"
 "#,
-            )]))
-            .unwrap();
+            )]),
+        )
+        .unwrap();
 
         assert!(output.consistent);
         assert_eq!(
@@ -1120,7 +1030,7 @@ version = "2.0.0"
 
         let output = components
             .check_app_update(
-                &["foo".to_owned()],
+                "foo",
                 Some(&bundle_components([(
                     "app.toml",
                     r#"
@@ -1176,9 +1086,7 @@ version = "2.0.0"
             ],
         };
 
-        let output = components
-            .check_app_update(&["foo".to_owned()], None)
-            .unwrap();
+        let output = components.check_app_update("foo", None).unwrap();
 
         assert!(output.consistent);
         assert_eq!(output.components.len(), 1);

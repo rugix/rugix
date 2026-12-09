@@ -21,7 +21,10 @@ struct DeferredRebootTarget {
 
 /// Schedule a trial boot of the boot group that `bundle` was installed to for the next
 /// boot.
-pub fn set_deferred_reboot_target(boot_group: &str, _bundle: &VerifiedBundle) -> CtrlResult<()> {
+pub fn set_deferred_reboot_target(boot_group: &str, bundle: &VerifiedBundle) -> CtrlResult<()> {
+    if matches!(bundle.scope(), rugix_admission::Scope::App(_)) {
+        reportify::bail!("app bundles do not select boot groups");
+    }
     set_deferred_reboot_target_at(Path::new(DEFERRED_SPARE_REBOOT_FLAG), boot_group)
 }
 

@@ -19,6 +19,25 @@
 //! }
 //! ```
 //!
+//! An authentic bundle provides no payloads before it is admitted:
+//!
+//! ```compile_fail,E0599
+//! use rugix_bundle_core::{AuthenticBundle, OpenedBundle};
+//! fn read(bundle: &AuthenticBundle) {
+//!     let _ = bundle.payload(0, &[]);
+//! }
+//! ```
+//!
+//! An admitted bundle cannot be built from an authentic one by hand:
+//!
+//! ```compile_fail,E0451
+//! use rugix_admission::Scope;
+//! use rugix_bundle_core::{AdmittedBundle, AuthenticBundle};
+//! fn forge(bundle: AuthenticBundle) -> AdmittedBundle {
+//!     AdmittedBundle { bundle, scope: Scope::System }
+//! }
+//! ```
+//!
 //! An inspected bundle is not accepted where an authenticated one is required:
 //!
 //! ```compile_fail,E0308

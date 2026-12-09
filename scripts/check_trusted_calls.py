@@ -29,6 +29,8 @@ BANNED = (
     "rugix_bundle_core::Overrides::trust_header_hash",
     "rugix_bundle_core::Overrides::replace_roots",
     "rugix_bundle_core::Overrides::skip_verification",
+    "rugix_admission::AdmissionPolicy::from_device_configuration",
+    "rugix_admission::AdmissionOverride::skip_compatibility_check",
 )
 
 # Audited conversion points, which may call the banned constructors.

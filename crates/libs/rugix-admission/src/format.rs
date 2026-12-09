@@ -13,14 +13,14 @@ use rugix_component_set::CapabilitySelector;
 use rugix_component_set::Claim;
 use rugix_component_set::Component;
 
-use crate::error::CtrlResult;
+use crate::AdmissionResult;
 use crate::schema::component::CapabilityDeclaration;
 use crate::schema::component::CapabilitySelectorDeclaration;
 use crate::schema::component::ComponentDeclaration;
 
 /// Parse and validate one TOML or JSON component declaration.
 #[tracing::instrument(level = "debug", skip(content))]
-pub(crate) fn parse_component(path: &Path, content: &str) -> CtrlResult<Component> {
+pub fn parse_component(path: &Path, content: &str) -> AdmissionResult<Component> {
     let (component, unknown_fields) = parse_component_with_unknown(path, content)?;
     if !unknown_fields.is_empty() {
         tracing::warn!(
@@ -36,7 +36,7 @@ pub(crate) fn parse_component(path: &Path, content: &str) -> CtrlResult<Componen
 fn parse_component_with_unknown(
     path: &Path,
     content: &str,
-) -> CtrlResult<(Component, Vec<String>)> {
+) -> AdmissionResult<(Component, Vec<String>)> {
     let extension = path
         .extension()
         .and_then(|extension| extension.to_str())
@@ -57,7 +57,7 @@ fn parse_component_with_unknown(
 }
 
 /// Convert a validated format declaration into the compatibility model.
-fn component_from_declaration(declaration: ComponentDeclaration) -> CtrlResult<Component> {
+fn component_from_declaration(declaration: ComponentDeclaration) -> AdmissionResult<Component> {
     let component_id = String::from(declaration.id);
     let mut component = match declaration.version {
         Some(version) => Component::versioned(component_id.clone(), &version)
@@ -89,7 +89,7 @@ fn component_from_declaration(declaration: ComponentDeclaration) -> CtrlResult<C
 }
 
 /// Convert and validate one provided capability.
-fn capability_from_declaration(declaration: CapabilityDeclaration) -> CtrlResult<Capability> {
+fn capability_from_declaration(declaration: CapabilityDeclaration) -> AdmissionResult<Capability> {
     let capability_id = String::from(declaration.id);
     match (declaration.version, declaration.value) {
         (None, None) => Ok(Capability::new(capability_id)),
@@ -107,7 +107,7 @@ fn capability_from_declaration(declaration: CapabilityDeclaration) -> CtrlResult
 /// Convert and validate one requirement or conflict selector.
 fn selector_from_declaration(
     declaration: CapabilitySelectorDeclaration,
-) -> CtrlResult<CapabilitySelector> {
+) -> AdmissionResult<CapabilitySelector> {
     let capability_id = String::from(declaration.id);
     match (declaration.version, declaration.value) {
         (None, None) => Ok(CapabilitySelector::new(capability_id)),

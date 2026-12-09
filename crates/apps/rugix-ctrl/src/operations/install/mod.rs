@@ -7,14 +7,20 @@ use std::io::Write;
 use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
+use rugix_admission::AdmissionPolicy;
+use rugix_admission::Admitted;
+use rugix_admission::Inventory;
+use rugix_admission::Rejected;
+use rugix_admission::Scope;
+use rugix_bundle::reader::AdmittedReader;
 use rugix_bundle::reader::AuthenticReader;
 use rugix_bundle::reader::BundleReader;
 use rugix_bundle::reader::BundleSource;
 use rugix_bundle::reader::PayloadReader;
 use rugix_bundle::reader::PayloadTarget;
 use rugix_bundle::reader::ReaderOptions;
+use rugix_bundle_core::AdmittedBundle;
 use rugix_bundle_core::Authentic;
-use rugix_bundle_core::AuthenticBundle;
 use rugix_bundle_core::Finished;
 use rugix_bundle_core::TrustConfig;
 use rugix_bundle_core::VerifiedBlock;
@@ -25,6 +31,7 @@ use si_crypto_hashes::HashDigest;
 use tracing::info;
 use tracing::warn;
 
+use self::overrides::admission_override;
 use self::overrides::verification_overrides;
 use super::EventSink;
 use super::Operation;
@@ -34,6 +41,7 @@ use crate::bundle::source::BundleInput;
 use crate::bundle::source::BundleSourceResult;
 use crate::bundle::source::InstallSource;
 use crate::bundle::source::with_bundle_source;
+use crate::components::InstalledComponents;
 use crate::error::CtrlResult;
 use crate::schema::apps::AppConfiguration;
 use crate::schema::apps::AppOrigin;
@@ -284,7 +292,8 @@ fn install_bundle(
         kind,
         |bundle_reader| match &target {
             ResolvedInstallTarget::Apps(manager) => {
-                apps::install_payloads(config, manager, bundle_reader, &options, events)?;
+                let policy = context.admission_policy();
+                apps::install_payloads(config, &policy, manager, bundle_reader, &options, events)?;
                 Ok(TargetInstallOutput::Apps)
             }
             ResolvedInstallTarget::System {
@@ -301,6 +310,7 @@ fn install_bundle(
                 let (default_reboot, bundle) = system::install_payloads(
                     &target.system,
                     config,
+                    &context.admission_policy(),
                     bundle_reader,
                     target.boot_group(),
                     &options,
@@ -365,8 +375,11 @@ fn install_bundle(
 fn try_installed_group(
     system: &System,
     boot_group: &BootGroup,
-    _bundle: &VerifiedBundle,
+    bundle: &VerifiedBundle,
 ) -> CtrlResult<()> {
+    if matches!(bundle.scope(), Scope::App(_)) {
+        bail!("app bundles do not select boot groups");
+    }
     info!(
         "instructing boot flow to try booting into {:?}",
         boot_group.name()
@@ -440,7 +453,7 @@ impl<W: Write, F: FnMut(&[u8])> Write for ObservedWriter<W, F> {
 /// Handlers and patch decoders act on their input as it arrives and cannot provide
 /// earlier blocks again. Checking before starting them keeps them from acting on part of
 /// a payload.
-fn require_streamable(payload: &PayloadReader<'_, AuthenticBundle>) -> CtrlResult<()> {
+fn require_streamable(payload: &PayloadReader<'_, AdmittedBundle>) -> CtrlResult<()> {
     if payload.reads_back_blocks() {
         bail!(
             "payload {} repeats deduplicated blocks, which cannot be streamed into a handler \
@@ -501,21 +514,59 @@ fn with_verified_bundle<T>(
     )
 }
 
-fn run_compatibility_check(
+/// Admit an authentic bundle for installation if the components after it are consistent
+/// with the `installed` ones, or if the options skip the check.
+///
+/// The installed components are loaded only if the check runs.
+fn admit_bundle(
+    reader: AuthenticReader,
+    policy: &AdmissionPolicy,
+    installed: impl FnOnce() -> CtrlResult<InstalledComponents>,
     options: &BundleInstallOptions,
     kind: BundleKind,
     events: &mut dyn EventSink<BundleInstallEvent>,
-    check: impl FnOnce(&mut dyn EventSink<BundleInstallEvent>) -> CtrlResult<()>,
-) -> CtrlResult<()> {
-    if options.skip_compatibility_check {
-        report_compatibility_skip(
-            kind.scope(),
-            "explicit --skip-compatibility-check option",
+) -> CtrlResult<AdmittedReader> {
+    let skip = admission_override(options);
+    let installed = match skip {
+        Some(_) => Inventory::default(),
+        None => installed()
+            .whatever("unable to load installed components")?
+            .inventory(),
+    };
+    let admission = reader
+        .admit(policy, &installed, skip.as_ref())
+        .whatever("unable to check component compatibility")?;
+    match admission {
+        Ok((reader, Admitted::Compatible(_))) => Ok(reader),
+        Ok((reader, Admitted::Undeclared)) => {
+            report_compatibility_skip(
+                kind.scope(),
+                "bundle component metadata is absent and not required by policy",
+                events,
+            );
+            Ok(reader)
+        }
+        Ok((reader, Admitted::Skipped)) => {
+            report_compatibility_skip(
+                kind.scope(),
+                "explicit --skip-compatibility-check option",
+                events,
+            );
+            Ok(reader)
+        }
+        Err(Rejected::Undeclared) => bail!(
+            "{} bundle does not declare required component metadata; use --skip-compatibility-check to bypass the configured policy",
+            match kind {
+                BundleKind::App => "app",
+                BundleKind::System => "update",
+            }
+        ),
+        Err(Rejected::Incompatible(candidate)) => require_compatible_components(
+            InstalledComponents::from_inventory(candidate).check_output(),
             events,
-        );
-        return Ok(());
+        )
+        .and_then(|()| bail!("component compatibility check failed")),
     }
-    check(events)
 }
 
 fn enforce_bundle_component_policy(

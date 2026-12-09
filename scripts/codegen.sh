@@ -15,7 +15,6 @@ cp generated/rugix_ctrl.state.StateConfig.schema.json ../../../schemas/rugix-ctr
 cp generated/rugix_ctrl.system.SystemConfig.schema.json ../../../schemas/rugix-ctrl-system.schema.json
 cp generated/rugix_ctrl.config.Config.schema.json ../../../schemas/rugix-ctrl-config.schema.json
 cp generated/rugix_ctrl.daemon.DaemonConfig.schema.json ../../../schemas/rugix-ctrl-daemon.schema.json
-cp generated/rugix_ctrl.component.ComponentDeclaration.schema.json ../../../schemas/rugix-ctrl-component.schema.json
 cp generated/rugix_ctrl.output.SystemInfoOutput.schema.json ../../../schemas/rugix-ctrl-output-info.schema.json
 cp generated/rugix_ctrl.output.ComponentsOutput.schema.json ../../../schemas/rugix-ctrl-output-components.schema.json
 cp generated/rugix_ctrl.output.ComponentsCheckOutput.schema.json ../../../schemas/rugix-ctrl-output-components-check.schema.json
@@ -29,6 +28,15 @@ cp generated/rugix_ctrl.output.StoreInfoOutput.schema.json ../../../schemas/rugi
 cp generated/rugix_ctrl.output.StoreRefOutput.schema.json ../../../schemas/rugix-ctrl-output-store-ref.schema.json
 cp generated/rugix_ctrl.output.StoreVerifyOutput.schema.json ../../../schemas/rugix-ctrl-output-store-verify.schema.json
 cp generated/rugix_ctrl.output.StoreGcOutput.schema.json ../../../schemas/rugix-ctrl-output-store-gc.schema.json
+)
+
+(
+cd crates/libs/rugix-admission
+mkdir -p generated
+rm -rf generated/*
+sidex generate json-schema generated/
+
+cp generated/rugix_admission.component.ComponentDeclaration.schema.json ../../../schemas/rugix-ctrl-component.schema.json
 )
 
 (

@@ -1576,6 +1576,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rugix-admission"
+version = "0.1.0"
+dependencies = [
+ "reportify",
+ "rugix-component-set",
+ "serde",
+ "sidex",
+ "sidex-build-rs",
+ "tracing",
+]
+
+[[package]]
 name = "rugix-boot"
 version = "0.1.0"
 dependencies = [
@@ -1602,6 +1614,7 @@ dependencies = [
  "pem-rfc7468",
  "rcgen",
  "reportify",
+ "rugix-admission",
  "rugix-bundle-core",
  "rugix-chunker",
  "rugix-fs",
@@ -1629,6 +1642,7 @@ dependencies = [
  "pem-rfc7468",
  "rcgen",
  "reportify",
+ "rugix-admission",
  "rugix-chunker",
  "rugix-pki",
  "serde",
@@ -1715,6 +1729,7 @@ dependencies = [
  "libc",
  "nix",
  "reportify",
+ "rugix-admission",
  "rugix-boot",
  "rugix-bundle",
  "rugix-bundle-core",

@@ -28,6 +28,11 @@ impl ExecutionContext<'_> {
         self.device.config()
     }
 
+    /// Admission policy of the loaded Rugix Ctrl configuration.
+    pub(crate) fn admission_policy(&self) -> rugix_admission::AdmissionPolicy {
+        self.device.admission_policy()
+    }
+
     /// Load the trust anchors of the loaded Rugix Ctrl configuration.
     pub(crate) fn trust(&self) -> CtrlResult<TrustConfig> {
         self.device.trust()

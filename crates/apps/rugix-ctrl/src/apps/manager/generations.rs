@@ -115,9 +115,16 @@ impl AppManager {
 
     /// Synchronize a generation tree and only then create its durable completion marker.
     ///
-    /// Requiring the [`VerifiedBundle`] keeps a generation from being marked complete
-    /// unless every payload of the bundle installed into it was verified.
-    pub fn finalize_generation(gen_dir: &Path, _bundle: &VerifiedBundle) -> AppsResult<()> {
+    /// Requiring the [`VerifiedBundle`] of `app` keeps a generation from being marked
+    /// complete unless every payload of the bundle installed into it was verified.
+    pub fn finalize_generation(
+        app: &str,
+        gen_dir: &Path,
+        bundle: &VerifiedBundle,
+    ) -> AppsResult<()> {
+        if bundle.scope() != &rugix_admission::Scope::App(app.to_owned()) {
+            reportify::bail!("bundle did not install app {app:?}");
+        }
         finalize_generation_with(
             || {
                 rugix_fs::durable::sync_tree(gen_dir)

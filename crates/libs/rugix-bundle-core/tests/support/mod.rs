@@ -163,6 +163,21 @@ pub fn trusting(hash: HashDigest) -> Overrides {
     Overrides::none().trust_header_hash(hash)
 }
 
+/// Admit an authentic bundle on a device without installed components, with a policy
+/// that does not require declared components.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tests choose the admission policy"
+)]
+pub fn admitted(bundle: rugix_bundle_core::AuthenticBundle) -> rugix_bundle_core::AdmittedBundle {
+    let policy = rugix_admission::AdmissionPolicy::from_device_configuration(false);
+    let (bundle, _) = bundle
+        .admit(&policy, &rugix_admission::Inventory::<()>::default(), None)
+        .unwrap()
+        .unwrap_or_else(|_| panic!("the bundle is rejected"));
+    bundle
+}
+
 /// Overrides that replace the configured roots with `root_pem`.
 #[expect(
     clippy::disallowed_methods,

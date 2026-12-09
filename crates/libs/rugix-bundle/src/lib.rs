@@ -191,23 +191,36 @@ pub(crate) mod testing {
     use rugix_bundle_core::TrustConfig;
     use si_crypto_hashes::HashDigest;
 
+    use rugix_admission::AdmissionOverride;
+    use rugix_admission::AdmissionPolicy;
+    use rugix_admission::Inventory;
+
     use crate::BundleResult;
-    use crate::reader::AuthenticReader;
+    use crate::reader::AdmittedReader;
     use crate::reader::BundleReader;
 
-    /// Open a bundle whose header must have the trusted hash `hash`.
+    /// Open a bundle whose header must have the trusted hash `hash`, and admit it without
+    /// checking its compatibility.
     #[expect(
         clippy::disallowed_methods,
-        reason = "tests trust the bundles they build"
+        reason = "tests trust and admit the bundles they build"
     )]
     pub(crate) fn open_pinned(
         reader: BundleReader,
         hash: HashDigest,
-    ) -> BundleResult<AuthenticReader> {
-        reader.authenticate(
+    ) -> BundleResult<AdmittedReader> {
+        let reader = reader.authenticate(
             &TrustConfig::empty(),
             &Overrides::none().trust_header_hash(hash),
             &[],
-        )
+        )?;
+        let (reader, _) = reader
+            .admit(
+                &AdmissionPolicy::from_device_configuration(false),
+                &Inventory::<()>::default(),
+                Some(&AdmissionOverride::skip_compatibility_check()),
+            )?
+            .unwrap_or_else(|_| unreachable!("skipped admission never rejects"));
+        Ok(reader)
     }
 }

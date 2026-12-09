@@ -15,14 +15,16 @@ use std::path::PathBuf;
 use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
+use rugix_admission::AdmissionPolicy;
+use rugix_admission::Scope;
 use rugix_bundle::format;
 use rugix_bundle::format::BundleComponents;
 use rugix_bundle::reader::AuthenticReader;
 use rugix_bundle::reader::PayloadReader;
 use rugix_bundle::reader::StoredBlockProvider;
 use rugix_bundle::xdelta::xdelta_decompress;
+use rugix_bundle_core::AdmittedBundle;
 use rugix_bundle_core::Authentic;
-use rugix_bundle_core::AuthenticBundle;
 use rugix_bundle_core::VerifiedPatch;
 use rugix_bundle_core::VerifiedPayload;
 use rugix_fs::path::ValidatedRelativePath;
@@ -39,10 +41,10 @@ use super::BundleInstallEvent;
 use super::BundleInstallOptions;
 use super::BundleKind;
 use super::ObservedWriter;
+use super::admit_bundle;
 use super::enforce_bundle_component_policy;
 use super::require_compatible_components;
 use super::require_streamable;
-use super::run_compatibility_check;
 use crate::apps::files::GenerationFiles;
 use crate::apps::manager::AppManager;
 use crate::error::CtrlResult;
@@ -53,14 +55,13 @@ use crate::schema::config::Config;
 
 pub(crate) fn install_payloads(
     config: &Config,
+    admission_policy: &AdmissionPolicy,
     app_manager: &AppManager,
-    mut bundle_reader: AuthenticReader,
+    bundle_reader: AuthenticReader,
     options: &BundleInstallOptions,
     events: &mut dyn EventSink<BundleInstallEvent>,
 ) -> CtrlResult<()> {
-    let header = bundle_reader
-        .header()
-        .whatever("unable to read bundle header")?;
+    let header = bundle_reader.authentic_header();
     let app_name = validate_app_bundle_header(header)?;
     let bundle_components = header.components.clone();
     if let Some(components) = &bundle_components {
@@ -71,15 +72,17 @@ pub(crate) fn install_payloads(
         .lock_app(&app_name)
         .whatever("unable to lock app")?;
 
-    run_compatibility_check(options, BundleKind::App, events, |events| {
-        check_app_bundle_compatibility(
-            config,
-            app_manager,
-            bundle_components.as_ref(),
-            &app_name,
-            events,
-        )
-    })?;
+    let mut bundle_reader = admit_bundle(
+        bundle_reader,
+        admission_policy,
+        || crate::components::InstalledComponents::load(app_manager),
+        options,
+        BundleKind::App,
+        events,
+    )?;
+    if bundle_reader.bundle().scope() != &Scope::App(app_name.clone()) {
+        bail!("bundle does not install app {app_name:?}");
+    }
 
     let (generation, generation_dir) = app_manager
         .create_generation(&lock)
@@ -185,7 +188,7 @@ pub(crate) fn install_payloads(
             .with_staged(options.skip_app_activation.then_some(true)),
         )
         .whatever("unable to write generation metadata")?;
-    AppManager::finalize_generation(&generation_dir, &verified_bundle)
+    AppManager::finalize_generation(&app_name, &generation_dir, &verified_bundle)
         .whatever("unable to finalize app generation")?;
     if options.skip_app_activation {
         info!(app = %app_name, generation, "installed app generation without activating it");
@@ -239,7 +242,7 @@ fn install_app_file(
     payload_path: &ValidatedRelativePath,
     mode: Option<u32>,
     store: bool,
-    payload: PayloadReader<'_, AuthenticBundle>,
+    payload: PayloadReader<'_, AdmittedBundle>,
 ) -> CtrlResult<VerifiedPayload<Authentic>> {
     ensure_no_symlink_components(generation.dir, payload_path)
         .whatever("app-file path contains a symbolic link")?;
@@ -369,7 +372,7 @@ fn install_app_file(
 fn app_file_block_provider(
     generation: &NewGeneration<'_>,
     payload_path: &ValidatedRelativePath,
-    payload: &PayloadReader<'_, AuthenticBundle>,
+    payload: &PayloadReader<'_, AdmittedBundle>,
 ) -> CtrlResult<BlockProvider> {
     let block_encoding = payload.block_encoding();
     let mut provider = BlockProvider::new(
@@ -478,7 +481,7 @@ fn find_delta_source(
 /// Apply an Xdelta payload to `source`, writing the reconstructed file to `output`, and
 /// return the verified patch.
 fn apply_xdelta<W: Write + Send>(
-    payload: PayloadReader<'_, AuthenticBundle>,
+    payload: PayloadReader<'_, AdmittedBundle>,
     source: &Path,
     output: &mut W,
     block_provider: Option<&dyn StoredBlockProvider>,
@@ -520,9 +523,8 @@ fn check_app_bundle_compatibility(
     }
     let installed = crate::components::InstalledComponents::load(app_manager)
         .whatever("unable to load installed components")?;
-    let touched_apps = [app_name.to_owned()];
     let output = installed
-        .check_app_update(&touched_apps, bundle_components)
+        .check_app_update(app_name, bundle_components)
         .whatever("unable to check app bundle compatibility")?;
     require_compatible_components(output, events)
 }
@@ -799,6 +801,7 @@ mod tests {
             let source = BundleSource::from_seekable(File::open(&bundle).unwrap()).unwrap();
             let mut reader = BundleReader::start(source)
                 .and_then(|reader| crate::trust::open_pinned_for_tests(reader, hash))
+                .map(crate::trust::admitted_for_tests)
                 .unwrap();
             let payload = reader.next_payload().unwrap().unwrap();
             let new_dir = manager.generation_dir("example", 2).unwrap();
@@ -846,6 +849,7 @@ mod tests {
         let source = BundleSource::from_seekable(File::open(&bundle).unwrap()).unwrap();
         let mut reader = BundleReader::start(source)
             .and_then(|reader| crate::trust::open_pinned_for_tests(reader, hash))
+            .map(crate::trust::admitted_for_tests)
             .unwrap();
         let payload = reader.next_payload().unwrap().unwrap();
 

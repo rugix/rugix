@@ -15,6 +15,7 @@ byte-calc.workspace = true
 hex.workspace = true
 pem-rfc7468.workspace = true
 reportify.workspace = true
+rugix-admission.workspace = true
 rugix-chunker.workspace = true
 rugix-pki.workspace = true
 serde.workspace = true

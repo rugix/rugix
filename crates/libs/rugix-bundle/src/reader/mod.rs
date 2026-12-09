@@ -20,6 +20,7 @@
 //! use reportify::ResultExt;
 //! use rugix_bundle::BundleResult;
 //! use rugix_bundle::reader::{BundleReader, BundleSource};
+//! use rugix_admission::{AdmissionPolicy, Inventory};
 //! use rugix_bundle_core::{Overrides, TrustConfig};
 //! # fn main() -> BundleResult<()> {
 //! # let temporary = tempfile::tempdir().whatever("unable to create example directory")?;
@@ -40,8 +41,13 @@
 //!     File::open(bundle_path).whatever("unable to open bundle")?,
 //! )?;
 //! let overrides = Overrides::none().trust_header_hash(expected_hash);
-//! let mut bundle =
+//! let bundle =
 //!     BundleReader::start(source)?.authenticate(&TrustConfig::empty(), &overrides, &[])?;
+//! // Admit the bundle on a device without installed components.
+//! let policy = AdmissionPolicy::from_device_configuration(false);
+//! let Ok((mut bundle, _)) = bundle.admit(&policy, &Inventory::<()>::default(), None)? else {
+//!     panic!("the bundle is incompatible");
+//! };
 //!
 //! let mut payloads = Vec::new();
 //! while let Some(payload) = bundle.next_payload()? {
@@ -155,6 +161,13 @@ use byte_calc::NumBytes;
 use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
+use rugix_admission::AdmissionOverride;
+use rugix_admission::AdmissionPolicy;
+use rugix_admission::Admitted;
+use rugix_admission::ComponentSource;
+use rugix_admission::Inventory;
+use rugix_admission::Rejected;
+use rugix_bundle_core::AdmittedBundle;
 use rugix_bundle_core::AuthenticBundle;
 use rugix_bundle_core::DeltaOutputVerifier;
 use rugix_bundle_core::Finished;
@@ -290,8 +303,15 @@ impl BundleReader {
     }
 }
 
-/// Reader of an authenticated bundle, whose payloads can be installed.
+/// Reader of an authenticated bundle, which must be admitted before its payloads can be
+/// installed.
 pub type AuthenticReader = PayloadsReader<AuthenticBundle>;
+
+/// Reader of an admitted bundle, whose payloads can be installed.
+pub type AdmittedReader = PayloadsReader<AdmittedBundle>;
+
+/// Reader of an admitted bundle with how it was admitted, or why it was rejected.
+pub type ReaderAdmission<S> = Result<(AdmittedReader, Admitted<S>), Rejected<S>>;
 
 /// Reader of a bundle opened for inspection, without authentication.
 pub type InspectionReader = PayloadsReader<InspectedBundle>;
@@ -310,7 +330,7 @@ pub struct PayloadsReader<B> {
     mid_payload: bool,
 }
 
-impl<B: OpenedBundle> PayloadsReader<B> {
+impl<B> PayloadsReader<B> {
     fn new(cursor: Cursor, options: ReaderOptions, bundle: B) -> Self {
         Self {
             cursor,
@@ -337,7 +357,50 @@ impl<B: OpenedBundle> PayloadsReader<B> {
     pub fn bundle(&self) -> &B {
         &self.bundle
     }
+}
 
+impl AuthenticReader {
+    /// The authenticated, decrypted bundle header.
+    pub fn authentic_header(&self) -> &format::BundleHeader {
+        self.bundle.header()
+    }
+
+    /// Decide whether the bundle may be installed, see [`AuthenticBundle::admit`].
+    ///
+    /// Only the reader of an admitted bundle reads payloads for installation.
+    pub fn admit<S: ComponentSource>(
+        self,
+        policy: &AdmissionPolicy,
+        installed: &Inventory<S>,
+        skip: Option<&AdmissionOverride>,
+    ) -> BundleResult<ReaderAdmission<S>> {
+        let Self {
+            cursor,
+            options,
+            bundle,
+            next_payload,
+            finished,
+            mid_payload,
+        } = self;
+        Ok(bundle
+            .admit(policy, installed, skip)?
+            .map(|(bundle, admitted)| {
+                (
+                    PayloadsReader {
+                        cursor,
+                        options,
+                        bundle,
+                        next_payload,
+                        finished,
+                        mid_payload,
+                    },
+                    admitted,
+                )
+            }))
+    }
+}
+
+impl<B: OpenedBundle> PayloadsReader<B> {
     /// Decoded bundle metadata, including the ordered payload index.
     ///
     /// Fails for an inspected encrypted bundle until it is unsealed.

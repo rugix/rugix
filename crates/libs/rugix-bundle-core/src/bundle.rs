@@ -17,6 +17,15 @@ use byte_calc::NumBytes;
 use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
+use rugix_admission::AdmissionOverride;
+use rugix_admission::AdmissionPolicy;
+use rugix_admission::Admitted;
+use rugix_admission::ComponentSource;
+use rugix_admission::Inventory;
+use rugix_admission::Rejected;
+use rugix_admission::Scope;
+use rugix_admission::admit;
+use rugix_admission::declared_components;
 use si_crypto_hashes::HashAlgorithm;
 use si_crypto_hashes::HashDigest;
 use tracing::info;
@@ -39,6 +48,7 @@ use crate::format::BundleEncryption;
 use crate::format::BundleHeader;
 use crate::format::KeyEnvelope;
 use crate::format::KeyEnvelopes;
+use crate::format::PayloadDelivery;
 use crate::format::PayloadEntry;
 use crate::format::PayloadHeader;
 use crate::format::SealedPayloadHeader;
@@ -307,12 +317,118 @@ impl AuthenticBundle {
         self.authentication
     }
 
+    /// What installing the bundle changes, derived from the deliveries of its payloads.
+    ///
+    /// Fails for bundles that mix app and system payloads, install payloads of several
+    /// apps, or contain a payload without exactly one delivery.
+    pub fn scope(&self) -> BundleResult<Scope> {
+        let header = self.header();
+        let mut app = None;
+        let mut system = false;
+        for (index, entry) in header.payload_index.iter().enumerate() {
+            let name = match entry.delivery() {
+                None => bail!("payload {index} must declare exactly one delivery"),
+                Some(PayloadDelivery::Slot(_) | PayloadDelivery::Execute(_)) => {
+                    system = true;
+                    continue;
+                }
+                Some(PayloadDelivery::AppFile(file)) => &file.app,
+                Some(PayloadDelivery::AppArchive(archive)) => &archive.app,
+            };
+            match app {
+                Some(app) if app != name => {
+                    bail!("bundle installs more than one app ({app:?} and {name:?})")
+                }
+                _ => app = Some(name),
+            }
+        }
+        match (app, system) {
+            (Some(_), true) => bail!("bundle mixes app and system payloads"),
+            (Some(app), false) => Ok(Scope::App(app.clone())),
+            (None, _) if header.is_incremental => Ok(Scope::Incremental),
+            (None, _) => Ok(Scope::System),
+        }
+    }
+
+    /// Decide whether the bundle may be installed on a device with the `installed`
+    /// components and the admission `policy`, unless `skip` skips the check.
+    ///
+    /// Only an admitted bundle provides its payloads for installation.
+    pub fn admit<S: ComponentSource>(
+        self,
+        policy: &AdmissionPolicy,
+        installed: &Inventory<S>,
+        skip: Option<&AdmissionOverride>,
+    ) -> BundleResult<AdmissionOutcome<S>> {
+        let scope = self.scope()?;
+        let declared = self
+            .header()
+            .components
+            .as_ref()
+            .map(|components| {
+                let files = components
+                    .files
+                    .iter()
+                    .map(|file| (file.path.as_str(), file.data.raw.as_slice()))
+                    .collect::<Vec<_>>();
+                declared_components(&files)
+            })
+            .transpose()
+            .whatever("invalid bundle component metadata")?;
+        Ok(
+            admit(policy, installed, &scope, declared.as_deref(), skip).map(|admitted| {
+                (
+                    AdmittedBundle {
+                        bundle: self,
+                        scope,
+                    },
+                    admitted,
+                )
+            }),
+        )
+    }
+}
+
+/// Admitted bundle with how it was admitted, or why it was rejected.
+pub type AdmissionOutcome<S> = Result<(AdmittedBundle, Admitted<S>), Rejected<S>>;
+
+/// Authentic bundle whose installation was admitted.
+///
+/// Created only by [`AuthenticBundle::admit`]. Installers read payloads only from
+/// admitted bundles.
+pub struct AdmittedBundle {
+    bundle: AuthenticBundle,
+    scope: Scope,
+}
+
+impl AdmittedBundle {
+    /// The authenticated, decrypted bundle header.
+    pub fn header(&self) -> &BundleHeader {
+        self.bundle.header()
+    }
+
+    /// Hash of the stored header, with the algorithm the bundle declares.
+    pub fn hash(&self) -> HashDigest {
+        self.bundle.hash()
+    }
+
+    /// How the header was accepted.
+    pub fn authentication(&self) -> Authentication {
+        self.bundle.authentication()
+    }
+
+    /// What installing the bundle changes.
+    pub fn scope(&self) -> &Scope {
+        &self.scope
+    }
+
     /// Check that `payloads` are the verified payloads of this bundle, one for each
     /// payload and in order.
     pub fn finish(&self, payloads: &[VerifiedPayload<Authentic>]) -> BundleResult<VerifiedBundle> {
         VerifiedBundle::new(
-            self.opened.id,
+            self.bundle.opened.id,
             self.hash(),
+            self.scope.clone(),
             self.header().payload_index.len(),
             payloads,
         )
@@ -410,7 +526,7 @@ pub trait OpenedBundle: sealed::Sealed {
     fn delta_output(&self, index: usize) -> BundleResult<DeltaOutputVerifier<Self::Trust>>;
 }
 
-impl OpenedBundle for AuthenticBundle {
+impl OpenedBundle for AdmittedBundle {
     type Trust = Authentic;
 
     fn payload_index_header(&self) -> BundleResult<&BundleHeader> {
@@ -422,11 +538,11 @@ impl OpenedBundle for AuthenticBundle {
         index: usize,
         encoded_header: &[u8],
     ) -> BundleResult<PayloadVerifier<Authentic>> {
-        self.opened.payload(index, encoded_header)
+        self.bundle.opened.payload(index, encoded_header)
     }
 
     fn delta_output(&self, index: usize) -> BundleResult<DeltaOutputVerifier<Authentic>> {
-        self.opened.delta_output(index)
+        self.bundle.opened.delta_output(index)
     }
 }
 
@@ -452,7 +568,7 @@ impl OpenedBundle for InspectedBundle {
 
 mod sealed {
     pub trait Sealed {}
-    impl Sealed for super::AuthenticBundle {}
+    impl Sealed for super::AdmittedBundle {}
     impl Sealed for super::InspectedBundle {}
 }
 

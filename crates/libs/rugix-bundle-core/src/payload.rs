@@ -37,6 +37,7 @@ use byte_calc::ByteLen;
 use byte_calc::NumBytes;
 use reportify::ResultExt;
 use reportify::bail;
+use rugix_admission::Scope;
 use si_crypto_hashes::HashAlgorithm;
 use si_crypto_hashes::HashDigest;
 use si_crypto_hashes::Hasher;
@@ -485,12 +486,13 @@ impl<T> VerifiedPayload<T> {
     }
 }
 
-/// Bundle whose payloads were all verified.
+/// Admitted bundle whose payloads were all verified.
 ///
-/// Created only by [`AuthenticBundle::finish`](crate::AuthenticBundle::finish).
+/// Created only by [`AdmittedBundle::finish`](crate::AdmittedBundle::finish).
 #[derive(Debug)]
 pub struct VerifiedBundle {
     hash: HashDigest,
+    scope: Scope,
 }
 
 impl VerifiedBundle {
@@ -499,6 +501,7 @@ impl VerifiedBundle {
     pub(crate) fn new(
         bundle: BundleId,
         hash: HashDigest,
+        scope: Scope,
         count: usize,
         payloads: &[VerifiedPayload<Authentic>],
     ) -> BundleResult<Self> {
@@ -510,11 +513,16 @@ impl VerifiedBundle {
                 bail!("verified payload {index} belongs to another payload");
             }
         }
-        Ok(Self { hash })
+        Ok(Self { hash, scope })
     }
 
     /// Hash of the bundle header.
     pub fn hash(&self) -> HashDigest {
         self.hash
+    }
+
+    /// What installing the bundle changed.
+    pub fn scope(&self) -> &Scope {
+        &self.scope
     }
 }

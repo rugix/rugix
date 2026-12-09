@@ -24,6 +24,7 @@ rugix-bundle.workspace = true
 rugix-bundle-core.workspace = true
 rugix-cli.workspace = true
 rugix-boot.workspace = true
+rugix-admission.workspace = true
 rugix-component-set.workspace = true
 rugix-disk.workspace = true
 rugix-fs.workspace = true

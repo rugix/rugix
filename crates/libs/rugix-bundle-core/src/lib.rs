@@ -62,6 +62,8 @@ pub mod schema;
 pub mod signatures;
 mod trust;
 
+pub use self::bundle::AdmissionOutcome;
+pub use self::bundle::AdmittedBundle;
 pub use self::bundle::AuthenticBundle;
 pub use self::bundle::Authentication;
 pub use self::bundle::InspectedBundle;
