@@ -10,9 +10,10 @@
   such payloads, and `rugix-bundler inspect`, `unpack`, and `extract` reject them.
   `rugix-ctrl bundle inspect` reads only the bundle header and still shows them. The
   `--insecure-allow-missing-block-index` option of `rugix-ctrl update install` and
-  `rugix-ctrl apps install` and its daemon request field are removed. Rugix Bakery
-  and `rugix-bundler apps pack` already set a block encoding for every payload;
-  rebuild other bundles that lack one.
+  `rugix-ctrl apps install` and its daemon request field are removed, so the daemon
+  protocol version is now 3; restart a daemon that was running before the upgrade.
+  Rugix Bakery and `rugix-bundler apps pack` already set a block encoding for every
+  payload; rebuild other bundles that lack one.
 
 ### Encrypted Bundles
 
