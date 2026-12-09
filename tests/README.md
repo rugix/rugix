@@ -102,6 +102,16 @@ only with a configured key that unwraps its content key.
 - Unit tests: `crates/libs/rugix-bundle-core/tests/confidentiality.rs`.
 - Fuzz targets: `key_envelope` and `bundle_reader`.
 
+### Integrity
+
+Rugix Ctrl uses a payload block only once it matches its hash in the authentic
+header.
+
+- System tests: `test_security_integrity.py` refuses a bundle with a modified
+  payload block, over HTTP and from a file.
+- Unit tests: `crates/libs/rugix-bundle-core/tests/integrity.rs`.
+- Fuzz targets: `payload_blocks` and `bundle_reader`.
+
 ### Trust Boundary
 
 Only audited places create the values that widen what a device trusts, see the
