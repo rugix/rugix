@@ -159,3 +159,184 @@ fn incremental_updates_do_not_select_boot_groups() {
         authorized.check_scope(&Scope::App("app".into())).unwrap();
     }
 }
+
+/// What a daemon client may need for an operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Need {
+    SystemReboot,
+    FactoryReset,
+    SystemCommit,
+    AppLifecycle,
+    DangerouslyInsecure,
+}
+
+/// An operation that an authority may permit.
+type Operation = fn(&Authority) -> bool;
+
+/// Install `request` and report whether it is authorized.
+fn install(authority: &Authority, request: InstallRequest<'_>) -> bool {
+    authority.authorize_install(&request).is_ok()
+}
+
+/// Every operation with what a daemon client needs for it.
+fn operations() -> Vec<(&'static str, &'static [Need], Operation)> {
+    vec![
+        ("install", &[], |a| install(a, InstallRequest::default())),
+        ("install without reboot", &[], |a| {
+            install(
+                a,
+                InstallRequest {
+                    reboot: Some(InstallReboot::No),
+                    ..InstallRequest::default()
+                },
+            )
+        }),
+        ("install selecting the boot group", &[], |a| {
+            install(
+                a,
+                InstallRequest {
+                    reboot: Some(InstallReboot::Set),
+                    ..InstallRequest::default()
+                },
+            )
+        }),
+        ("install rebooting", &[Need::SystemReboot], |a| {
+            install(
+                a,
+                InstallRequest {
+                    reboot: Some(InstallReboot::Yes),
+                    ..InstallRequest::default()
+                },
+            )
+        }),
+        ("install with deferred reboot", &[Need::SystemReboot], |a| {
+            install(
+                a,
+                InstallRequest {
+                    reboot: Some(InstallReboot::Deferred),
+                    ..InstallRequest::default()
+                },
+            )
+        }),
+        (
+            "install setting the app configuration",
+            &[Need::AppLifecycle],
+            |a| {
+                install(
+                    a,
+                    InstallRequest {
+                        sets_app_configuration: true,
+                        ..InstallRequest::default()
+                    },
+                )
+            },
+        ),
+        (
+            "install with a trusted hash",
+            &[Need::DangerouslyInsecure],
+            |a| {
+                install(
+                    a,
+                    InstallRequest {
+                        bundle_hash: Some(HashAlgorithm::Sha256.hash(b"header")),
+                        ..InstallRequest::default()
+                    },
+                )
+            },
+        ),
+        (
+            "install with a replacement root",
+            &[Need::DangerouslyInsecure],
+            |a| {
+                install(
+                    a,
+                    InstallRequest {
+                        root_cert: Some(b"root".as_slice()),
+                        ..InstallRequest::default()
+                    },
+                )
+            },
+        ),
+        (
+            "install skipping verification",
+            &[Need::DangerouslyInsecure],
+            |a| {
+                install(
+                    a,
+                    InstallRequest {
+                        skip_verification: true,
+                        ..InstallRequest::default()
+                    },
+                )
+            },
+        ),
+        (
+            "install skipping the compatibility check",
+            &[Need::DangerouslyInsecure],
+            |a| {
+                install(
+                    a,
+                    InstallRequest {
+                        skip_compatibility_check: true,
+                        ..InstallRequest::default()
+                    },
+                )
+            },
+        ),
+        ("app lifecycle", &[Need::AppLifecycle], |a| {
+            a.authorize_app_lifecycle(false).is_ok()
+        }),
+        (
+            "app lifecycle skipping the compatibility check",
+            &[Need::AppLifecycle, Need::DangerouslyInsecure],
+            |a| a.authorize_app_lifecycle(true).is_ok(),
+        ),
+        ("factory reset", &[Need::FactoryReset], |a| {
+            a.grant_factory_reset().is_ok()
+        }),
+        ("system commit", &[Need::SystemCommit], |a| {
+            a.grant_system_commit().is_ok()
+        }),
+        ("system reboot", &[Need::SystemReboot], |a| {
+            a.grant_system_reboot().is_ok()
+        }),
+    ]
+}
+
+/// Verifies, for every operation and every combination of daemon features and
+/// dangerously insecure mode, that a daemon client may perform the operation exactly if
+/// the daemon grants everything it needs, and that root may perform every operation.
+#[test]
+fn every_operation_requires_exactly_its_daemon_features() {
+    let root = Authority::root_operator();
+    for combination in 0u8..32 {
+        let granted = |need: Need| {
+            let bit = match need {
+                Need::SystemReboot => 0,
+                Need::FactoryReset => 1,
+                Need::SystemCommit => 2,
+                Need::AppLifecycle => 3,
+                Need::DangerouslyInsecure => 4,
+            };
+            combination & (1 << bit) != 0
+        };
+        let authority = daemon(
+            granted(Need::DangerouslyInsecure),
+            Features {
+                system_reboot: granted(Need::SystemReboot),
+                factory_reset: granted(Need::FactoryReset),
+                system_commit: granted(Need::SystemCommit),
+                app_lifecycle: granted(Need::AppLifecycle),
+            },
+        );
+        for (name, needs, operation) in operations() {
+            let expected = needs.iter().all(|need| granted(*need));
+            assert_eq!(
+                operation(&authority),
+                expected,
+                "{name} with granted features {combination:05b}"
+            );
+            assert!(operation(&root), "{name} as root");
+        }
+    }
+}
