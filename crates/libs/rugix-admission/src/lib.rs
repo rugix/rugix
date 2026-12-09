@@ -18,9 +18,9 @@
 //!
 //! - [`AdmissionPolicy::from_device_configuration`] in Rugix Ctrl's `src/trust.rs`, which
 //!   loads the policy from `/etc/rugix/ctrl.toml`.
-//! - [`AdmissionOverride::skip_compatibility_check`] in Rugix Ctrl's
-//!   `src/operations/install/overrides.rs`, which converts the compatibility option of
-//!   root or of an admitted daemon request, for installations and app lifecycle changes.
+//! - [`AdmissionOverride::skip_compatibility_check`] in `rugix-authorization`, which
+//!   creates it for installations and app lifecycle changes that the requester may
+//!   override.
 //! - [`Installed::loaded`], [`Locked::loaded`], and [`GenerationComponents::loaded`] in
 //!   Rugix Ctrl's `src/components/installed.rs`, which hands the installed components,
 //!   under the app manager's activation lock where required, and the components of an app

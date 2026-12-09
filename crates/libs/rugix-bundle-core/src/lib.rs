@@ -43,9 +43,8 @@
 //! - [`TrustConfig::from_device_configuration`] in Rugix Ctrl's `src/trust.rs`, which
 //!   loads the trust configuration from `/etc/rugix/ctrl.toml`.
 //! - [`Overrides::trust_header_hash`], [`Overrides::replace_roots`], and
-//!   [`Overrides::skip_verification`] in Rugix Ctrl's
-//!   `src/operations/install/overrides.rs`, which converts the verification options of
-//!   root or of an admitted daemon request.
+//!   [`Overrides::skip_verification`] in `rugix-authorization`, which creates them for
+//!   installations that the requester may override.
 //!
 //! The workspace lints make the ban an error, and `scripts/check_trusted_calls.py`
 //! checks that no other code silences it.

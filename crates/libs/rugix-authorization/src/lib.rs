@@ -17,7 +17,23 @@
 //! - factory resets, system commits, and operator reboots need a [`FactoryReset`],
 //!   [`SystemCommit`], or [`SystemReboot`] permit.
 //!
-//! This crate performs no I/O.
+//! Rugix Ctrl's effects, such as committing, rebooting, selecting a boot group, and
+//! managing apps, take these values or a verified bundle as evidence. This crate
+//! performs no I/O.
+//!
+//! # Trust Boundary
+//!
+//! The authorities come from constructors that the workspace's `clippy.toml` bans
+//! everywhere except in audited places, which are reviewed together with this crate:
+//!
+//! - [`Authority::root_operator`] in Rugix Ctrl's `src/cli/exec.rs`, for root's direct
+//!   invocations, and in `src/init/mod.rs`, for the reboots of init at boot.
+//! - [`DaemonPolicy::from_daemon_configuration`] in Rugix Ctrl's `src/daemon/config.rs`,
+//!   which creates the daemon's authority while it loads `/etc/rugix/daemon.toml`.
+//!
+//! This crate itself calls the banned constructors of the overrides of
+//! `rugix-bundle-core` and `rugix-admission`. The workspace lints make the ban an error,
+//! and `scripts/check_trusted_calls.py` checks that no other code silences it.
 
 #![forbid(unsafe_code)]
 
