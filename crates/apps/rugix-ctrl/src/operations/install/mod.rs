@@ -492,7 +492,6 @@ fn with_verified_bundle<T>(
     install: impl FnOnce(AuthenticReader) -> CtrlResult<T>,
 ) -> CtrlResult<BundleSourceResult<T>> {
     let deadline = context.verification_deadline();
-    let trust = crate::trust::load_device_trust()?;
     with_bundle_source(
         source,
         input,
@@ -500,7 +499,7 @@ fn with_verified_bundle<T>(
         context.cancellation(),
         |source, size_hint, reader_options| {
             let bundle_reader =
-                start_verified_bundle(&trust, source, options, kind, reader_options)?
+                start_verified_bundle(context.trust(), source, options, kind, reader_options)?
                     .with_size_hint(size_hint);
             deadline.settle_verified()?;
             install(bundle_reader)
