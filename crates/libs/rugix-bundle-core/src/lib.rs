@@ -41,13 +41,16 @@
 //! reviewed together with this crate:
 //!
 //! - [`TrustConfig::from_device_configuration`] in Rugix Ctrl's `src/trust.rs`, which
-//!   loads the trust configuration from `/etc/rugix/ctrl.toml`.
+//!   loads the trust configuration from `/etc/rugix/ctrl.toml` and reads the clock for
+//!   the time at which signer certificates must be valid. This crate does not read the
+//!   clock itself.
 //! - [`Overrides::trust_header_hash`], [`Overrides::replace_roots`], and
 //!   [`Overrides::skip_verification`] in `rugix-authorization`, which creates them for
 //!   installations that the requester may override.
 //!
 //! The workspace lints make the ban an error, and `scripts/check_trusted_calls.py`
-//! checks that no other code silences it.
+//! checks that no other code silences it and that this crate and `rugix-pki` do not
+//! read the clock.
 
 use byte_calc::NumBytes;
 use reportify::Report;
