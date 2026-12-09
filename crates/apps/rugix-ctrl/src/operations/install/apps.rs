@@ -223,8 +223,11 @@ pub(crate) fn install_payloads(
     let target = app_manager
         .prepare_configuration(&lock, generation, configuration)
         .whatever("unable to prepare app configuration")?;
+    let activation = authorized
+        .app_activation(&verified_bundle)
+        .ok_or_else(|| whatever!("only app bundles activate apps"))?;
     app_manager
-        .activate_deployment(&lock, target, admitted, authorized.activation())
+        .activate_deployment(&lock, target, admitted, activation)
         .whatever("unable to activate app generation")?;
 
     Ok(())

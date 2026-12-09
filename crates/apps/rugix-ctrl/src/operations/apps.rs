@@ -553,7 +553,7 @@ fn activate_app(
             configuration.map(|configuration| (configuration, lifecycle.configuration_change())),
         )
         .whatever("unable to prepare app configuration")?;
-    let activation = manager.activate_deployment(&lock, target, admitted, lifecycle.transition());
+    let activation = manager.activate_deployment(&lock, target, admitted, lifecycle.activation());
     let state = manager
         .read_state(&app)
         .whatever("unable to read activation result")?;
@@ -597,7 +597,7 @@ fn deactivate_app(
         |report| require_compatible_components(report, events),
     )?;
     manager
-        .deactivate(&lock, admitted, lifecycle.transition())
+        .deactivate(&lock, admitted, lifecycle)
         .whatever("unable to deactivate app")
 }
 
@@ -637,7 +637,7 @@ fn rollback_app(
         |report| require_compatible_components(report, events),
     )?;
     manager
-        .rollback(&lock, admitted, lifecycle.transition())
+        .rollback(&lock, admitted, lifecycle)
         .whatever("unable to rollback app")
 }
 
@@ -668,7 +668,7 @@ fn remove_app(
         })
         .transpose()?;
     manager
-        .remove_app(&lock, admitted, lifecycle.transition())
+        .remove_app(&lock, admitted, lifecycle)
         .whatever("unable to remove app")?;
     // Garbage collection waits for unrelated installations, which must not hold up
     // operations on this app or activations of others.

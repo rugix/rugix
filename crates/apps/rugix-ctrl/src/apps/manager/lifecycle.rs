@@ -3,8 +3,8 @@
 use reportify::ResultExt;
 use rugix_admission::AppChange;
 use rugix_admission::AppChangeAdmitted;
+use rugix_authorization::AppActivation;
 use rugix_authorization::AppLifecycle;
-use rugix_authorization::AppTransition;
 use tracing::error;
 use tracing::info;
 use tracing::warn;
@@ -220,14 +220,17 @@ impl AppManager {
     ///
     /// If rollback also fails, the app enters the `error` state.
     ///
-    /// Requires the admitted change and the requester's `transition` permit.
+    /// Requires the admitted change and the requester's permission to activate the app.
     pub fn activate_deployment(
         &self,
         lock: &AppLock,
         target: AppDeployment,
         admitted: AppChangeAdmitted<'_, ActivationLock>,
-        _transition: AppTransition<'_>,
+        activation: AppActivation<'_>,
     ) -> AppsResult<()> {
+        if !activation.permits(lock.app()) {
+            reportify::bail!("activating app {} is not permitted", lock.app());
+        }
         require_admitted(
             self,
             lock,
@@ -286,12 +289,12 @@ impl AppManager {
     }
 
     /// Deactivate the current generation, whose deactivation was `admitted`, with the
-    /// requester's `transition` permit.
+    /// requester's `lifecycle` permit.
     pub fn deactivate(
         &self,
         lock: &AppLock,
         admitted: AppChangeAdmitted<'_, ActivationLock>,
-        _transition: AppTransition<'_>,
+        _lifecycle: &AppLifecycle,
     ) -> AppsResult<()> {
         require_admitted(self, lock, &admitted, AppChange::Deactivate)?;
         self.deactivate_current(lock)
@@ -736,12 +739,12 @@ impl AppManager {
 
     /// Rollback: deactivate the current generation and activate the complete generation
     /// that was activated most recently before it, which need not have a lower number.
-    /// Requires the admitted change and the requester's `transition` permit.
+    /// Requires the admitted change and the requester's `lifecycle` permit.
     pub fn rollback(
         &self,
         lock: &AppLock,
         admitted: AppChangeAdmitted<'_, ActivationLock>,
-        _transition: AppTransition<'_>,
+        _lifecycle: &AppLifecycle,
     ) -> AppsResult<()> {
         let app_name = lock.app();
         let Some(current) = self.current_deployment(app_name)? else {

@@ -10,9 +10,10 @@
 //!   happens after the update;
 //! - app lifecycle changes need an [`AppLifecycle`], which carries the compatibility
 //!   override the request may use;
-//! - activating, deactivating, rolling back, and removing apps need an [`AppTransition`],
-//!   and setting an app's configuration a [`ConfigurationChange`], which an
-//!   [`AppLifecycle`] or an [`AuthorizedInstall`] creates;
+//! - activating an app generation needs an [`AppActivation`], which an [`AppLifecycle`]
+//!   creates for any app and an [`AuthorizedInstall`] for the app of an installed app
+//!   bundle, and setting an app's configuration a [`ConfigurationChange`], which either
+//!   creates;
 //! - factory resets, system commits, and operator reboots need a [`FactoryReset`],
 //!   [`SystemCommit`], or [`SystemReboot`] permit.
 //!
@@ -312,10 +313,12 @@ impl AuthorizedInstall {
         PostInstall { action, bundle }
     }
 
-    /// Permission to activate the app generation that the installation installs.
-    pub fn activation(&self) -> AppTransition<'_> {
-        AppTransition {
-            _evidence: PhantomData,
+    /// Permission to activate a generation of the app that the installation of `bundle`
+    /// installed, if it is an app bundle.
+    pub fn app_activation<'a>(&'a self, bundle: &'a VerifiedBundle) -> Option<AppActivation<'a>> {
+        match bundle.scope() {
+            Scope::App(app) => Some(AppActivation { app: Some(app) }),
+            Scope::System | Scope::Incremental => None,
         }
     }
 
@@ -349,18 +352,24 @@ impl PostInstall<'_> {
     }
 }
 
-/// Permission to change which generation of an app is active.
+/// Permission to activate a generation of an app.
 ///
 /// ```compile_fail,E0451
-/// fn forge() -> rugix_authorization::AppTransition<'static> {
-///     rugix_authorization::AppTransition {
-///         _evidence: std::marker::PhantomData,
-///     }
+/// fn forge() -> rugix_authorization::AppActivation<'static> {
+///     rugix_authorization::AppActivation { app: None }
 /// }
 /// ```
 #[derive(Debug, Clone, Copy)]
-pub struct AppTransition<'a> {
-    _evidence: PhantomData<&'a ()>,
+pub struct AppActivation<'a> {
+    /// App that may be activated, or `None` for any app.
+    app: Option<&'a str>,
+}
+
+impl AppActivation<'_> {
+    /// Whether the permission covers `app`.
+    pub fn permits(&self, app: &str) -> bool {
+        self.app.is_none_or(|permitted| permitted == app)
+    }
 }
 
 /// Permission to set an app's configuration.
@@ -383,11 +392,9 @@ impl AppLifecycle {
         self.admission_override.as_ref()
     }
 
-    /// Permission to change which generation of an app is active.
-    pub fn transition(&self) -> AppTransition<'_> {
-        AppTransition {
-            _evidence: PhantomData,
-        }
+    /// Permission to activate a generation of any app.
+    pub fn activation(&self) -> AppActivation<'_> {
+        AppActivation { app: None }
     }
 
     /// Permission to set an app's configuration.
