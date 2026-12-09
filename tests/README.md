@@ -151,8 +151,9 @@ group.
   installations of signed bundles that reboot or use an override without the
   reboot feature or dangerously insecure mode. The boot selection, the boot ID,
   the spare partitions, the factory reset and deferred reboot flags, and the
-  update script's marker stay unchanged, and positive controls show that the
-  refused requests would otherwise succeed.
+  update script's marker stay unchanged. As positive controls, the same client
+  commits once the daemon enables the feature and installs the signed bundle
+  without the refused options.
   `test_security_authorization_apps.py` refuses every app lifecycle operation,
   including installations of a signed app bundle with a configuration or an
   override, leaves the installed app's generation, workload, and configuration
