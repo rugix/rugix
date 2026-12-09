@@ -105,13 +105,17 @@ only with a configured key that unwraps its content key.
 ### Integrity
 
 Rugix Ctrl uses a payload block only once it matches its hash in the authentic
-header.
+header, and the output of a delta payload only once it matches its declared
+hash.
 
 - System tests: `test_security_integrity.py` refuses a bundle with a modified
   payload block, over HTTP and from a file, without selecting the spare group,
   and checks that the handler of a payload receives only the verified blocks
-  before a modified one.
-- Unit tests: `crates/libs/rugix-bundle-core/tests/integrity.rs`.
+  before a modified one. `test_security_integrity_delta.py` refuses a static
+  delta whose output does not match its declared hash.
+- Unit tests: `crates/libs/rugix-bundle-core/tests/integrity.rs`, and
+  `delta_app_files_are_installed_only_with_their_declared_output` and
+  `preflight_rejects_delta_execute_payloads` in Rugix Ctrl.
 - Fuzz targets: `payload_blocks` and `bundle_reader`.
 
 ### Trust Boundary
