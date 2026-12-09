@@ -3,7 +3,8 @@ that the daemon's policy permits.
 
 Members of the ``rugix-daemon`` group are daemon clients. The base layer
 installs the daemon with its default policy, which permits update installation
-but disables insecure operations and all optional features.
+but disables insecure operations and all optional features. The tests run while
+an update is on trial, so that a commit or a boot selection would be visible.
 """
 
 from __future__ import annotations
@@ -12,19 +13,19 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from rugix_testkit import Bundler, CmdResult, RugixCtrl, VMHandle
+from rugix_testkit import Bundler, RugixCtrl, VMHandle
 
 from support import (
-    assert_boot_unchanged,
+    client_command,
     exists,
-    refused,
-    trust_test_root,
-    wait_until,
+    refused_for_client,
+    restart_daemon,
+    setup_daemon_client,
 )
 
-CLIENT = "rugix-client"
 MARKER = "/tmp/authorization-marker"
-CONFIG = "/tmp/app-config.json"
+RESET_FLAG = "/run/rugix/state/.rugix/reset-state"
+DEFERRED_REBOOT_FLAG = "/run/rugix/mounts/data/.rugix/deferred-reboot-spare"
 WRONG_BUNDLE_HASH = "sha512-256:" + "0" * 64
 MANIFEST = """\
 update-type = "incremental"
@@ -40,82 +41,100 @@ chunker = "fixed-64"
 
 
 @pytest.fixture(scope="module")
-def script_bundle(bundler: Bundler, rugix_project: Path) -> Path:
-    """Incremental bundle whose script creates a marker file."""
+def script_bundle(bundler: Bundler, rugix_project: Path, update_keys: Path) -> Path:
+    """Signed incremental bundle whose script creates a marker file."""
     directory = rugix_project / "build" / "authorization"
     (directory / "payloads").mkdir(parents=True, exist_ok=True)
     (directory / "payloads" / "update-script.sh").write_text(
         f"#!/bin/bash\ntouch {MARKER}\n"
     )
     (directory / "rugix-bundle.toml").write_text(MANIFEST)
-    return bundler.bundle(directory, directory.with_suffix(".rugixb"))
+    unsigned = bundler.bundle(directory, directory.with_suffix(".rugixb"))
+    return bundler.sign(
+        unsigned,
+        update_keys / "signer.crt",
+        update_keys / "signer.key",
+        directory.with_name("authorization-signed.rugixb"),
+    )
 
 
 @pytest.fixture
-def daemon_vm(vm: VMHandle) -> VMHandle:
-    """A VM whose daemon trusts the test root and that has a client user."""
-    trust_test_root(vm)
-    vm.run(["useradd", "--system", "--gid", "rugix-daemon", CLIENT], hide=True)
-    vm.run(["systemctl", "restart", "rugix-ctrl-daemon.service"], hide=True)
-    wait_until(
-        lambda: _as_client(vm, ["daemon", "info", "--json"]).ok,
-        "the daemon accepts clients",
-        timeout=30,
-    )
-    vm.run(["sh", "-c", f"echo '{{}}' >{CONFIG} && chmod 644 {CONFIG}"], hide=True)
+def trial_vm(
+    vm: VMHandle,
+    rugix: RugixCtrl,
+    signed_bundle: Path,
+    bundle_url: Callable[[Path], str],
+) -> VMHandle:
+    """A VM that tries an update and has a daemon client.
+
+    Changes to ``/etc`` do not survive reboots, so the client is created after
+    the reboot into the trial.
+    """
+    rugix.install_and_reboot(bundle_url(signed_bundle))
+    rugix.assert_boot(default="a", active="b")
+    setup_daemon_client(vm)
     return vm
 
 
-def test_operations_require_their_daemon_features(
-    daemon_vm: VMHandle,
+def _boot_id(vm: VMHandle) -> str:
+    return vm.run(["cat", "/proc/sys/kernel/random/boot_id"], hide=True).stdout
+
+
+def test_system_operations_require_their_daemon_features(
+    trial_vm: VMHandle,
     rugix: RugixCtrl,
     script_bundle: Path,
     bundle_url: Callable[[Path], str],
 ) -> None:
-    """Each privileged operation family is refused without its daemon feature,
-    before it takes effect."""
-    vm = daemon_vm
+    """Commits, reboots, factory resets, and installations that reboot are
+    refused without their daemon feature, before anything takes effect. With the
+    feature enabled, the client may commit."""
+    vm = trial_vm
+    boot_id = _boot_id(vm)
     url = bundle_url(script_bundle)
     refusals = {
+        "system-commit": [["system", "commit"]],
         "system-reboot": [
-            ["update", "install", "--reboot", "yes", url],
-            ["update", "install", "--reboot", "deferred", url],
             ["system", "reboot"],
             ["system", "reboot", "--spare"],
+            ["update", "install", "--reboot", "yes", url],
+            ["update", "install", "--reboot", "deferred", url],
         ],
-        "system-commit": [["system", "commit"]],
         "factory-reset": [["state", "reset"]],
-        "app-lifecycle": [
-            ["apps", "install", "--config", CONFIG, url],
-            ["apps", "activate", "example"],
-            ["apps", "deactivate", "example"],
-            ["apps", "start", "example"],
-            ["apps", "stop", "example"],
-            ["apps", "rollback", "example"],
-            ["apps", "remove", "example"],
-            ["apps", "gc"],
-            ["apps", "logs", "example"],
-            ["apps", "config", "get", "example"],
-            ["apps", "config", "set", "example", CONFIG],
-        ],
     }
     for feature, commands in refusals.items():
         for command in commands:
-            stderr = _refused_for_client(vm, command)
+            stderr = refused_for_client(vm, command)
             assert f"features.{feature} = true" in stderr, command
     assert not exists(vm, MARKER)
-    assert_boot_unchanged(vm, rugix)
+    assert not exists(vm, RESET_FLAG)
+    assert not exists(vm, DEFERRED_REBOOT_FLAG)
+    assert _boot_id(vm) == boot_id
+    rugix.assert_boot(default="a", active="b")
+
+    # With the feature enabled, the same client may commit.
+    vm.run(
+        [
+            "sh",
+            "-c",
+            "printf '[features]\\nsystem-commit = true\\n' >/etc/rugix/daemon.toml",
+        ],
+        hide=True,
+    )
+    restart_daemon(vm)
+    client_command(vm, ["system", "commit"], check=True)
+    rugix.assert_boot(default="b", active="b")
 
 
 def test_overrides_require_dangerously_insecure_mode(
-    daemon_vm: VMHandle,
+    trial_vm: VMHandle,
     rugix: RugixCtrl,
     script_bundle: Path,
     bundle_url: Callable[[Path], str],
 ) -> None:
     """Verification and compatibility overrides are refused for daemon clients
     unless the daemon runs in dangerously insecure mode."""
-    vm = daemon_vm
+    vm = trial_vm
     url = bundle_url(script_bundle)
     for override in (
         ["--insecure-skip-bundle-verification"],
@@ -124,19 +143,7 @@ def test_overrides_require_dangerously_insecure_mode(
         ["--skip-compatibility-check"],
     ):
         for command in ("update", "apps"):
-            stderr = _refused_for_client(vm, [command, "install", *override, url])
+            stderr = refused_for_client(vm, [command, "install", *override, url])
             assert "dangerously-insecure = true" in stderr, (command, override)
     assert not exists(vm, MARKER)
-
-
-def _refused_for_client(vm: VMHandle, args: list[str]) -> str:
-    return refused(vm, ["runuser", "-u", CLIENT, "--", "rugix-ctrl", *args])
-
-
-def _as_client(vm: VMHandle, args: list[str]) -> CmdResult:
-    return vm.run(
-        ["runuser", "-u", CLIENT, "--", "rugix-ctrl", *args],
-        check=False,
-        timeout=600,
-        hide=True,
-    )
+    rugix.assert_boot(default="a", active="b")

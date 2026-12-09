@@ -9,7 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from rugix_testkit import Bundler, RugixCtrl, VMHandle
+from rugix_testkit import Bundler, CmdResult, RugixCtrl, VMHandle
 
 BASE_PAGE = "Rugix test system: base"
 """Marker on the web page of `customized-amd64`."""
@@ -145,3 +145,40 @@ def install_app(vm: VMHandle, url: str) -> None:
         timeout=600,
         hide=True,
     )
+
+
+DAEMON_CLIENT = "rugix-client"
+"""User that the daemon client helpers run Rugix Ctrl as."""
+
+
+def setup_daemon_client(vm: VMHandle, *, trust_root: bool = True) -> None:
+    """Create a daemon client user and, unless disabled, trust the test root."""
+    if trust_root:
+        trust_test_root(vm)
+    vm.run(["useradd", "--system", "--gid", "rugix-daemon", DAEMON_CLIENT], hide=True)
+    restart_daemon(vm)
+
+
+def restart_daemon(vm: VMHandle) -> None:
+    """Restart the daemon, so that it loads its configuration, and wait for it."""
+    vm.run(["systemctl", "restart", "rugix-ctrl-daemon.service"], hide=True)
+    wait_until(
+        lambda: client_command(vm, ["daemon", "info"]).ok,
+        "the daemon accepts clients",
+        timeout=30,
+    )
+
+
+def client_command(vm: VMHandle, args: list[str], *, check: bool = False) -> CmdResult:
+    """Run Rugix Ctrl as the daemon client."""
+    return vm.run(
+        ["runuser", "-u", DAEMON_CLIENT, "--", "rugix-ctrl", *args],
+        check=check,
+        timeout=600,
+        hide=True,
+    )
+
+
+def refused_for_client(vm: VMHandle, args: list[str]) -> str:
+    """Run Rugix Ctrl as the daemon client, which must fail, and return the error."""
+    return refused(vm, ["runuser", "-u", DAEMON_CLIENT, "--", "rugix-ctrl", *args])
