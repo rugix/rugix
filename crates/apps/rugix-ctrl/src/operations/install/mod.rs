@@ -375,11 +375,15 @@ fn install_bundle(
                     stats.total_bytes(),
                 );
             }
-            let post_install = authorized.post_install(&bundle);
+            let post_install = authorized
+                .post_install(&bundle)
+                .whatever("unable to complete the installation")?;
             match post_install.action() {
                 InstallReboot::Yes => {
-                    let boot_group = require_update_target(boot_group, "reboot")?;
-                    try_installed_group(system, boot_group, &post_install)?;
+                    if post_install.selects_boot_group() {
+                        let boot_group = require_update_target(boot_group, "reboot")?;
+                        try_installed_group(system, boot_group, &post_install)?;
+                    }
                     info!("rebooting");
                     system.reboot(
                         RebootReason::installed(&post_install)

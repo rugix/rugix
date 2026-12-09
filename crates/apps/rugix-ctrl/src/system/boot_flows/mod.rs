@@ -67,10 +67,12 @@ impl<'a> BootSelection<'a> {
         if matches!(post_install.bundle().scope(), Scope::App(_)) {
             bail!("app bundles do not select boot groups");
         }
-        if !matches!(
-            post_install.action(),
-            InstallReboot::Yes | InstallReboot::Set
-        ) {
+        if !post_install.selects_boot_group()
+            || !matches!(
+                post_install.action(),
+                InstallReboot::Yes | InstallReboot::Set
+            )
+        {
             bail!("the installation does not select its boot group");
         }
         Ok(Self {
@@ -508,7 +510,7 @@ mod tests {
                     ..InstallRequest::default()
                 })
                 .unwrap();
-            let post_install = authorized.post_install(&bundle);
+            let post_install = authorized.post_install(&bundle).unwrap();
             assert_eq!(
                 super::BootSelection::installed(&post_install).is_ok(),
                 selects
@@ -524,6 +526,46 @@ mod tests {
                         .is_err()
                 );
             }
+        }
+    }
+
+    /// Verifies that an incremental update never selects a boot group: it reboots into
+    /// the active one if requested and refuses a requested boot group selection.
+    #[test]
+    fn incremental_updates_do_not_select_boot_groups() {
+        use rugix_authorization::InstallReboot;
+        use rugix_authorization::InstallRequest;
+
+        let bundle = crate::trust::verified_incremental_bundle_for_tests();
+        let root = crate::trust::root_operator_for_tests();
+        for (reboot, reboots) in [
+            (None, Some(false)),
+            (Some(InstallReboot::No), Some(false)),
+            (Some(InstallReboot::Yes), Some(true)),
+            (Some(InstallReboot::Set), None),
+            (Some(InstallReboot::Deferred), None),
+        ] {
+            let authorized = root
+                .authorize_install(&InstallRequest {
+                    reboot,
+                    ..InstallRequest::default()
+                })
+                .unwrap();
+            let Some(reboots) = reboots else {
+                assert!(authorized.post_install(&bundle).is_err());
+                continue;
+            };
+            let post_install = authorized.post_install(&bundle).unwrap();
+            assert!(!post_install.selects_boot_group());
+            assert!(super::BootSelection::installed(&post_install).is_err());
+            assert_eq!(
+                super::RebootReason::installed(&post_install).is_ok(),
+                reboots
+            );
+            assert!(
+                crate::system::deferred_reboot::set_deferred_reboot_target("b", &post_install)
+                    .is_err()
+            );
         }
     }
 }

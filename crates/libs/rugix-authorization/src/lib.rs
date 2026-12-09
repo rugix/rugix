@@ -298,17 +298,32 @@ impl AuthorizedInstall {
         self.admission_override.as_ref()
     }
 
+    /// Check that the installation can do what it requests after an update of `scope`.
+    ///
+    /// Fails for an incremental update that requests a boot group selection, either
+    /// immediately or deferred. Checking before the update is installed leaves the
+    /// system unchanged.
+    pub fn check_scope(&self, scope: &Scope) -> AuthorizationResult<()> {
+        post_install_action(self.reboot, scope).map(|_| ())
+    }
+
     /// What the installation does after it installed `bundle`.
     ///
-    /// That is the requested action or, by default, a reboot after a full system update
-    /// and nothing after other updates. App bundles never change the boot selection.
-    pub fn post_install<'a>(&'a self, bundle: &'a VerifiedBundle) -> PostInstall<'a> {
-        let action = match bundle.scope() {
-            Scope::App(_) => InstallReboot::No,
-            Scope::System => self.reboot.unwrap_or(InstallReboot::Yes),
-            Scope::Incremental => self.reboot.unwrap_or(InstallReboot::No),
-        };
-        PostInstall { action, bundle }
+    /// That is the requested action or, by default, a reboot into the installed boot
+    /// group after a full system update and nothing after other updates. An incremental
+    /// update changes the running system and never selects a boot group: an explicit
+    /// reboot restarts the active boot group, and a requested boot group selection
+    /// fails. App bundles never change the boot selection.
+    pub fn post_install<'a>(
+        &'a self,
+        bundle: &'a VerifiedBundle,
+    ) -> AuthorizationResult<PostInstall<'a>> {
+        let (action, selects_boot_group) = post_install_action(self.reboot, bundle.scope())?;
+        Ok(PostInstall {
+            action,
+            selects_boot_group,
+            bundle,
+        })
     }
 
     /// Permission to activate a generation of the app that the installation of `bundle`
@@ -335,6 +350,24 @@ impl AuthorizedInstall {
     }
 }
 
+/// Action after an update of `scope` for the `requested` one, and whether it selects the
+/// installed boot group.
+fn post_install_action(
+    requested: Option<InstallReboot>,
+    scope: &Scope,
+) -> AuthorizationResult<(InstallReboot, bool)> {
+    match scope {
+        Scope::App(_) => Ok((InstallReboot::No, false)),
+        Scope::System => Ok((requested.unwrap_or(InstallReboot::Yes), true)),
+        Scope::Incremental => match requested.unwrap_or(InstallReboot::No) {
+            action @ (InstallReboot::No | InstallReboot::Yes) => Ok((action, false)),
+            InstallReboot::Set | InstallReboot::Deferred => bail!(
+                "incremental updates do not select a boot group; reboot with `yes` or not at all with `no`"
+            ),
+        },
+    }
+}
+
 /// What an authorized installation does after installing a bundle.
 ///
 /// Created only by [`AuthorizedInstall::post_install`], so that effects after an
@@ -342,13 +375,22 @@ impl AuthorizedInstall {
 #[derive(Debug, Clone, Copy)]
 pub struct PostInstall<'a> {
     action: InstallReboot,
+    selects_boot_group: bool,
     bundle: &'a VerifiedBundle,
 }
 
 impl PostInstall<'_> {
     /// Action after the installation.
+    ///
+    /// Without [`selects_boot_group`](Self::selects_boot_group), `Yes` reboots into the
+    /// active boot group.
     pub fn action(&self) -> InstallReboot {
         self.action
+    }
+
+    /// Whether the action selects the installed boot group.
+    pub fn selects_boot_group(&self) -> bool {
+        self.selects_boot_group
     }
 
     /// The installed bundle.

@@ -6,6 +6,7 @@
     reason = "tests create the authorities they check"
 )]
 
+use rugix_admission::Scope;
 use rugix_authorization::Authority;
 use rugix_authorization::DaemonPolicy;
 use rugix_authorization::Features;
@@ -130,4 +131,31 @@ fn daemon_operations_require_their_features() {
     all.authorize_app_lifecycle(false).unwrap();
     all.authorize_install(&rebooting).unwrap();
     all.authorize_install(&configuring).unwrap();
+}
+
+/// Verifies that incremental updates never select a boot group, while full system updates
+/// may, and that app updates ignore the requested action.
+#[test]
+fn incremental_updates_do_not_select_boot_groups() {
+    let root = Authority::root_operator();
+    for (reboot, incremental) in [
+        (None, true),
+        (Some(InstallReboot::No), true),
+        (Some(InstallReboot::Yes), true),
+        (Some(InstallReboot::Set), false),
+        (Some(InstallReboot::Deferred), false),
+    ] {
+        let authorized = root
+            .authorize_install(&InstallRequest {
+                reboot,
+                ..InstallRequest::default()
+            })
+            .unwrap();
+        assert_eq!(
+            authorized.check_scope(&Scope::Incremental).is_ok(),
+            incremental
+        );
+        authorized.check_scope(&Scope::System).unwrap();
+        authorized.check_scope(&Scope::App("app".into())).unwrap();
+    }
 }

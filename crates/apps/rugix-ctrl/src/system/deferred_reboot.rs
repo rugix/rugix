@@ -32,7 +32,7 @@ pub fn set_deferred_reboot_target(
     ) {
         reportify::bail!("app bundles do not select boot groups");
     }
-    if post_install.action() != InstallReboot::Deferred {
+    if !post_install.selects_boot_group() || post_install.action() != InstallReboot::Deferred {
         reportify::bail!("the installation does not defer a reboot");
     }
     set_deferred_reboot_target_at(Path::new(DEFERRED_SPARE_REBOOT_FLAG), boot_group)

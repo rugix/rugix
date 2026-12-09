@@ -72,6 +72,9 @@ pub(crate) fn install_payloads(
     if matches!(scope, Scope::App(_)) {
         bail!("app bundles cannot be installed as a system update");
     }
+    authorized
+        .check_scope(&scope)
+        .whatever("unable to install the update")?;
     let mut bundle_reader = admit_bundle(
         bundle_reader,
         admission_policy,
@@ -888,7 +891,7 @@ mod tests {
             true,
             &mut IgnoreEvents,
         )
-        .map(|bundle| authorized.post_install(&bundle).action())
+        .map(|bundle| authorized.post_install(&bundle).unwrap().action())
     }
 
     /// Verifies that a system update without component metadata is admitted without

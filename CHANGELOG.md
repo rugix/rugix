@@ -22,6 +22,14 @@
   to the update handler or extracted it as an archive, instead of the content the patch
   produces.
 
+### Incremental Updates
+
+- This is a breaking change: an incremental update never selects a boot group.
+  `rugix-ctrl update install --reboot yes` restarts the active boot group after an
+  incremental update, and `--reboot set` and `--reboot deferred` fail before the update
+  is installed. Previously, all three scheduled a trial boot of the spare boot group,
+  which an incremental update does not change.
+
 ### Encrypted Bundles
 
 - Bundles can be encrypted, so that their payloads stay confidential wherever the bundle
