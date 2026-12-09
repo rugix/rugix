@@ -160,6 +160,8 @@ impl<T: Trust> PayloadVerifier<T> {
     }
 
     /// The block accepted last, if any.
+    ///
+    /// Lets the plumbing hand the block to its target after a push it retried.
     pub fn last_block(&self) -> Option<VerifiedBlock<'_, T>> {
         let block = self.next_block.checked_sub(1)?;
         let hash_size = self.encoding.hash_algorithm.hash_size();
@@ -293,8 +295,10 @@ impl<'block, T> VerifiedBlock<'block, T> {
         self.data
     }
 
-    /// Compressed bytes of the block as stored in the bundle, which decode to
-    /// [`VerifiedBlock::data`].
+    /// Compressed bytes of the block, which decode to [`VerifiedBlock::data`].
+    ///
+    /// These are the bytes stored in the bundle, after decryption if the bundle is
+    /// encrypted.
     ///
     /// Absent for uncompressed payloads and for blocks pushed decoded.
     pub fn compressed(&self) -> Option<(CompressionFormat, &'block [u8])> {

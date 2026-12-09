@@ -740,24 +740,17 @@ impl Drop for CustomTarget {
     }
 }
 
-impl CustomTarget {
-    /// Write verified payload bytes to the handler's input.
-    fn write_verified(&mut self, bytes: &[u8]) -> rugix_bundle::BundleResult<()> {
-        self.child
-            .stdin
-            .as_mut()
-            .ok_or_else(|| whatever!("custom update handler stdin is already closed"))?
-            .write_all(bytes)
-            .whatever("unable to write payload to custom handler")
-    }
-}
-
 impl PayloadTarget<Authentic> for CustomTarget {
     fn write_block(
         &mut self,
         block: &VerifiedBlock<'_, Authentic>,
     ) -> rugix_bundle::BundleResult<()> {
-        self.write_verified(block.data())
+        self.child
+            .stdin
+            .as_mut()
+            .ok_or_else(|| whatever!("custom update handler stdin is already closed"))?
+            .write_all(block.data())
+            .whatever("unable to write payload to custom handler")
     }
 
     fn finalize(mut self) -> rugix_bundle::BundleResult<()> {
@@ -796,14 +789,24 @@ mod tests {
         let script = format!("cat > /dev/null && touch {}", marker.display());
         let mut target =
             super::CustomTarget::new(["/bin/sh", "-c", script.as_str()].into_iter()).unwrap();
-        target.write_verified(b"partial payload").unwrap();
+        let input = |target: &mut super::CustomTarget, bytes: &[u8]| {
+            use std::io::Write;
+            target
+                .child
+                .stdin
+                .as_mut()
+                .unwrap()
+                .write_all(bytes)
+                .unwrap();
+        };
+        input(&mut target, b"partial payload");
         drop(target);
         std::thread::sleep(std::time::Duration::from_millis(100));
         assert!(!marker.exists());
 
         let mut target =
             super::CustomTarget::new(["/bin/sh", "-c", script.as_str()].into_iter()).unwrap();
-        target.write_verified(b"complete payload").unwrap();
+        input(&mut target, b"complete payload");
         PayloadTarget::<Authentic>::finalize(target).unwrap();
         assert!(marker.exists());
     }
