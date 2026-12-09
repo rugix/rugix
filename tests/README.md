@@ -108,7 +108,9 @@ Rugix Ctrl uses a payload block only once it matches its hash in the authentic
 header.
 
 - System tests: `test_security_integrity.py` refuses a bundle with a modified
-  payload block, over HTTP and from a file.
+  payload block, over HTTP and from a file, without selecting the spare group,
+  and checks that the handler of a payload receives only the verified blocks
+  before a modified one.
 - Unit tests: `crates/libs/rugix-bundle-core/tests/integrity.rs`.
 - Fuzz targets: `payload_blocks` and `bundle_reader`.
 
