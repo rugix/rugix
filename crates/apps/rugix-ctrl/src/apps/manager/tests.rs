@@ -51,21 +51,21 @@ fn activate(manager: &AppManager, lock: &AppLock, generation: u64) -> super::App
     let mut activation = manager.lock_activation(lock)?;
     let admitted =
         app_change_for_tests(&mut activation, lock.app(), AppChange::Activate(generation));
-    manager.activate_deployment(lock, target, admitted)
+    manager.activate_deployment(lock, target, admitted, lifecycle_for_tests().transition())
 }
 
 /// Deactivate the app of `lock` with an admitted change.
 fn deactivate(manager: &AppManager, lock: &AppLock) -> super::AppsResult<()> {
     let mut activation = manager.lock_activation(lock)?;
     let admitted = app_change_for_tests(&mut activation, lock.app(), AppChange::Deactivate);
-    manager.deactivate(lock, admitted)
+    manager.deactivate(lock, admitted, lifecycle_for_tests().transition())
 }
 
 /// Remove the app of `lock` with an admitted deactivation.
 fn remove(manager: &AppManager, lock: &AppLock) -> super::AppsResult<()> {
     let mut activation = manager.lock_activation(lock)?;
     let admitted = app_change_for_tests(&mut activation, lock.app(), AppChange::Deactivate);
-    manager.remove_app(lock, Some(admitted))
+    manager.remove_app(lock, Some(admitted), lifecycle_for_tests().transition())
 }
 
 /// Roll the app of `lock` back with an admitted activation.
@@ -74,7 +74,7 @@ fn rollback(manager: &AppManager, lock: &AppLock) -> super::AppsResult<()> {
     let mut activation = manager.lock_activation(lock)?;
     let admitted =
         app_change_for_tests(&mut activation, lock.app(), AppChange::Activate(generation));
-    manager.rollback(lock, admitted)
+    manager.rollback(lock, admitted, lifecycle_for_tests().transition())
 }
 
 /// Declare a configuration schema for an existing generation.
@@ -738,13 +738,17 @@ fn activating_a_generation_with_a_stricter_schema_requires_a_matching_document()
     let migrated =
         crate::apps::configuration::parse(r#"{"endpoint":"mqtts://example.com"}"#).unwrap();
     let target = manager
-        .prepare_configuration(&lock, 2, Some(&migrated))
+        .prepare_configuration(
+            &lock,
+            2,
+            Some((&migrated, lifecycle_for_tests().configuration_change())),
+        )
         .unwrap();
     assert_eq!(target, AppDeployment::new(2, Some(2)));
     let mut activation = manager.lock_activation(&lock).unwrap();
     let admitted = app_change_for_tests(&mut activation, "example", AppChange::Activate(2));
     manager
-        .activate_deployment(&lock, target, admitted)
+        .activate_deployment(&lock, target, admitted, lifecycle_for_tests().transition())
         .unwrap();
     drop(activation);
 
@@ -1595,13 +1599,17 @@ fn mismatched_app_change_proofs_are_refused() {
         let admitted = app_change_for_tests(&mut activation, app, change);
         assert!(
             manager
-                .activate_deployment(&lock, target, admitted)
+                .activate_deployment(&lock, target, admitted, lifecycle_for_tests().transition())
                 .is_err()
         );
     }
     let mut activation = manager.lock_activation(&lock).unwrap();
     let admitted = app_change_for_tests(&mut activation, "example", AppChange::Activate(2));
-    assert!(manager.deactivate(&lock, admitted).is_err());
+    assert!(
+        manager
+            .deactivate(&lock, admitted, lifecycle_for_tests().transition())
+            .is_err()
+    );
     drop(activation);
     assert_eq!(state(), before);
 }
@@ -1620,7 +1628,12 @@ fn app_change_proofs_are_bound_to_their_app_manager() {
     let admitted = app_change_for_tests(&mut activation, "example", AppChange::Activate(1));
     assert!(
         second
-            .activate_deployment(&second_lock, target, admitted)
+            .activate_deployment(
+                &second_lock,
+                target,
+                admitted,
+                lifecycle_for_tests().transition()
+            )
             .is_err()
     );
     assert!(matches!(

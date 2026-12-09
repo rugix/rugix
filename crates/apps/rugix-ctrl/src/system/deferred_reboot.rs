@@ -4,7 +4,8 @@ use std::fs;
 use std::path::Path;
 
 use reportify::ResultExt;
-use rugix_bundle_core::VerifiedBundle;
+use rugix_authorization::InstallReboot;
+use rugix_authorization::PostInstall;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -19,11 +20,20 @@ struct DeferredRebootTarget {
     boot_group: String,
 }
 
-/// Schedule a trial boot of the boot group that `bundle` was installed to for the next
-/// boot.
-pub fn set_deferred_reboot_target(boot_group: &str, bundle: &VerifiedBundle) -> CtrlResult<()> {
-    if matches!(bundle.scope(), rugix_admission::Scope::App(_)) {
+/// Schedule a trial boot, at the next boot, of the boot group that an installation with
+/// a deferred reboot as its authorized `post_install` action installed to.
+pub fn set_deferred_reboot_target(
+    boot_group: &str,
+    post_install: &PostInstall<'_>,
+) -> CtrlResult<()> {
+    if matches!(
+        post_install.bundle().scope(),
+        rugix_admission::Scope::App(_)
+    ) {
         reportify::bail!("app bundles do not select boot groups");
+    }
+    if post_install.action() != InstallReboot::Deferred {
+        reportify::bail!("the installation does not defer a reboot");
     }
     set_deferred_reboot_target_at(Path::new(DEFERRED_SPARE_REBOOT_FLAG), boot_group)
 }

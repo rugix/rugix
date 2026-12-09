@@ -10,6 +10,8 @@ use reportify::ResultExt;
 use reportify::bail;
 use rugix_admission::Scope;
 use rugix_authorization::FactoryReset;
+use rugix_authorization::InstallReboot;
+use rugix_authorization::PostInstall;
 use rugix_authorization::SystemCommit;
 use rugix_authorization::SystemReboot;
 use rugix_bundle_core::VerifiedBundle;
@@ -56,12 +58,20 @@ pub struct BootSelection<'a> {
 }
 
 impl<'a> BootSelection<'a> {
-    /// The group was installed from `bundle`.
+    /// The group was installed by an update whose authorized `post_install` action
+    /// selects it.
     ///
-    /// Fails for app bundles, which do not install boot groups.
-    pub fn installed(bundle: &'a VerifiedBundle) -> BootFlowResult<Self> {
-        if matches!(bundle.scope(), Scope::App(_)) {
+    /// Fails for app bundles, which do not install boot groups, and unless the action
+    /// selects the group now.
+    pub fn installed(post_install: &'a PostInstall<'_>) -> BootFlowResult<Self> {
+        if matches!(post_install.bundle().scope(), Scope::App(_)) {
             bail!("app bundles do not select boot groups");
+        }
+        if !matches!(
+            post_install.action(),
+            InstallReboot::Yes | InstallReboot::Set
+        ) {
+            bail!("the installation does not select its boot group");
         }
         Ok(Self {
             _evidence: PhantomData,
@@ -88,7 +98,7 @@ impl<'a> BootSelection<'a> {
 /// Why the system may reboot.
 ///
 /// Its constructors take the evidence: an operator's permit, a factory reset permit, or
-/// a system or incremental bundle that was installed.
+/// an installation whose authorized action is a reboot.
 #[derive(Debug, Clone, Copy)]
 pub struct RebootReason<'a> {
     _evidence: PhantomData<&'a ()>,
@@ -109,12 +119,17 @@ impl<'a> RebootReason<'a> {
         }
     }
 
-    /// The system reboots into the update installed from `bundle`.
+    /// The system reboots after an update whose authorized `post_install` action is a
+    /// reboot.
     ///
-    /// Fails for app bundles, which do not change the system.
-    pub fn installed(bundle: &'a VerifiedBundle) -> BootFlowResult<Self> {
-        if matches!(bundle.scope(), Scope::App(_)) {
+    /// Fails for app bundles, which do not change the system, and unless the action
+    /// reboots.
+    pub fn installed(post_install: &'a PostInstall<'_>) -> BootFlowResult<Self> {
+        if matches!(post_install.bundle().scope(), Scope::App(_)) {
             bail!("app bundles do not reboot the system");
+        }
+        if post_install.action() != InstallReboot::Yes {
+            bail!("the installation does not reboot");
         }
         Ok(Self {
             _evidence: PhantomData,
@@ -469,5 +484,46 @@ mod tests {
         );
         assert_eq!(partition_root(&table, 5).unwrap(), "PARTUUID=1234abcd-05");
         assert_eq!(partition_root(&table, 10).unwrap(), "PARTUUID=1234abcd-0a");
+    }
+
+    /// Verifies that an installation selects or reboots into its boot group only as its
+    /// authorized action says.
+    #[test]
+    fn installation_evidence_follows_the_authorized_action() {
+        use rugix_authorization::InstallReboot;
+        use rugix_authorization::InstallRequest;
+
+        let bundle = crate::trust::verified_bundle_for_tests();
+        let root = crate::trust::root_operator_for_tests();
+        for (reboot, selects, reboots, defers) in [
+            (None, true, true, false),
+            (Some(InstallReboot::No), false, false, false),
+            (Some(InstallReboot::Set), true, false, false),
+            (Some(InstallReboot::Yes), true, true, false),
+            (Some(InstallReboot::Deferred), false, false, true),
+        ] {
+            let authorized = root
+                .authorize_install(&InstallRequest {
+                    reboot,
+                    ..InstallRequest::default()
+                })
+                .unwrap();
+            let post_install = authorized.post_install(&bundle);
+            assert_eq!(
+                super::BootSelection::installed(&post_install).is_ok(),
+                selects
+            );
+            assert_eq!(
+                super::RebootReason::installed(&post_install).is_ok(),
+                reboots
+            );
+            if !defers {
+                // Refused before the marker is written.
+                assert!(
+                    crate::system::deferred_reboot::set_deferred_reboot_target("b", &post_install)
+                        .is_err()
+                );
+            }
+        }
     }
 }

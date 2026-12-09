@@ -15,6 +15,7 @@ use rugix_admission::Rejected;
 use rugix_authorization::AuthorizedInstall;
 use rugix_authorization::InstallReboot;
 use rugix_authorization::InstallRequest;
+use rugix_authorization::PostInstall;
 use rugix_bundle::reader::AdmittedReader;
 use rugix_bundle::reader::AuthenticReader;
 use rugix_bundle::reader::BundleReader;
@@ -220,7 +221,6 @@ enum TargetInstallOutput {
     System {
         target: Box<SystemTarget>,
         bundle: VerifiedBundle,
-        default_reboot: InstallReboot,
         /// The update lock, held until the boot selection is complete.
         _update_lock: nix::fcntl::Flock<fs::File>,
     },
@@ -336,7 +336,7 @@ fn install_bundle(
                 if let Some(group) = target.boot_group() {
                     info!("installing update to boot group {:?}", group.name());
                 }
-                let (default_reboot, bundle) = system::install_payloads(
+                let bundle = system::install_payloads(
                     &target.system,
                     config,
                     &context.admission_policy(),
@@ -349,7 +349,6 @@ fn install_bundle(
                 Ok(TargetInstallOutput::System {
                     target: Box::new(target),
                     bundle,
-                    default_reboot,
                     _update_lock: update_lock,
                 })
             }
@@ -363,7 +362,6 @@ fn install_bundle(
             TargetInstallOutput::System {
                 target,
                 bundle,
-                default_reboot,
                 _update_lock,
             },
         ) => {
@@ -377,23 +375,25 @@ fn install_bundle(
                     stats.total_bytes(),
                 );
             }
-            match authorized.reboot().unwrap_or(default_reboot) {
+            let post_install = authorized.post_install(&bundle);
+            match post_install.action() {
                 InstallReboot::Yes => {
                     let boot_group = require_update_target(boot_group, "reboot")?;
-                    try_installed_group(system, boot_group, &bundle)?;
+                    try_installed_group(system, boot_group, &post_install)?;
                     info!("rebooting");
                     system.reboot(
-                        RebootReason::installed(&bundle).whatever("unable to reboot system")?,
+                        RebootReason::installed(&post_install)
+                            .whatever("unable to reboot system")?,
                     )?;
                 }
                 InstallReboot::No => {}
                 InstallReboot::Set => {
                     let boot_group = require_update_target(boot_group, "boot selection")?;
-                    try_installed_group(system, boot_group, &bundle)?;
+                    try_installed_group(system, boot_group, &post_install)?;
                 }
                 InstallReboot::Deferred => {
                     let target = require_update_target(boot_group, "deferred reboot")?;
-                    set_deferred_reboot_target(target.name(), &bundle)?;
+                    set_deferred_reboot_target(target.name(), &post_install)?;
                 }
             }
             Ok(())
@@ -402,13 +402,15 @@ fn install_bundle(
     }
 }
 
-/// Schedule a trial boot of the boot group that `bundle` was installed to.
+/// Schedule a trial boot of the boot group that the update of `post_install` was
+/// installed to.
 fn try_installed_group(
     system: &System,
     boot_group: &BootGroup,
-    bundle: &VerifiedBundle,
+    post_install: &PostInstall<'_>,
 ) -> CtrlResult<()> {
-    let selection = BootSelection::installed(bundle).whatever("unable to select boot group")?;
+    let selection =
+        BootSelection::installed(post_install).whatever("unable to select boot group")?;
     info!(
         "instructing boot flow to try booting into {:?}",
         boot_group.name()

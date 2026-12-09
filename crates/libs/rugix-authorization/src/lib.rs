@@ -6,9 +6,13 @@
 //! only an authority creates:
 //!
 //! - installations need an [`AuthorizedInstall`], which also carries the verification and
-//!   compatibility overrides the request may use;
+//!   compatibility overrides the request may use and decides, with [`PostInstall`], what
+//!   happens after the update;
 //! - app lifecycle changes need an [`AppLifecycle`], which carries the compatibility
 //!   override the request may use;
+//! - activating, deactivating, rolling back, and removing apps need an [`AppTransition`],
+//!   and setting an app's configuration a [`ConfigurationChange`], which an
+//!   [`AppLifecycle`] or an [`AuthorizedInstall`] creates;
 //! - factory resets, system commits, and operator reboots need a [`FactoryReset`],
 //!   [`SystemCommit`], or [`SystemReboot`] permit.
 //!
@@ -16,10 +20,14 @@
 
 #![forbid(unsafe_code)]
 
+use std::marker::PhantomData;
+
 use reportify::Report;
 use reportify::bail;
 use rugix_admission::AdmissionOverride;
+use rugix_admission::Scope;
 use rugix_bundle_core::Overrides;
+use rugix_bundle_core::VerifiedBundle;
 use si_crypto_hashes::HashDigest;
 
 /// Error of the authorization crate.
@@ -291,15 +299,74 @@ impl AuthorizedInstall {
         self.admission_override.as_ref()
     }
 
-    /// What the installation may do after the update, unless it does the default.
-    pub fn reboot(&self) -> Option<InstallReboot> {
-        self.reboot
+    /// What the installation does after it installed `bundle`.
+    ///
+    /// That is the requested action or, by default, a reboot after a full system update
+    /// and nothing after other updates. App bundles never change the boot selection.
+    pub fn post_install<'a>(&'a self, bundle: &'a VerifiedBundle) -> PostInstall<'a> {
+        let action = match bundle.scope() {
+            Scope::App(_) => InstallReboot::No,
+            Scope::System => self.reboot.unwrap_or(InstallReboot::Yes),
+            Scope::Incremental => self.reboot.unwrap_or(InstallReboot::No),
+        };
+        PostInstall { action, bundle }
     }
 
-    /// Whether the installation may set the configuration of the installed app.
-    pub fn sets_app_configuration(&self) -> bool {
-        self.sets_app_configuration
+    /// Permission to activate the app generation that the installation installs.
+    pub fn activation(&self) -> AppTransition<'_> {
+        AppTransition {
+            _evidence: PhantomData,
+        }
     }
+
+    /// Permission to set the configuration of the installed app, if the request sets it.
+    pub fn configuration_change(&self) -> Option<ConfigurationChange<'_>> {
+        self.sets_app_configuration.then_some(ConfigurationChange {
+            _evidence: PhantomData,
+        })
+    }
+}
+
+/// What an authorized installation does after installing a bundle.
+///
+/// Created only by [`AuthorizedInstall::post_install`], so that effects after an
+/// installation follow the authorized request.
+#[derive(Debug, Clone, Copy)]
+pub struct PostInstall<'a> {
+    action: InstallReboot,
+    bundle: &'a VerifiedBundle,
+}
+
+impl PostInstall<'_> {
+    /// Action after the installation.
+    pub fn action(&self) -> InstallReboot {
+        self.action
+    }
+
+    /// The installed bundle.
+    pub fn bundle(&self) -> &VerifiedBundle {
+        self.bundle
+    }
+}
+
+/// Permission to change which generation of an app is active.
+///
+/// ```compile_fail,E0451
+/// fn forge() -> rugix_authorization::AppTransition<'static> {
+///     rugix_authorization::AppTransition {
+///         _evidence: std::marker::PhantomData,
+///     }
+/// }
+/// ```
+#[derive(Debug, Clone, Copy)]
+pub struct AppTransition<'a> {
+    _evidence: PhantomData<&'a ()>,
+}
+
+/// Permission to set an app's configuration.
+#[derive(Debug, Clone, Copy)]
+pub struct ConfigurationChange<'a> {
+    _evidence: PhantomData<&'a ()>,
 }
 
 /// Permission to manage apps, with the compatibility override the request may use.
@@ -314,6 +381,20 @@ impl AppLifecycle {
     /// Override of the compatibility check, if the request skips it.
     pub fn admission_override(&self) -> Option<&AdmissionOverride> {
         self.admission_override.as_ref()
+    }
+
+    /// Permission to change which generation of an app is active.
+    pub fn transition(&self) -> AppTransition<'_> {
+        AppTransition {
+            _evidence: PhantomData,
+        }
+    }
+
+    /// Permission to set an app's configuration.
+    pub fn configuration_change(&self) -> ConfigurationChange<'_> {
+        ConfigurationChange {
+            _evidence: PhantomData,
+        }
     }
 }
 

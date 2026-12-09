@@ -4,6 +4,7 @@ use reportify::ResultExt;
 use rugix_admission::AppChange;
 use rugix_admission::AppChangeAdmitted;
 use rugix_authorization::AppLifecycle;
+use rugix_authorization::AppTransition;
 use tracing::error;
 use tracing::info;
 use tracing::warn;
@@ -218,11 +219,14 @@ impl AppManager {
     /// If activation fails, the previous generation is automatically rolled back.
     ///
     /// If rollback also fails, the app enters the `error` state.
+    ///
+    /// Requires the admitted change and the requester's `transition` permit.
     pub fn activate_deployment(
         &self,
         lock: &AppLock,
         target: AppDeployment,
         admitted: AppChangeAdmitted<'_, ActivationLock>,
+        _transition: AppTransition<'_>,
     ) -> AppsResult<()> {
         require_admitted(
             self,
@@ -281,11 +285,13 @@ impl AppManager {
         self.write_state(app_name, &AppState::Inactive)
     }
 
-    /// Deactivate the current generation, whose deactivation was `admitted`.
+    /// Deactivate the current generation, whose deactivation was `admitted`, with the
+    /// requester's `transition` permit.
     pub fn deactivate(
         &self,
         lock: &AppLock,
         admitted: AppChangeAdmitted<'_, ActivationLock>,
+        _transition: AppTransition<'_>,
     ) -> AppsResult<()> {
         require_admitted(self, lock, &admitted, AppChange::Deactivate)?;
         self.deactivate_current(lock)
@@ -730,10 +736,12 @@ impl AppManager {
 
     /// Rollback: deactivate the current generation and activate the complete generation
     /// that was activated most recently before it, which need not have a lower number.
+    /// Requires the admitted change and the requester's `transition` permit.
     pub fn rollback(
         &self,
         lock: &AppLock,
         admitted: AppChangeAdmitted<'_, ActivationLock>,
+        _transition: AppTransition<'_>,
     ) -> AppsResult<()> {
         let app_name = lock.app();
         let Some(current) = self.current_deployment(app_name)? else {

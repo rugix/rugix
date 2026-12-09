@@ -6,6 +6,7 @@ use std::fs;
 use reportify::ResultExt;
 use rugix_admission::AppChangeAdmitted;
 use rugix_authorization::AppLifecycle;
+use rugix_authorization::AppTransition;
 use rugix_store::GcSummary;
 use tracing::info;
 use tracing::warn;
@@ -206,12 +207,14 @@ impl AppManager {
 
     /// Remove an app entirely.
     ///
-    /// Removing an active app deactivates it, which must be `admitted`. Stored files
-    /// remain in the store until its next garbage collection.
+    /// Removing an active app deactivates it, which must be `admitted`. Requires the
+    /// requester's `transition` permit. Stored files remain in the store until its next
+    /// garbage collection.
     pub fn remove_app(
         &self,
         lock: &AppLock,
         admitted: Option<AppChangeAdmitted<'_, ActivationLock>>,
+        transition: AppTransition<'_>,
     ) -> AppsResult<()> {
         let app_name = lock.app();
         match self.read_state(app_name)? {
@@ -222,7 +225,7 @@ impl AppManager {
                         "removing active app {app_name} needs an admitted deactivation"
                     );
                 };
-                self.deactivate(lock, admitted)?;
+                self.deactivate(lock, admitted, transition)?;
             }
             // If a deactivation fails, the files stay so that removal can be retried.
             state @ (AppState::Switching(_) | AppState::Error(_)) => {

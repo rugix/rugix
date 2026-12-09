@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use reportify::ResultExt;
 use rugix_authorization::AppLifecycle;
+use rugix_authorization::ConfigurationChange;
 use tracing::info;
 use tracing::warn;
 
@@ -136,7 +137,8 @@ impl AppManager {
 
     /// Resolve the deployment a generation should be activated as.
     ///
-    /// A supplied document is validated against the configuration schema declared by
+    /// A supplied document, which needs the requester's permission to change the
+    /// configuration, is validated against the configuration schema declared by
     /// `generation` and stored as a revision. This is what allows a generation that
     /// tightens its schema to be installed together with a document satisfying it,
     /// since [`Self::set_configuration`] can only validate against the generation an
@@ -150,11 +152,11 @@ impl AppManager {
         &self,
         lock: &AppLock,
         generation: u64,
-        configuration: Option<&AppConfiguration>,
+        configuration: Option<(&AppConfiguration, ConfigurationChange<'_>)>,
     ) -> AppsResult<AppDeployment> {
         let app_name = lock.app();
         let revision = match configuration {
-            Some(configuration) => {
+            Some((configuration, _change)) => {
                 let generation_dir = self.generation_dir_unchecked(app_name, generation);
                 Some(self.store_configuration_in(app_name, &generation_dir, configuration)?)
             }

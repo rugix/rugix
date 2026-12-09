@@ -53,7 +53,6 @@ use crate::system::System;
 use crate::system::boot_groups::BootGroup;
 use crate::system::slots::Slot;
 use crate::system::slots::SlotKind;
-use rugix_authorization::InstallReboot;
 
 #[expect(clippy::too_many_arguments)]
 pub(crate) fn install_payloads(
@@ -65,7 +64,7 @@ pub(crate) fn install_payloads(
     authorized: &AuthorizedInstall,
     keep_overlay: bool,
     events: &mut dyn EventSink<BundleInstallEvent>,
-) -> CtrlResult<(InstallReboot, VerifiedBundle)> {
+) -> CtrlResult<VerifiedBundle> {
     let scope = bundle_reader
         .bundle()
         .scope()
@@ -233,32 +232,31 @@ pub(crate) fn install_payloads(
         .bundle()
         .finish(&verified_payloads)
         .whatever("bundle was not installed completely")?;
-    let reboot_mode = prepare_boot(system, &verified_bundle, boot_group)?;
+    prepare_boot(system, &verified_bundle, boot_group)?;
     update_hooks
         .run_hooks("post-update", hook_vars, &Default::default())
         .whatever("error running `post-update` hooks")?;
-    Ok((reboot_mode, verified_bundle))
+    Ok(verified_bundle)
 }
 
-/// Prepare the boot flow to boot the updated boot group and decide whether to reboot.
+/// Prepare the boot flow to boot the updated boot group.
 ///
-/// Incremental updates change the running system in place and need no reboot.
+/// Incremental updates change the running system in place.
 fn prepare_boot(
     system: &System,
     bundle: &VerifiedBundle,
     boot_group: Option<&BootGroup>,
-) -> CtrlResult<InstallReboot> {
+) -> CtrlResult<()> {
     match bundle.scope() {
         Scope::System => {}
-        Scope::Incremental => return Ok(InstallReboot::No),
+        Scope::Incremental => return Ok(()),
         Scope::App(_) => bail!("only system updates prepare a boot group"),
     }
     let target = boot_group.ok_or_else(|| whatever!("full update requires a target boot group"))?;
     system
         .boot_flow()
         .post_install(target, bundle)
-        .whatever("error executing post-install step")?;
-    Ok(InstallReboot::Yes)
+        .whatever("error executing post-install step")
 }
 
 /// Write a payload to a slot and record the slot's new state.
@@ -874,6 +872,7 @@ mod tests {
             bundle_hash: Some(hash),
             ..BundleInstallOptions::default()
         };
+        let authorized = crate::trust::authorized_for_tests(&options);
         let reader = BundleReader::start(BundleSource::StreamSource(Box::new(io::Cursor::new(
             bytes.to_vec(),
         ))))
@@ -885,11 +884,11 @@ mod tests {
             &crate::trust::DeviceConfiguration::for_tests(Config::default()).admission_policy(),
             reader,
             None,
-            &crate::trust::authorized_for_tests(&options),
+            &authorized,
             true,
             &mut IgnoreEvents,
         )
-        .map(|(reboot_mode, _)| reboot_mode)
+        .map(|bundle| authorized.post_install(&bundle).action())
     }
 
     /// Verifies that a system update without component metadata is admitted without
