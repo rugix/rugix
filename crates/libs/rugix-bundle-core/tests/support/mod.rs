@@ -172,7 +172,7 @@ pub fn trusting(hash: HashDigest) -> Overrides {
 pub fn admitted(bundle: rugix_bundle_core::AuthenticBundle) -> rugix_bundle_core::AdmittedBundle {
     let policy = rugix_admission::AdmissionPolicy::from_device_configuration(false);
     let (bundle, _) = bundle
-        .admit(&policy, &rugix_admission::Inventory::<()>::default(), None)
+        .admit::<()>(&policy, None, None)
         .unwrap()
         .unwrap_or_else(|_| panic!("the bundle is rejected"));
     bundle

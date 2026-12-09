@@ -20,7 +20,7 @@
 //! use reportify::ResultExt;
 //! use rugix_bundle::BundleResult;
 //! use rugix_bundle::reader::{BundleReader, BundleSource};
-//! use rugix_admission::{AdmissionPolicy, Inventory};
+//! use rugix_admission::AdmissionPolicy;
 //! use rugix_bundle_core::{Overrides, TrustConfig};
 //! # fn main() -> BundleResult<()> {
 //! # let temporary = tempfile::tempdir().whatever("unable to create example directory")?;
@@ -43,9 +43,9 @@
 //! let overrides = Overrides::none().trust_header_hash(expected_hash);
 //! let bundle =
 //!     BundleReader::start(source)?.authenticate(&TrustConfig::empty(), &overrides, &[])?;
-//! // Admit the bundle on a device without installed components.
+//! // Admit the bundle, which declares no components.
 //! let policy = AdmissionPolicy::from_device_configuration(false);
-//! let Ok((mut bundle, _)) = bundle.admit(&policy, &Inventory::<()>::default(), None)? else {
+//! let Ok((mut bundle, _)) = bundle.admit::<()>(&policy, None, None)? else {
 //!     panic!("the bundle is incompatible");
 //! };
 //!
@@ -165,7 +165,7 @@ use rugix_admission::AdmissionOverride;
 use rugix_admission::AdmissionPolicy;
 use rugix_admission::Admitted;
 use rugix_admission::ComponentSource;
-use rugix_admission::Inventory;
+use rugix_admission::Installed;
 use rugix_admission::Rejected;
 use rugix_bundle_core::AdmittedBundle;
 use rugix_bundle_core::AuthenticBundle;
@@ -371,7 +371,7 @@ impl AuthenticReader {
     pub fn admit<S: ComponentSource>(
         self,
         policy: &AdmissionPolicy,
-        installed: &Inventory<S>,
+        installed: Option<&Installed<S>>,
         skip: Option<&AdmissionOverride>,
     ) -> BundleResult<ReaderAdmission<S>> {
         let Self {

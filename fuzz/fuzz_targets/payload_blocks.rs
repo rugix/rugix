@@ -12,7 +12,6 @@
 
 use libfuzzer_sys::fuzz_target;
 use rugix_admission::AdmissionPolicy;
-use rugix_admission::Inventory;
 use rugix_bundle_core::OpenedBundle;
 use rugix_bundle_core::Overrides;
 use rugix_bundle_core::ParsedBundle;
@@ -62,11 +61,7 @@ fuzz_target!(|data: &[u8]| {
         .authenticate(&TrustConfig::empty(), &overrides, &[])
         .expect("the bundle header is trusted by its hash");
     let (bundle, _) = bundle
-        .admit(
-            &AdmissionPolicy::from_device_configuration(false),
-            &Inventory::<()>::default(),
-            None,
-        )
+        .admit::<()>(&AdmissionPolicy::from_device_configuration(false), None, None)
         .expect("the bundle header is valid")
         .unwrap_or_else(|_| panic!("a bundle without components is admitted"));
     let Ok(mut verifier) = bundle.payload(0, payload_header) else {

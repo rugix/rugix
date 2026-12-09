@@ -7,6 +7,7 @@ mod support;
 
 use rugix_admission::AdmissionPolicy;
 use rugix_admission::Admitted;
+use rugix_admission::Installed;
 use rugix_admission::Inventory;
 use rugix_admission::Rejected;
 use rugix_admission::Scope;
@@ -114,19 +115,19 @@ fn scopes_follow_from_the_authenticated_deliveries() {
 #[test]
 fn inconsistent_bundles_are_rejected() {
     let policy = AdmissionPolicy::from_device_configuration(false);
-    let installed = Inventory::<()>::default();
+    let installed = Installed::loaded(Inventory::<()>::default());
     let conflicting = [
         ("a.toml", "id = \"a\"\n[[claims]]\nid = \"display\"\n"),
         ("b.toml", "id = \"b\"\n[[claims]]\nid = \"display\"\n"),
     ];
     let outcome = bundle(&[Delivery::Slot], false, &conflicting)
-        .admit(&policy, &installed, None)
+        .admit(&policy, Some(&installed), None)
         .unwrap();
     assert!(matches!(outcome, Err(Rejected::Incompatible(_))));
 
     let consistent = [("a.toml", "id = \"a\"\n")];
     let Ok((admitted, Admitted::Compatible(_))) = bundle(&[Delivery::Slot], false, &consistent)
-        .admit(&policy, &installed, None)
+        .admit(&policy, Some(&installed), None)
         .unwrap()
     else {
         panic!("a consistent bundle was rejected");
@@ -136,7 +137,7 @@ fn inconsistent_bundles_are_rejected() {
     let invalid = [("../a.toml", "id = \"a\"\n")];
     assert!(
         bundle(&[Delivery::Slot], false, &invalid)
-            .admit(&policy, &installed, None)
+            .admit(&policy, Some(&installed), None)
             .is_err()
     );
 }

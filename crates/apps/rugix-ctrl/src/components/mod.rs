@@ -45,6 +45,10 @@ use crate::schema::output::DuplicateComponentProblemOutput;
 use crate::schema::output::LoadedComponentOutput;
 use crate::schema::output::UnsatisfiedRequirementProblemOutput;
 
+mod installed;
+
+pub(crate) use installed::load_installed;
+
 const SYSTEM_COMPONENTS_DIR: &str = "/usr/lib/rugix/components";
 const LOCAL_COMPONENTS_DIR: &str = "/etc/rugix/components";
 const RUNTIME_COMPONENTS_DIR: &str = "/run/rugix/components";

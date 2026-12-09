@@ -193,7 +193,6 @@ pub(crate) mod testing {
 
     use rugix_admission::AdmissionOverride;
     use rugix_admission::AdmissionPolicy;
-    use rugix_admission::Inventory;
 
     use crate::BundleResult;
     use crate::reader::AdmittedReader;
@@ -215,9 +214,9 @@ pub(crate) mod testing {
             &[],
         )?;
         let (reader, _) = reader
-            .admit(
+            .admit::<()>(
                 &AdmissionPolicy::from_device_configuration(false),
-                &Inventory::<()>::default(),
+                None,
                 Some(&AdmissionOverride::skip_compatibility_check()),
             )?
             .unwrap_or_else(|_| unreachable!("skipped admission never rejects"));

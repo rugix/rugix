@@ -9,7 +9,7 @@ use reportify::bail;
 use reportify::whatever;
 use rugix_admission::AdmissionPolicy;
 use rugix_admission::Admitted;
-use rugix_admission::Inventory;
+use rugix_admission::Installed;
 use rugix_admission::Rejected;
 use rugix_admission::Scope;
 use rugix_bundle::reader::AdmittedReader;
@@ -41,6 +41,7 @@ use crate::bundle::source::BundleInput;
 use crate::bundle::source::BundleSourceResult;
 use crate::bundle::source::InstallSource;
 use crate::bundle::source::with_bundle_source;
+use crate::components::ComponentLocation;
 use crate::components::InstalledComponents;
 use crate::error::CtrlResult;
 use crate::schema::apps::AppConfiguration;
@@ -517,24 +518,26 @@ fn with_verified_bundle<T>(
 /// Admit an authentic bundle for installation if the components after it are consistent
 /// with the `installed` ones, or if the options skip the check.
 ///
-/// The installed components are loaded only if the check runs.
+/// The installed components are loaded only if the decision needs them.
 fn admit_bundle(
     reader: AuthenticReader,
     policy: &AdmissionPolicy,
-    installed: impl FnOnce() -> CtrlResult<InstalledComponents>,
+    installed: impl FnOnce() -> CtrlResult<Installed<ComponentLocation>>,
     options: &BundleInstallOptions,
     kind: BundleKind,
     events: &mut dyn EventSink<BundleInstallEvent>,
 ) -> CtrlResult<AdmittedReader> {
     let skip = admission_override(options);
-    let installed = match skip {
-        Some(_) => Inventory::default(),
-        None => installed()
-            .whatever("unable to load installed components")?
-            .inventory(),
-    };
+    let needs_installed = reader
+        .bundle()
+        .needs_installed(policy, skip.as_ref())
+        .whatever("unable to check component compatibility")?;
+    let installed = needs_installed
+        .then(installed)
+        .transpose()
+        .whatever("unable to load installed components")?;
     let admission = reader
-        .admit(policy, &installed, skip.as_ref())
+        .admit(policy, installed.as_ref(), skip.as_ref())
         .whatever("unable to check component compatibility")?;
     match admission {
         Ok((reader, Admitted::Compatible(_))) => Ok(reader),

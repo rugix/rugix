@@ -36,7 +36,10 @@ mkdir -p generated
 rm -rf generated/*
 sidex generate json-schema generated/
 
-cp generated/rugix_admission.component.ComponentDeclaration.schema.json ../../../schemas/rugix-ctrl-component.schema.json
+# The component format moved from Rugix Ctrl, whose bundle name the public schema keeps.
+sed 's/"rugix_admission\.component\./"rugix_ctrl.component./g' \
+  generated/rugix_admission.component.ComponentDeclaration.schema.json \
+  > ../../../schemas/rugix-ctrl-component.schema.json
 )
 
 (

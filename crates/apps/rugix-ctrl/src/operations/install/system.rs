@@ -78,7 +78,7 @@ pub(crate) fn install_payloads(
         admission_policy,
         || {
             let apps = crate::apps::open_manager().whatever("unable to open app manager")?;
-            crate::components::InstalledComponents::load(&apps)
+            crate::components::load_installed(&apps)
         },
         options,
         BundleKind::System,
@@ -233,7 +233,7 @@ pub(crate) fn install_payloads(
         .bundle()
         .finish(&verified_payloads)
         .whatever("bundle was not installed completely")?;
-    let reboot_mode = prepare_boot(system, &verified_bundle, is_incremental, boot_group)?;
+    let reboot_mode = prepare_boot(system, &verified_bundle, boot_group)?;
     update_hooks
         .run_hooks("post-update", hook_vars, &Default::default())
         .whatever("error running `post-update` hooks")?;
@@ -246,14 +246,12 @@ pub(crate) fn install_payloads(
 fn prepare_boot(
     system: &System,
     bundle: &VerifiedBundle,
-    is_incremental: bool,
     boot_group: Option<&BootGroup>,
 ) -> CtrlResult<SystemRebootMode> {
-    if is_incremental {
-        return Ok(SystemRebootMode::No);
-    }
-    if bundle.scope() != &Scope::System {
-        bail!("only full system updates prepare a boot group");
+    match bundle.scope() {
+        Scope::System => {}
+        Scope::Incremental => return Ok(SystemRebootMode::No),
+        Scope::App(_) => bail!("only system updates prepare a boot group"),
     }
     let target = boot_group.ok_or_else(|| whatever!("full update requires a target boot group"))?;
     system
@@ -892,6 +890,35 @@ mod tests {
             &mut IgnoreEvents,
         )
         .map(|(reboot_mode, _)| reboot_mode)
+    }
+
+    /// Verifies that a system update without component metadata is admitted without
+    /// loading the installed components, unless the policy requires metadata.
+    #[test]
+    fn undeclared_system_updates_do_not_load_installed_components() {
+        let (_directory, bytes, hash) = execute_bundle();
+        let options = BundleInstallOptions::default();
+        for (required, admitted) in [(false, true), (true, false)] {
+            let reader = BundleReader::start(BundleSource::StreamSource(Box::new(
+                io::Cursor::new(bytes.clone()),
+            )))
+            .and_then(|reader| crate::trust::open_pinned_for_tests(reader, hash))
+            .unwrap();
+            let config = crate::config::parse_ctrl_config(&format!(
+                "[compatibility]\nrequire-bundle-components = {required}\n"
+            ))
+            .unwrap();
+            let policy = crate::trust::DeviceConfiguration::for_tests(config).admission_policy();
+            let result = super::super::admit_bundle(
+                reader,
+                &policy,
+                || panic!("installed components were loaded"),
+                &options,
+                super::BundleKind::System,
+                &mut IgnoreEvents,
+            );
+            assert_eq!(result.is_ok(), admitted);
+        }
     }
 
     /// Verifies that an execute payload runs its handler with the verified payload.

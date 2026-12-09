@@ -11,13 +11,16 @@ use rugix_admission::AdmissionOverride;
 use rugix_admission::AdmissionPolicy;
 use rugix_admission::Admitted;
 use rugix_admission::ComponentSource;
+use rugix_admission::Decision;
 use rugix_admission::Entry;
+use rugix_admission::Installed;
 use rugix_admission::Inventory;
 use rugix_admission::Origin;
 use rugix_admission::Rejected;
 use rugix_admission::Scope;
 use rugix_admission::admit;
 use rugix_admission::declared_components;
+use rugix_admission::needs_installed;
 use rugix_component_set::Capability;
 use rugix_component_set::CapabilitySelector;
 use rugix_component_set::Component;
@@ -49,10 +52,21 @@ impl ComponentSource for Source {
     }
 }
 
+/// Decide with the `installed` components.
+fn decide(
+    policy: &AdmissionPolicy,
+    installed: &Installed<Source>,
+    scope: &Scope,
+    declared: Option<&[(String, Component)]>,
+    skip: Option<&AdmissionOverride>,
+) -> Decision<Source> {
+    admit(policy, Some(installed), scope, declared, skip).unwrap()
+}
+
 /// Device whose system provides `os` 1.0.0 and whose app `web` requires `os` 1.x.
-fn installed() -> Inventory<Source> {
+fn installed() -> Installed<Source> {
     let entry = |source, component| Entry { source, component };
-    Inventory {
+    Installed::loaded(Inventory {
         roots: vec![Source::System, Source::App("web"), Source::Local],
         components: vec![
             entry(
@@ -66,7 +80,7 @@ fn installed() -> Inventory<Source> {
                     .with_requirement(CapabilitySelector::versioned("os", ">=1,<2").unwrap()),
             ),
         ],
-    }
+    })
 }
 
 /// Component file of a system providing `os` with `version`.
@@ -85,7 +99,7 @@ fn policy(require_bundle_components: bool) -> AdmissionPolicy {
 fn system_updates_must_keep_requirements_satisfied() {
     let installed = installed();
     let compatible = system("1.1.0");
-    let admitted = admit(
+    let admitted = decide(
         &policy(false),
         &installed,
         &Scope::System,
@@ -109,7 +123,7 @@ fn system_updates_must_keep_requirements_satisfied() {
     );
 
     let incompatible = system("2.0.0");
-    let rejected = admit(
+    let rejected = decide(
         &policy(false),
         &installed,
         &Scope::System,
@@ -128,7 +142,7 @@ fn incremental_updates_replace_declared_components() {
         b"id = \"web\"\n[[requires]]\nid = \"os\"\nversion = \">=2\"\n".as_slice(),
     )])
     .unwrap();
-    let rejected = admit(
+    let rejected = decide(
         &policy(false),
         &installed,
         &Scope::Incremental,
@@ -146,7 +160,8 @@ fn incremental_updates_replace_declared_components() {
 fn app_updates_replace_the_apps_components() {
     let installed = installed();
     let scope = Scope::App("web".to_owned());
-    let Ok(Admitted::Compatible(candidate)) = admit(&policy(false), &installed, &scope, None, None)
+    let Ok(Admitted::Compatible(candidate)) =
+        decide(&policy(false), &installed, &scope, None, None)
     else {
         panic!("removing an app's requirements was rejected");
     };
@@ -157,7 +172,7 @@ fn app_updates_replace_the_apps_components() {
             .any(|entry| entry.source == Source::App("web"))
     );
     assert!(matches!(
-        admit(&policy(true), &installed, &scope, None, None),
+        decide(&policy(true), &installed, &scope, None, None),
         Err(Rejected::Undeclared)
     ));
 }
@@ -168,18 +183,18 @@ fn app_updates_replace_the_apps_components() {
 fn undeclared_updates_follow_the_policy_and_overrides_skip_checks() {
     let installed = installed();
     assert!(matches!(
-        admit(&policy(false), &installed, &Scope::System, None, None),
+        decide(&policy(false), &installed, &Scope::System, None, None),
         Ok(Admitted::Undeclared)
     ));
     assert!(matches!(
-        admit(&policy(true), &installed, &Scope::System, None, None),
+        decide(&policy(true), &installed, &Scope::System, None, None),
         Err(Rejected::Undeclared)
     ));
     let skip = AdmissionOverride::skip_compatibility_check();
     let incompatible = system("2.0.0");
     for (policy, declared) in [(policy(true), None), (policy(false), Some(&incompatible))] {
         assert!(matches!(
-            admit(
+            decide(
                 &policy,
                 &installed,
                 &Scope::System,
@@ -224,4 +239,33 @@ fn declared_component_files_are_validated() {
             .collect::<Vec<_>>(),
         ["nested/a.toml", "z.json"]
     );
+}
+
+/// Verifies that the installed components are needed exactly when the decision depends
+/// on them, and that a decision that needs them fails without them.
+#[test]
+fn installed_components_are_needed_only_for_checks() {
+    let skip = AdmissionOverride::skip_compatibility_check();
+    let app = Scope::App("web".to_owned());
+    assert!(!needs_installed(
+        &policy(false),
+        &Scope::System,
+        false,
+        None
+    ));
+    assert!(!needs_installed(&policy(true), &Scope::System, false, None));
+    assert!(!needs_installed(
+        &policy(false),
+        &Scope::System,
+        true,
+        Some(&skip)
+    ));
+    assert!(needs_installed(&policy(false), &Scope::System, true, None));
+    assert!(needs_installed(&policy(false), &app, false, None));
+    assert!(!needs_installed(&policy(true), &app, false, None));
+    assert!(admit::<Source>(&policy(false), None, &app, None, None).is_err());
+    assert!(matches!(
+        admit::<Source>(&policy(false), None, &Scope::System, None, None),
+        Ok(Ok(Admitted::Undeclared))
+    ));
 }

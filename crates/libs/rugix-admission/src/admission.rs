@@ -1,7 +1,9 @@
 //! The admission decision for an update.
 
+use reportify::bail;
 use rugix_component_set::Component;
 
+use crate::AdmissionResult;
 use crate::inventory::ComponentSource;
 use crate::inventory::Inventory;
 
@@ -55,6 +57,46 @@ impl AdmissionOverride {
     }
 }
 
+/// Components installed on the device, as its audited loader found them.
+#[derive(Debug)]
+pub struct Installed<S> {
+    inventory: Inventory<S>,
+}
+
+impl<S> Installed<S> {
+    /// Components that the device's loader found.
+    ///
+    /// Rugix Ctrl creates this value only in its loader of installed components, which
+    /// Clippy's `disallowed-methods` lint enforces, so that admission decisions always
+    /// consider every installed component.
+    pub fn loaded(inventory: Inventory<S>) -> Self {
+        Self { inventory }
+    }
+
+    /// The installed components.
+    pub fn inventory(&self) -> &Inventory<S> {
+        &self.inventory
+    }
+}
+
+/// Whether deciding on an update with `scope` needs the installed components.
+///
+/// Updates that the override skips, system updates without declared components, and
+/// updates that the policy rejects for lacking them are decided without them.
+pub fn needs_installed(
+    policy: &AdmissionPolicy,
+    scope: &Scope,
+    declares_components: bool,
+    skip: Option<&AdmissionOverride>,
+) -> bool {
+    skip.is_none()
+        && (declares_components || !policy.require_bundle_components)
+        && (declares_components || matches!(scope, Scope::App(_)))
+}
+
+/// Decision on an update.
+pub type Decision<S> = Result<Admitted<S>, Rejected<S>>;
+
 /// An admitted update.
 #[derive(Debug)]
 pub enum Admitted<S> {
@@ -79,29 +121,34 @@ pub enum Rejected<S> {
 /// device with the `installed` components.
 ///
 /// App updates without declared components are still checked, since replacing an app's
-/// generation removes the components of the previous one.
+/// generation removes the components of the previous one. Fails if the decision needs
+/// the installed components, see [`needs_installed`], and they are not given.
 pub fn admit<S: ComponentSource>(
     policy: &AdmissionPolicy,
-    installed: &Inventory<S>,
+    installed: Option<&Installed<S>>,
     scope: &Scope,
     declared: Option<&[(String, Component)]>,
     skip: Option<&AdmissionOverride>,
-) -> Result<Admitted<S>, Rejected<S>> {
+) -> AdmissionResult<Decision<S>> {
     if skip.is_some() {
-        return Ok(Admitted::Skipped);
+        return Ok(Ok(Admitted::Skipped));
     }
     if declared.is_none() && policy.require_bundle_components {
-        return Err(Rejected::Undeclared);
+        return Ok(Err(Rejected::Undeclared));
     }
-    let candidate = match (scope, declared) {
-        (Scope::System | Scope::Incremental, None) => return Ok(Admitted::Undeclared),
-        (Scope::System, Some(declared)) => installed.system_update(declared),
-        (Scope::Incremental, Some(declared)) => installed.incremental_update(declared),
-        (Scope::App(app), declared) => installed.app_update(app, declared),
+    let inventory = || match installed {
+        Some(installed) => Ok(installed.inventory()),
+        None => bail!("the decision needs the installed components"),
     };
-    if candidate.is_consistent() {
+    let candidate = match (scope, declared) {
+        (Scope::System | Scope::Incremental, None) => return Ok(Ok(Admitted::Undeclared)),
+        (Scope::System, Some(declared)) => inventory()?.system_update(declared),
+        (Scope::Incremental, Some(declared)) => inventory()?.incremental_update(declared),
+        (Scope::App(app), declared) => inventory()?.app_update(app, declared),
+    };
+    Ok(if candidate.is_consistent() {
         Ok(Admitted::Compatible(candidate))
     } else {
         Err(Rejected::Incompatible(candidate))
-    }
+    })
 }

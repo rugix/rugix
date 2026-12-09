@@ -21,11 +21,12 @@ use rugix_admission::AdmissionOverride;
 use rugix_admission::AdmissionPolicy;
 use rugix_admission::Admitted;
 use rugix_admission::ComponentSource;
-use rugix_admission::Inventory;
+use rugix_admission::Installed;
 use rugix_admission::Rejected;
 use rugix_admission::Scope;
 use rugix_admission::admit;
 use rugix_admission::declared_components;
+use rugix_admission::needs_installed;
 use si_crypto_hashes::HashAlgorithm;
 use si_crypto_hashes::HashDigest;
 use tracing::info;
@@ -350,14 +351,30 @@ impl AuthenticBundle {
         }
     }
 
+    /// Whether admitting the bundle needs the installed components, see
+    /// [`needs_installed`](rugix_admission::needs_installed).
+    pub fn needs_installed(
+        &self,
+        policy: &AdmissionPolicy,
+        skip: Option<&AdmissionOverride>,
+    ) -> BundleResult<bool> {
+        Ok(needs_installed(
+            policy,
+            &self.scope()?,
+            self.header().components.is_some(),
+            skip,
+        ))
+    }
+
     /// Decide whether the bundle may be installed on a device with the `installed`
     /// components and the admission `policy`, unless `skip` skips the check.
     ///
-    /// Only an admitted bundle provides its payloads for installation.
+    /// The installed components are needed only if [`AuthenticBundle::needs_installed`]
+    /// says so. Only an admitted bundle provides its payloads for installation.
     pub fn admit<S: ComponentSource>(
         self,
         policy: &AdmissionPolicy,
-        installed: &Inventory<S>,
+        installed: Option<&Installed<S>>,
         skip: Option<&AdmissionOverride>,
     ) -> BundleResult<AdmissionOutcome<S>> {
         let scope = self.scope()?;
@@ -375,8 +392,9 @@ impl AuthenticBundle {
             })
             .transpose()
             .whatever("invalid bundle component metadata")?;
-        Ok(
-            admit(policy, installed, &scope, declared.as_deref(), skip).map(|admitted| {
+        Ok(admit(policy, installed, &scope, declared.as_deref(), skip)
+            .whatever("unable to decide on the admission of the bundle")?
+            .map(|admitted| {
                 (
                     AdmittedBundle {
                         bundle: self,
@@ -384,8 +402,7 @@ impl AuthenticBundle {
                     },
                     admitted,
                 )
-            }),
-        )
+            }))
     }
 }
 

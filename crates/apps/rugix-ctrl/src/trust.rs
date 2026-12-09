@@ -104,9 +104,9 @@ pub(crate) fn admitted_for_tests(
     reader: rugix_bundle::reader::AuthenticReader,
 ) -> rugix_bundle::reader::AdmittedReader {
     let (reader, _) = reader
-        .admit(
+        .admit::<()>(
             &AdmissionPolicy::from_device_configuration(false),
-            &rugix_admission::Inventory::<()>::default(),
+            None,
             Some(&rugix_admission::AdmissionOverride::skip_compatibility_check()),
         )
         .unwrap()

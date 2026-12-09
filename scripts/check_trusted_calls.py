@@ -31,12 +31,14 @@ BANNED = (
     "rugix_bundle_core::Overrides::skip_verification",
     "rugix_admission::AdmissionPolicy::from_device_configuration",
     "rugix_admission::AdmissionOverride::skip_compatibility_check",
+    "rugix_admission::Installed::loaded",
 )
 
 # Audited conversion points, which may call the banned constructors.
 AUDITED = (
     "crates/apps/rugix-ctrl/src/trust.rs",
     "crates/apps/rugix-ctrl/src/operations/install/overrides.rs",
+    "crates/apps/rugix-ctrl/src/components/installed.rs",
 )
 
 # The only module of Rugix Ctrl that may open bundles for inspection.

@@ -75,7 +75,7 @@ pub(crate) fn install_payloads(
     let mut bundle_reader = admit_bundle(
         bundle_reader,
         admission_policy,
-        || crate::components::InstalledComponents::load(app_manager),
+        || crate::components::load_installed(app_manager),
         options,
         BundleKind::App,
         events,
