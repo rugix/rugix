@@ -20,6 +20,7 @@ from support import (
     UPDATE_PAGE,
     assert_boot_unchanged,
     refused,
+    spare_partitions,
     web_page,
     write_ctrl_config,
 )
@@ -150,19 +151,23 @@ def test_encrypted_bundles_need_a_matching_key(
     verification, are refused. With an
     envelope for the device key, embedded or given separately, they install."""
     vm = decrypting_vm
+    spare = spare_partitions(vm)
     install = ["rugix-ctrl", "update", "install", "--reboot", "set"]
-    refused(vm, [*install, bundle_url(signed_encrypted)])
-    refused(vm, [*install, bundle_url(other_bundle)])
+    for bundle in (signed_encrypted, other_bundle):
+        stderr = refused(vm, [*install, bundle_url(bundle)])
+        assert "unable to obtain the content key" in stderr, bundle.name
     stderr = refused(
         vm,
         [*install, "--insecure-skip-bundle-verification", bundle_url(unsigned_bundle)],
     )
     assert "encrypted bundles require verified signatures" in stderr
     vm.upload(keys / "other.rugixk", "/tmp/other.rugixk")
-    refused(
+    stderr = refused(
         vm,
         [*install, "--key-envelope", "/tmp/other.rugixk", bundle_url(signed_encrypted)],
     )
+    assert "unable to obtain the content key" in stderr
+    assert spare_partitions(vm) == spare
     assert_boot_unchanged(vm, rugix)
 
     _configure_decryption(vm, keys)
