@@ -15,7 +15,9 @@ from pathlib import Path
 import pytest
 from rugix_testkit import BakeryBuilder, Bundler, RugixCtrl, VMHandle
 
-from support import BASE_PAGE, UPDATE_PAGE, refused, web_page
+from support import BASE_PAGE, UPDATE_PAGE, exists, refused, web_page
+
+SLOT_STATE = "/run/rugix/mounts/data/rugix/slots/{slot}/state.json"
 
 
 @pytest.fixture(scope="module")
@@ -65,8 +67,8 @@ def test_delta_output_must_match_its_declared_hash(
     bundle_url: Callable[[Path], str],
 ) -> None:
     """A static delta whose output does not match the declared hash is refused
-    without selecting the spare group, while the delta with the correct hash
-    installs its target system."""
+    without selecting the spare group or recording the state of the written
+    slots, while the delta with the correct hash installs its target system."""
     rugix.install_and_reboot(bundle_url(base_bundle))
     rugix.system_commit()
     rugix.assert_boot(default="b", active="b")
@@ -77,6 +79,9 @@ def test_delta_output_must_match_its_declared_hash(
         + ["--insecure-skip-bundle-verification", bundle_url(mismatched_delta)],
     )
     assert "does not match" in stderr
+    # The partially written slot must not be offered as the source of a delta.
+    for slot in ("boot-a", "system-a"):
+        assert not exists(vm, SLOT_STATE.format(slot=slot)), slot
     vm.reboot()
     rugix.assert_boot(default="b", active="b")
     assert BASE_PAGE in web_page(vm)

@@ -19,8 +19,11 @@
 //! Installers read payloads only through the proofs that this crate creates. A
 //! [`PayloadVerifier`] accepts the blocks of one payload of a bundle and returns a
 //! [`VerifiedBlock`] for each block that matches its hash, which is the only block a
-//! payload target accepts, and a [`VerifiedPayload`] once every block and the hash of
-//! the payload match.
+//! payload target accepts. Once every block matches, it returns a [`Finished`] proof: a
+//! [`VerifiedPayload`] if the hash of the payload matches, or, for a delta payload, a
+//! [`VerifiedPatch`], whose output a [`DeltaOutputVerifier`] checks against the
+//! declared hash. Installers record or activate content only with a [`VerifiedBundle`],
+//! which needs a proof for every payload of the bundle.
 //!
 //! - [`format`] defines the bundle format and decodes it.
 //! - [`signatures`] defines signature policies and checks signatures against them.
