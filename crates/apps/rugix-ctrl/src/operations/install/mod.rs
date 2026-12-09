@@ -12,6 +12,7 @@ use rugix_admission::AdmissionPolicy;
 use rugix_admission::Admitted;
 use rugix_admission::Installed;
 use rugix_admission::Rejected;
+use rugix_admission::Scope;
 use rugix_authorization::AuthorizedInstall;
 use rugix_authorization::InstallReboot;
 use rugix_authorization::InstallRequest;
@@ -107,8 +108,9 @@ impl Operation for InstallBundle {
             } => {
                 events.emit(BundleInstallEvent::Started);
                 // Fail before reading the bundle. The update lock is taken only once the
-                // bundle is verified, which then checks the system again.
-                SystemTarget::resolve(boot_group.as_deref(), reboot)?;
+                // bundle is verified, which then checks the system again. Whether the
+                // update selects a boot group is known only then.
+                SystemTarget::resolve(boot_group.as_deref(), None)?;
                 install_bundle(
                     context,
                     source,
@@ -233,7 +235,8 @@ struct SystemTarget {
 }
 
 impl SystemTarget {
-    /// Check that the system can take an update and select the target boot group.
+    /// Check that the system can take an update and select the target boot group, which
+    /// the explicitly requested `reboot` may require.
     fn resolve(boot_group: Option<&str>, reboot: Option<SystemRebootMode>) -> CtrlResult<Self> {
         let system = System::initialize()?;
         if system.needs_commit()? {
@@ -332,7 +335,15 @@ fn install_bundle(
             } => {
                 // Only a client with a verified bundle can hold the update lock.
                 let update_lock = lock_update()?;
-                let target = SystemTarget::resolve(boot_group.as_deref(), *reboot)?;
+                // Incremental updates never select a boot group.
+                let is_incremental = bundle_reader
+                    .bundle()
+                    .scope()
+                    .is_ok_and(|scope| scope == Scope::Incremental);
+                let target = SystemTarget::resolve(
+                    boot_group.as_deref(),
+                    reboot.filter(|_| !is_incremental),
+                )?;
                 if let Some(group) = target.boot_group() {
                     info!("installing update to boot group {:?}", group.name());
                 }

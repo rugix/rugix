@@ -28,6 +28,27 @@ use crate::apps::manifest;
 use crate::payload_db::PayloadState;
 use crate::schema::apps::AppGeneration;
 
+/// Generation that [`AppManager::create_generation`] created for an installation and that
+/// is not complete yet.
+#[derive(Debug)]
+pub struct PendingGeneration {
+    app: String,
+    number: u64,
+    dir: PathBuf,
+}
+
+impl PendingGeneration {
+    /// Number of the generation.
+    pub fn number(&self) -> u64 {
+        self.number
+    }
+
+    /// Directory of the generation.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+}
+
 /// Generation that a verified app bundle was installed into and that is complete.
 ///
 /// Created only by [`AppManager::finalize_generation`].
@@ -53,7 +74,7 @@ impl AppManager {
     /// Allocate the next generation number and create its directory.
     ///
     /// Keep the lock for the duration of the installation that follows.
-    pub fn create_generation(&self, lock: &AppLock) -> AppsResult<(u64, PathBuf)> {
+    pub fn create_generation(&self, lock: &AppLock) -> AppsResult<PendingGeneration> {
         let app_name = lock.app();
         let generations_dir = self.generations_dir(app_name);
         fs::create_dir_all(&generations_dir).whatever("unable to create generations directory")?;
@@ -73,7 +94,11 @@ impl AppManager {
         for directory in [&generations_dir, &self.app_dir(app_name), &self.apps_dir] {
             sync_directory(directory)?;
         }
-        Ok((next, gen_dir))
+        Ok(PendingGeneration {
+            app: app_name.to_owned(),
+            number: next,
+            dir: gen_dir,
+        })
     }
 
     /// Determine the number of the next generation.
@@ -140,17 +165,26 @@ impl AppManager {
     ///
     /// Requiring the [`VerifiedBundle`] of the app keeps a generation from being marked
     /// complete unless every payload of the bundle installed into it was verified.
+    ///
+    /// Finalizing consumes the `pending` generation, so that only its first completion
+    /// yields a [`FinalizedGeneration`] and with it the permission to activate it.
     pub fn finalize_generation<'a>(
         &self,
         lock: &AppLock,
-        generation: u64,
+        pending: PendingGeneration,
         bundle: &'a VerifiedBundle,
     ) -> AppsResult<FinalizedGeneration<'a>> {
         let app = lock.app();
         if bundle.scope() != &rugix_admission::Scope::App(app.to_owned()) {
             reportify::bail!("bundle did not install app {app:?}");
         }
-        let gen_dir = self.generation_dir_unchecked(app, generation);
+        let gen_dir = self.generation_dir_unchecked(app, pending.number);
+        if pending.app != app || pending.dir != gen_dir {
+            reportify::bail!("generation does not belong to app {app:?} of this app manager");
+        }
+        if Self::completion(&gen_dir).whatever("unable to check generation completion")? {
+            reportify::bail!("generation {} is already complete", pending.number);
+        }
         finalize_generation_with(
             || {
                 rugix_fs::durable::sync_tree(&gen_dir)

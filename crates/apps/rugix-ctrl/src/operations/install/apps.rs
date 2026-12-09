@@ -82,9 +82,11 @@ pub(crate) fn install_payloads(
         bail!("bundle does not install app {app_name:?}");
     }
 
-    let (generation, generation_dir) = app_manager
+    let pending = app_manager
         .create_generation(&lock)
         .whatever("unable to create app generation")?;
+    let generation = pending.number();
+    let generation_dir = pending.dir().to_owned();
     let new_generation = NewGeneration {
         manager: app_manager,
         app_name: &app_name,
@@ -187,7 +189,7 @@ pub(crate) fn install_payloads(
         )
         .whatever("unable to write generation metadata")?;
     let finalized = app_manager
-        .finalize_generation(&lock, generation, &verified_bundle)
+        .finalize_generation(&lock, pending, &verified_bundle)
         .whatever("unable to finalize app generation")?;
     if options.skip_app_activation {
         info!(app = %app_name, generation, "installed app generation without activating it");

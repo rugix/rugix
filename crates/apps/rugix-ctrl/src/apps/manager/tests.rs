@@ -1148,8 +1148,8 @@ fn new_generations_do_not_inherit_stale_stored_files() {
     store_file(&manager, "example", 1);
 
     let lock = manager.lock_app("example").unwrap();
-    let (generation, _) = manager.create_generation(&lock).unwrap();
-    assert_eq!(generation, 1);
+    let generation = manager.create_generation(&lock).unwrap();
+    assert_eq!(generation.number(), 1);
     assert!(manager.store().list(None).unwrap().is_empty());
 }
 
@@ -1693,9 +1693,12 @@ fn install_permits_cover_only_the_installed_app() {
             .is_some_and(|permit| !permit.permits("example"))
     );
     // A finalized generation permits activating only itself.
-    setup_generation(&manager, "example", 2, "#!/bin/sh\nexit 0\n");
     let example = crate::trust::verified_app_bundle_for_tests("example");
-    let finalized = manager.finalize_generation(&lock, 2, &example).unwrap();
+    let pending = manager.create_generation(&lock).unwrap();
+    assert_eq!(pending.number(), 2);
+    let finalized = manager
+        .finalize_generation(&lock, pending, &example)
+        .unwrap();
     let permit = finalized.activation(&authorized).unwrap();
     assert!(
         manager
@@ -1708,7 +1711,15 @@ fn install_permits_cover_only_the_installed_app() {
         AppState::Inactive
     ));
 
-    let example = crate::trust::verified_app_bundle_for_tests("example");
+    // Only the first completion of a generation yields an activation permit.
+    let pending = manager.create_generation(&lock).unwrap();
+    AppManager::mark_complete(pending.dir()).unwrap();
+    assert!(
+        manager
+            .finalize_generation(&lock, pending, &example)
+            .is_err()
+    );
+
     assert!(
         authorized
             .app_activation(&example)
