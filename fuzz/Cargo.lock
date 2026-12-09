@@ -1005,6 +1005,7 @@ dependencies = [
  "rugix-bundle",
  "rugix-bundle-core",
  "rugix-pki",
+ "si-crypto-hashes",
 ]
 
 [[package]]
