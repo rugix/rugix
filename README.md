@@ -155,8 +155,8 @@ This project is licensed under either [MIT](https://github.com/rugix/rugix/blob/
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in this project by you, as defined in the Apache 2.0 license, shall be dual licensed as above, without any additional terms or conditions.
 
-Rugix and the Rugix logo are trademarks of Silitics GmbH. The licenses do not
-grant rights to use them. See the
+Rugix is a registered trademark of Silitics GmbH in the European Union. The
+licenses do not grant rights to use it. See the
 [Rugix Trademark Policy](https://rugix.org/legal/trademark-policy).
 
 ---
