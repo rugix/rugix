@@ -13,6 +13,7 @@ use rugix_admission::Admitted;
 use rugix_admission::Installed;
 use rugix_admission::Rejected;
 use rugix_admission::Scope;
+use rugix_admission::VersionOverride;
 use rugix_authorization::AuthorizedInstall;
 use rugix_authorization::InstallReboot;
 use rugix_authorization::InstallRequest;
@@ -179,6 +180,8 @@ pub enum BundleInstallEvent {
     },
     /// A component compatibility check was skipped.
     CompatibilityCheckSkipped { scope: String, reason: String },
+    /// The comparison of a version with its minimum was skipped.
+    VersionCheckSkipped { scope: String, reason: String },
     /// A component compatibility check failed.
     CompatibilityCheckFailed {
         /// Component compatibility report.
@@ -193,6 +196,9 @@ pub(crate) struct BundleInstallOptions {
     pub(crate) root_cert: Option<Vec<u8>>,
     pub(crate) insecure_skip_bundle_verification: bool,
     pub(crate) skip_compatibility_check: bool,
+    /// Allow a version below the minimum.
+    #[serde(default)]
+    pub(crate) allow_downgrade: bool,
     /// Device-specific configuration for the app installed by the bundle.
     pub(crate) app_configuration: Option<AppConfiguration>,
     /// Origin to record with the generation of the app installed by the bundle.
@@ -317,7 +323,7 @@ fn install_bundle(
         kind,
         |bundle_reader| match &target {
             ResolvedInstallTarget::Apps(manager) => {
-                let policy = context.admission_policy();
+                let policy = context.admission_policy()?;
                 apps::install_payloads(
                     &policy,
                     manager,
@@ -350,7 +356,7 @@ fn install_bundle(
                 let bundle = system::install_payloads(
                     &target.system,
                     config,
-                    &context.admission_policy(),
+                    &context.admission_policy()?,
                     bundle_reader,
                     target.boot_group(),
                     authorized,
@@ -446,6 +452,7 @@ pub(crate) fn install_request<'options>(
         root_cert: options.root_cert.as_deref(),
         skip_verification: options.insecure_skip_bundle_verification,
         skip_compatibility_check: options.skip_compatibility_check,
+        allow_downgrade: options.allow_downgrade,
         reboot: match target {
             InstallTarget::System { reboot, .. } => reboot.map(InstallReboot::from),
             InstallTarget::Apps => None,
@@ -594,6 +601,7 @@ fn admit_bundle(
     policy: &AdmissionPolicy,
     installed: impl FnOnce() -> CtrlResult<Installed<ComponentLocation>>,
     skip: Option<&AdmissionOverride>,
+    version_skip: Option<&VersionOverride>,
     kind: BundleKind,
     events: &mut dyn EventSink<BundleInstallEvent>,
 ) -> CtrlResult<AdmittedReader> {
@@ -606,8 +614,15 @@ fn admit_bundle(
         .transpose()
         .whatever("unable to load installed components")?;
     let admission = reader
-        .admit(policy, installed.as_ref(), skip)
+        .admit(policy, installed.as_ref(), skip, version_skip)
         .whatever("unable to check component compatibility")?;
+    if version_skip.is_some() {
+        warn!(scope = kind.scope(), "skipping version check");
+        events.emit(BundleInstallEvent::VersionCheckSkipped {
+            scope: kind.scope().to_owned(),
+            reason: "explicit --insecure-allow-downgrade option".to_owned(),
+        });
+    }
     match admission {
         Ok((reader, Admitted::Compatible(_))) => Ok(reader),
         Ok((reader, Admitted::Undeclared)) => {
@@ -626,6 +641,7 @@ fn admit_bundle(
             );
             Ok(reader)
         }
+        Err(Rejected::Version(rejection)) => bail!("{rejection}"),
         Err(Rejected::Undeclared) => bail!(
             "{} bundle does not declare required component metadata; use --skip-compatibility-check to bypass the configured policy",
             match kind {

@@ -15,6 +15,9 @@
     },
     "encryption": {
       "$ref": "#/$defs/rugix_ctrl.config.EncryptionConfig"
+    },
+    "bundle-policy": {
+      "$ref": "#/$defs/rugix_ctrl.config.BundlePolicyConfig"
     }
   },
   "required": [],
@@ -95,6 +98,29 @@
       "required": [
         "roots"
       ],
+      "unevaluatedProperties": false
+    },
+    "rugix_ctrl.config.BundlePolicyConfig": {
+      "type": "object",
+      "description": "Versions and products of the bundles that the device accepts.",
+      "properties": {
+        "product": {
+          "type": "string"
+        },
+        "require-app-products": {
+          "type": "boolean"
+        },
+        "minimum-system-version": {
+          "type": "string"
+        },
+        "minimum-app-versions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [],
       "unevaluatedProperties": false
     },
     "rugix_ctrl.config.CompatibilityConfig": {

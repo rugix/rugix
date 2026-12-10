@@ -22,10 +22,12 @@ use reportify::whatever;
 use rugix_admission::AdmissionOverride;
 use rugix_admission::AdmissionPolicy;
 use rugix_admission::Admitted;
+use rugix_admission::BundleVersions;
 use rugix_admission::ComponentSource;
 use rugix_admission::Installed;
 use rugix_admission::Rejected;
 use rugix_admission::Scope;
+use rugix_admission::VersionOverride;
 use rugix_admission::admit;
 use rugix_admission::declared_components;
 use rugix_admission::needs_installed;
@@ -378,18 +380,36 @@ impl AuthenticBundle {
         ))
     }
 
-    /// Decide whether the bundle may be installed on a device with the `installed`
-    /// components and the admission `policy`, unless `skip` skips the check.
+    /// Versions and products that the bundle declares.
     ///
-    /// The installed components are needed only if [`AuthenticBundle::needs_installed`]
-    /// says so. Only an admitted bundle provides its payloads for installation.
+    /// Fails if the declarations are invalid, see [`BundleVersions::parse`].
+    pub fn versions(&self) -> BundleResult<BundleVersions> {
+        let header = self.header();
+        BundleVersions::parse(
+            header.version.as_deref(),
+            header.version_floor.as_deref(),
+            &header.products,
+            matches!(self.scope()?, Scope::App(_)),
+        )
+        .whatever("invalid version or products in the bundle header")
+    }
+
+    /// Decide whether the bundle may be installed on a device with the `installed`
+    /// components and the admission `policy`.
+    ///
+    /// `version_skip` skips the comparison with the minimum version, and `skip` the
+    /// compatibility check. The installed components are needed only if
+    /// [`AuthenticBundle::needs_installed`] says so. Only an admitted bundle provides its
+    /// payloads for installation.
     pub fn admit<S: ComponentSource>(
         self,
         policy: &AdmissionPolicy,
         installed: Option<&Installed<S>>,
         skip: Option<&AdmissionOverride>,
+        version_skip: Option<&VersionOverride>,
     ) -> BundleResult<AdmissionOutcome<S>> {
         let scope = self.scope()?;
+        let versions = self.versions()?;
         let declared = self
             .header()
             .components
@@ -404,17 +424,25 @@ impl AuthenticBundle {
             })
             .transpose()
             .whatever("invalid bundle component metadata")?;
-        Ok(admit(policy, installed, &scope, declared.as_deref(), skip)
-            .whatever("unable to decide on the admission of the bundle")?
-            .map(|admitted| {
-                (
-                    AdmittedBundle {
-                        bundle: self,
-                        scope,
-                    },
-                    admitted,
-                )
-            }))
+        Ok(admit(
+            policy,
+            installed,
+            &scope,
+            &versions,
+            declared.as_deref(),
+            skip,
+            version_skip,
+        )
+        .whatever("unable to decide on the admission of the bundle")?
+        .map(|admitted| {
+            (
+                AdmittedBundle {
+                    bundle: self,
+                    scope,
+                },
+                admitted,
+            )
+        }))
     }
 }
 

@@ -6,6 +6,11 @@ use rugix_component_set::Component;
 use crate::AdmissionResult;
 use crate::inventory::ComponentSource;
 use crate::inventory::Inventory;
+use crate::versions::BundlePolicy;
+use crate::versions::BundleVersions;
+use crate::versions::VersionOverride;
+use crate::versions::VersionRejection;
+use crate::versions::check_versions;
 
 /// What an update changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,17 +27,28 @@ pub enum Scope {
 #[derive(Debug)]
 pub struct AdmissionPolicy {
     require_bundle_components: bool,
+    bundles: BundlePolicy,
 }
 
 impl AdmissionPolicy {
-    /// Policy from the device configuration.
+    /// Policy from the device configuration, with the versions and products that it
+    /// accepts.
     ///
     /// Rugix Ctrl creates the policy only where it loads its configuration, which
     /// Clippy's `disallowed-methods` lint enforces.
-    pub fn from_device_configuration(require_bundle_components: bool) -> Self {
+    pub fn from_device_configuration(
+        require_bundle_components: bool,
+        bundles: BundlePolicy,
+    ) -> Self {
         Self {
             require_bundle_components,
+            bundles,
         }
+    }
+
+    /// Versions and products that the policy accepts.
+    pub fn bundles(&self) -> &BundlePolicy {
+        &self.bundles
     }
 
     /// Whether bundles must declare their components.
@@ -111,25 +127,35 @@ pub enum Admitted<S> {
 /// A rejected update.
 #[derive(Debug)]
 pub enum Rejected<S> {
+    /// The update's version or product is not accepted.
+    Version(Box<VersionRejection>),
     /// The update declares no components, but the policy requires them.
     Undeclared,
     /// The components after the update are inconsistent.
     Incompatible(Inventory<S>),
 }
 
-/// Decide whether an update with `scope` that declares `declared` may be installed on a
-/// device with the `installed` components.
+/// Decide whether an update with `scope` that declares `versions` and the components
+/// `declared` may be installed on a device with the `installed` components.
 ///
-/// App updates without declared components are still checked, since replacing an app's
-/// generation removes the components of the previous one. Fails if the decision needs
-/// the installed components, see [`needs_installed`], and they are not given.
+/// The update's product and version are checked first, see
+/// [`check_versions`](crate::check_versions). `version_skip` skips only the comparison
+/// with the minimum, and `skip` only the compatibility check. App updates without
+/// declared components are still checked, since replacing an app's generation removes
+/// the components of the previous one. Fails if the decision needs the installed
+/// components, see [`needs_installed`], and they are not given.
 pub fn admit<S: ComponentSource>(
     policy: &AdmissionPolicy,
     installed: Option<&Installed<S>>,
     scope: &Scope,
+    versions: &BundleVersions,
     declared: Option<&[(String, Component)]>,
     skip: Option<&AdmissionOverride>,
+    version_skip: Option<&VersionOverride>,
 ) -> AdmissionResult<Decision<S>> {
+    if let Err(rejection) = check_versions(&policy.bundles, None, scope, versions, version_skip) {
+        return Ok(Err(Rejected::Version(Box::new(rejection))));
+    }
     if skip.is_some() {
         return Ok(Ok(Admitted::Skipped));
     }

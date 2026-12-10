@@ -13,6 +13,22 @@
   `rugix-bundler inspect` and `rugix-ctrl bundle inspect` show them. Older Rugix Ctrl
   releases ignore them and install versioned bundles as before.
 
+- Rugix Ctrl refuses bundles below a configured minimum version. Under
+  `[bundle-policy]` in `/etc/rugix/ctrl.toml`, `minimum-system-version` applies to full
+  and incremental system updates, and `minimum-app-versions` to the apps it names. If a
+  minimum applies, bundles without a version are refused. Since `ctrl.toml` is part of
+  the system image, a system update raises the minimum by shipping a higher one.
+  `--insecure-allow-downgrade` of `rugix-ctrl update install` and `rugix-ctrl apps
+  install` skips the comparison, emits a `VersionCheckSkipped` event, and requires
+  `dangerously-insecure` for daemon clients.
+
+- With `product` under `[bundle-policy]`, Rugix Ctrl refuses system bundles that do not
+  list the product, and app bundles that list products but not it. App bundles without
+  products are accepted on any device, unless `require-app-products` is set. There is no
+  override for the product check. Rugix Ctrl also refuses bundles with invalid
+  versions, floors, or products, and refuses to load a `[bundle-policy]` with unknown
+  or invalid settings.
+
 ### Block Indices
 
 - This is a breaking change: every payload needs a block encoding, so that devices

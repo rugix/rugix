@@ -36,7 +36,7 @@ impl ExecutionContext<'_> {
     }
 
     /// Admission policy of the loaded Rugix Ctrl configuration.
-    pub(crate) fn admission_policy(&self) -> rugix_admission::AdmissionPolicy {
+    pub(crate) fn admission_policy(&self) -> CtrlResult<rugix_admission::AdmissionPolicy> {
         self.device.admission_policy()
     }
 

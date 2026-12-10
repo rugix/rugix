@@ -13,4 +13,5 @@ disallowed-methods = [
     { path = "rugix_admission::Locked::loaded", reason = "app changes are decided against components loaded under the lock, see `rugix-ctrl/src/components/installed.rs`" },
     { path = "rugix_admission::Installed::loaded", reason = "admission must see every installed component, see `rugix-ctrl/src/components/installed.rs`" },
     { path = "rugix_admission::AdmissionOverride::skip_compatibility_check", reason = "skipping the compatibility check is an authorized decision, see `rugix-authorization`" },
+    { path = "rugix_admission::VersionOverride::allow_downgrade", reason = "allowing a downgrade is an authorized decision, see `rugix-authorization`" },
 ]

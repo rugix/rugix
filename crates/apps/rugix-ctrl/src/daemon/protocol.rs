@@ -565,6 +565,7 @@ mod tests {
                             .unwrap(),
                     ),
                     root_cert: Some(b"certificate".to_vec()),
+                    allow_downgrade: true,
                     app_configuration: Some(configuration.clone()),
                     ..Default::default()
                 },
@@ -651,6 +652,11 @@ mod tests {
             serde_json::to_value(BundleInstallEvent::CompatibilityCheckSkipped {
                 scope: "system".to_owned(),
                 reason: "no components".to_owned(),
+            })
+            .unwrap(),
+            serde_json::to_value(BundleInstallEvent::VersionCheckSkipped {
+                scope: "app".to_owned(),
+                reason: "explicit override".to_owned(),
             })
             .unwrap(),
             serde_json::to_value(AppLifecycleEvent::ActivationCompleted {

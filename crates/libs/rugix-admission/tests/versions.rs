@@ -1,6 +1,16 @@
 //! Tests for the versions and products that bundles declare.
 
+#![expect(clippy::disallowed_methods, reason = "tests choose overrides")]
+
+use rugix_admission::BundlePolicy;
 use rugix_admission::BundleVersions;
+use rugix_admission::Minimum;
+use rugix_admission::MinimumSource;
+use rugix_admission::Scope;
+use rugix_admission::VersionOverride;
+use rugix_admission::VersionRejection;
+use rugix_admission::check_versions;
+use rugix_admission::component_set::Version;
 
 fn parse(
     version: Option<&str>,
@@ -51,4 +61,163 @@ fn invalid_declarations_are_refused() {
             "{version:?} {floor:?} {products:?} {app_bundle}"
         );
     }
+}
+
+fn version(version: &str) -> Version {
+    Version::parse(version).unwrap()
+}
+
+/// Verifies the product rules for every scope: system bundles must list the device's
+/// product, app bundles must list it only if they list products or the policy requires
+/// products of apps, and the override never skips the check.
+#[test]
+fn products_are_checked_by_scope() {
+    let app = Scope::App("web".to_owned());
+    for scope in [Scope::System, Scope::Incremental, app] {
+        for (configured, require_app_products) in [
+            (None, false),
+            (Some("gateway"), false),
+            (Some("gateway"), true),
+        ] {
+            let mut policy = BundlePolicy::new().with_required_app_products(require_app_products);
+            if let Some(product) = configured {
+                policy = policy.with_product(product);
+            }
+            for products in [
+                &[][..],
+                &["gateway"][..],
+                &["panel"][..],
+                &["panel", "gateway"][..],
+            ] {
+                let versions = parse(None, None, products, false).unwrap();
+                let listed = products.contains(&"gateway");
+                let expected = match (configured, &scope) {
+                    (None, _) => true,
+                    (Some(_), Scope::App(_)) => {
+                        listed || (products.is_empty() && !require_app_products)
+                    }
+                    (Some(_), _) => listed,
+                };
+                for skip in [None, Some(&VersionOverride::allow_downgrade())] {
+                    let result = check_versions(&policy, None, &scope, &versions, skip);
+                    assert_eq!(
+                        result.is_ok(),
+                        expected,
+                        "{scope:?} {configured:?} {require_app_products} {products:?}"
+                    );
+                    if !expected {
+                        assert!(matches!(
+                            result,
+                            Err(VersionRejection::ProductMismatch { .. })
+                        ));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Verifies that the stricter of the configured minimum and the floor applies, that a
+/// version must be at least the minimum, that bundles without a version are refused only
+/// if a minimum applies, and that the override skips only the comparison.
+#[test]
+fn versions_are_compared_with_the_stricter_minimum() {
+    let policy = BundlePolicy::new()
+        .with_minimum_system_version(version("5.2.0"))
+        .with_minimum_app_version("web", version("1.4.0"));
+    let web = Scope::App("web".to_owned());
+    let other = Scope::App("other".to_owned());
+    let cases = [
+        // (scope, floor, version, expected minimum)
+        (
+            Scope::System,
+            None,
+            Some("5.1.9"),
+            Some(("5.2.0", MinimumSource::Configured)),
+        ),
+        (
+            Scope::System,
+            None,
+            Some("5.2.0-rc.1"),
+            Some(("5.2.0", MinimumSource::Configured)),
+        ),
+        (Scope::System, None, Some("5.2.0"), None),
+        (Scope::Incremental, None, Some("5.3"), None),
+        (
+            Scope::Incremental,
+            None,
+            None,
+            Some(("5.2.0", MinimumSource::Configured)),
+        ),
+        (
+            web.clone(),
+            None,
+            Some("1.3.0"),
+            Some(("1.4.0", MinimumSource::Configured)),
+        ),
+        (
+            web.clone(),
+            Some("1.2.0"),
+            Some("1.3.0"),
+            Some(("1.4.0", MinimumSource::Configured)),
+        ),
+        (
+            web.clone(),
+            Some("1.6.0"),
+            Some("1.5.0"),
+            Some(("1.6.0", MinimumSource::Floor)),
+        ),
+        (web.clone(), Some("1.6.0"), Some("1.6.0"), None),
+        (
+            web.clone(),
+            Some("1.6.0"),
+            None,
+            Some(("1.6.0", MinimumSource::Floor)),
+        ),
+        (other.clone(), None, None, None),
+        (
+            other.clone(),
+            Some("2.0"),
+            Some("1.9"),
+            Some(("2.0", MinimumSource::Floor)),
+        ),
+    ];
+    for (scope, floor, declared, refused) in cases {
+        let versions = parse(declared, None, &[], false).unwrap();
+        let floor = floor.map(version);
+        let result = check_versions(&policy, floor.as_ref(), &scope, &versions, None);
+        match refused {
+            None => assert_eq!(result, Ok(()), "{scope:?} {floor:?} {declared:?}"),
+            Some((minimum, source)) => {
+                assert_eq!(
+                    result,
+                    Err(VersionRejection::BelowMinimum {
+                        minimum: Minimum {
+                            version: version(minimum),
+                            source,
+                        },
+                        version: declared.map(version),
+                    }),
+                    "{scope:?} {floor:?} {declared:?}"
+                );
+                let skip = VersionOverride::allow_downgrade();
+                assert_eq!(
+                    check_versions(&policy, floor.as_ref(), &scope, &versions, Some(&skip)),
+                    Ok(())
+                );
+            }
+        }
+    }
+    // Without any minimum, bundles without a version are accepted as before.
+    let unversioned = parse(None, None, &[], false).unwrap();
+    assert_eq!(
+        check_versions(
+            &BundlePolicy::new(),
+            None,
+            &Scope::System,
+            &unversioned,
+            None
+        ),
+        Ok(())
+    );
 }

@@ -215,9 +215,13 @@ pub(crate) mod testing {
         )?;
         let (reader, _) = reader
             .admit::<()>(
-                &AdmissionPolicy::from_device_configuration(false),
+                &AdmissionPolicy::from_device_configuration(
+                    false,
+                    rugix_admission::BundlePolicy::new(),
+                ),
                 None,
                 Some(&AdmissionOverride::skip_compatibility_check()),
+                None,
             )?
             .unwrap_or_else(|_| unreachable!("skipped admission never rejects"));
         Ok(reader)

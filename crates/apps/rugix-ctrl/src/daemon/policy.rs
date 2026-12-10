@@ -327,6 +327,10 @@ mod tests {
         options.skip_compatibility_check = true;
         overrides.push(options);
 
+        let mut options = secure_options();
+        options.allow_downgrade = true;
+        overrides.push(options);
+
         for options in overrides {
             assert!(
                 secure_policy

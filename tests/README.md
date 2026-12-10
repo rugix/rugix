@@ -139,6 +139,34 @@ refuse downgrades.
   `mismatched_app_change_proofs_are_refused`, and
   `app_change_proofs_are_bound_to_their_app_manager`.
 
+### Rollback Protection
+
+Rugix Ctrl installs a bundle only if the version in its authenticated header is at
+least the minimum that applies to it, and only if it is built for the device's
+product. `/etc/rugix/ctrl.toml` configures the minimum of full and incremental
+system updates, the minimum of each app, and the product. If a minimum applies,
+bundles without a version are refused. System bundles must list the configured
+product, and app bundles that list products must include it.
+`--insecure-allow-downgrade` skips only the comparison with the minimum.
+
+- System tests: `test_security_rollback.py` refuses incremental updates below the
+  minimum, with a prerelease of the minimum, and without a version before their
+  script runs, installs updates at or above it, and installs a refused version as
+  root with `--insecure-allow-downgrade`. Without a minimum, updates without a
+  version install as before. It refuses system updates that do not list the
+  configured product, also with the override, and a full system update below the
+  minimum or for another product before it writes the spare partitions or selects
+  the spare group. `test_security_rollback_apps.py` refuses app bundles below the
+  app's minimum, without a version, and for another product, leaving no
+  generation behind, installs product-independent app bundles and app bundles
+  for the product, and refuses product-independent app bundles once the device
+  requires products of apps.
+- Unit tests: `crates/libs/rugix-admission/tests/versions.rs`, which checks every
+  scope against the product rules and the minimums, the version tests of
+  `crates/libs/rugix-bundle-core/tests/admission.rs` and of the header format,
+  `bundle_policies_are_validated_on_load` in Rugix Ctrl, and Rugix Bundler's
+  `tests/versioning.rs`.
+
 ### Authorization
 
 Clients of the Rugix Ctrl daemon may perform only the operations that the

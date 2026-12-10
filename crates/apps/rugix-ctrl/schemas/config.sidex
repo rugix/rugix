@@ -11,6 +11,24 @@ record Config {
     install?: InstallConfig,
     /// Decryption of encrypted bundles.
     encryption?: EncryptionConfig,
+    /// Versions and products of the bundles that the device accepts.
+    bundle_policy?: BundlePolicyConfig,
+}
+
+/// Versions and products of the bundles that the device accepts.
+#[json(rename_all = "kebab-case")]
+record BundlePolicyConfig {
+    /// Product of the device.
+    ///
+    /// System bundles must list it. App bundles that list products must list it, while
+    /// app bundles without products are accepted.
+    product?: string,
+    /// Also refuse app bundles that list no products. Requires `product`.
+    require_app_products?: bool,
+    /// Minimum version of full and incremental system updates.
+    minimum_system_version?: string,
+    /// Minimum version of each app, by app name.
+    minimum_app_versions?: [string: string],
 }
 
 /// Decryption of encrypted bundles.

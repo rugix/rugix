@@ -11,6 +11,7 @@ use rugix_admission::AdmissionOverride;
 use rugix_admission::AdmissionPolicy;
 use rugix_admission::Admitted;
 use rugix_admission::AppChange;
+use rugix_admission::BundleVersions;
 use rugix_admission::ComponentSource;
 use rugix_admission::Decision;
 use rugix_admission::Entry;
@@ -64,7 +65,21 @@ fn decide(
     declared: Option<&[(String, Component)]>,
     skip: Option<&AdmissionOverride>,
 ) -> Decision<Source> {
-    admit(policy, Some(installed), scope, declared, skip).unwrap()
+    admit(
+        policy,
+        Some(installed),
+        scope,
+        &unversioned(),
+        declared,
+        skip,
+        None,
+    )
+    .unwrap()
+}
+
+/// Versions of a bundle that declares neither a version nor products.
+fn unversioned() -> BundleVersions {
+    BundleVersions::parse(None, None, &[], false).unwrap()
 }
 
 /// Device whose system provides `os` 1.0.0 and whose app `web` requires `os` 1.x.
@@ -94,7 +109,10 @@ fn system(version: &str) -> Vec<(String, Component)> {
 }
 
 fn policy(require_bundle_components: bool) -> AdmissionPolicy {
-    AdmissionPolicy::from_device_configuration(require_bundle_components)
+    AdmissionPolicy::from_device_configuration(
+        require_bundle_components,
+        rugix_admission::BundlePolicy::new(),
+    )
 }
 
 /// Verifies that a system update is admitted only if the installed components still
@@ -267,9 +285,18 @@ fn installed_components_are_needed_only_for_checks() {
     assert!(needs_installed(&policy(false), &Scope::System, true, None));
     assert!(needs_installed(&policy(false), &app, false, None));
     assert!(!needs_installed(&policy(true), &app, false, None));
-    assert!(admit::<Source>(&policy(false), None, &app, None, None).is_err());
+    let none = unversioned();
+    assert!(admit::<Source>(&policy(false), None, &app, &none, None, None, None).is_err());
     assert!(matches!(
-        admit::<Source>(&policy(false), None, &Scope::System, None, None),
+        admit::<Source>(
+            &policy(false),
+            None,
+            &Scope::System,
+            &none,
+            None,
+            None,
+            None
+        ),
         Ok(Ok(Admitted::Undeclared))
     ));
 }

@@ -49,6 +49,10 @@ fn overriding_requests() -> Vec<InstallRequest<'static>> {
             skip_compatibility_check: true,
             ..InstallRequest::default()
         },
+        InstallRequest {
+            allow_downgrade: true,
+            ..InstallRequest::default()
+        },
     ]
 }
 
@@ -68,6 +72,15 @@ fn root_may_request_everything() {
         })
         .unwrap();
     assert!(authorized.admission_override().is_some());
+    assert!(authorized.version_override().is_none());
+    let downgrade = root
+        .authorize_install(&InstallRequest {
+            allow_downgrade: true,
+            ..InstallRequest::default()
+        })
+        .unwrap();
+    assert!(downgrade.version_override().is_some());
+    assert!(downgrade.admission_override().is_none());
     assert!(
         root.authorize_app_lifecycle(true)
             .unwrap()

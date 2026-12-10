@@ -16,6 +16,7 @@ use rugix_bundle::signature::load_device_signatures;
 use rugix_bundle_core::TrustConfig;
 use tracing::warn;
 
+use crate::config::bundle_policy;
 use crate::config::load_ctrl_config;
 use crate::error::CtrlResult;
 use crate::schema::config::Config;
@@ -46,19 +47,21 @@ impl DeviceConfiguration {
         &self.config
     }
 
-    /// Admission policy that the configuration declares.
+    /// Admission policy that the configuration declares, including the versions and
+    /// products of the bundles that the device accepts.
     #[expect(
         clippy::disallowed_methods,
         reason = "the device configuration is the source of the admission policy"
     )]
-    pub(crate) fn admission_policy(&self) -> AdmissionPolicy {
-        AdmissionPolicy::from_device_configuration(
+    pub(crate) fn admission_policy(&self) -> CtrlResult<AdmissionPolicy> {
+        Ok(AdmissionPolicy::from_device_configuration(
             self.config
                 .compatibility
                 .as_ref()
                 .and_then(|compatibility| compatibility.require_bundle_components)
                 .unwrap_or(false),
-        )
+            bundle_policy(self.config.bundle_policy.as_ref())?,
+        ))
     }
 
     /// Load the trust anchors that the configuration declares.
@@ -105,9 +108,13 @@ pub(crate) fn admitted_for_tests(
 ) -> rugix_bundle::reader::AdmittedReader {
     let (reader, _) = reader
         .admit::<()>(
-            &AdmissionPolicy::from_device_configuration(false),
+            &AdmissionPolicy::from_device_configuration(
+                false,
+                rugix_admission::BundlePolicy::new(),
+            ),
             None,
             Some(&rugix_admission::AdmissionOverride::skip_compatibility_check()),
+            None,
         )
         .unwrap()
         .unwrap_or_else(|_| unreachable!("skipped admission never rejects"));
@@ -300,6 +307,7 @@ mod tests {
         let policy = |config: &str| {
             super::DeviceConfiguration::for_tests(parse_ctrl_config(config).unwrap())
                 .admission_policy()
+                .unwrap()
                 .requires_bundle_components()
         };
         assert!(!policy(""));

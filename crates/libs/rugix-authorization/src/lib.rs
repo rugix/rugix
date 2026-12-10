@@ -41,6 +41,7 @@ use reportify::Report;
 use reportify::bail;
 use rugix_admission::AdmissionOverride;
 use rugix_admission::Scope;
+use rugix_admission::VersionOverride;
 use rugix_bundle_core::Overrides;
 use rugix_bundle_core::VerifiedBundle;
 use si_crypto_hashes::HashDigest;
@@ -131,7 +132,8 @@ impl Authority {
         let has_override = request.bundle_hash.is_some()
             || request.root_cert.is_some()
             || request.skip_verification
-            || request.skip_compatibility_check;
+            || request.skip_compatibility_check
+            || request.allow_downgrade;
         if let Some(policy) = &self.daemon {
             if has_override && !policy.dangerously_insecure {
                 bail!(
@@ -168,6 +170,9 @@ impl Authority {
             admission_override: request
                 .skip_compatibility_check
                 .then(AdmissionOverride::skip_compatibility_check),
+            version_override: request
+                .allow_downgrade
+                .then(VersionOverride::allow_downgrade),
             reboot: request.reboot,
             sets_app_configuration: request.sets_app_configuration,
         })
@@ -275,6 +280,8 @@ pub struct InstallRequest<'request> {
     pub skip_verification: bool,
     /// Whether to skip the compatibility check.
     pub skip_compatibility_check: bool,
+    /// Whether to allow a version below the minimum.
+    pub allow_downgrade: bool,
     /// What the request explicitly asks for after the update, if anything.
     pub reboot: Option<InstallReboot>,
     /// Whether the request sets the configuration of the installed app.
@@ -290,6 +297,7 @@ pub struct InstallRequest<'request> {
 ///     rugix_authorization::AuthorizedInstall {
 ///         overrides: rugix_bundle_core::Overrides::none(),
 ///         admission_override: None,
+///         version_override: None,
 ///         reboot: None,
 ///         sets_app_configuration: false,
 ///     }
@@ -299,6 +307,7 @@ pub struct InstallRequest<'request> {
 pub struct AuthorizedInstall {
     overrides: Overrides,
     admission_override: Option<AdmissionOverride>,
+    version_override: Option<VersionOverride>,
     reboot: Option<InstallReboot>,
     sets_app_configuration: bool,
 }
@@ -312,6 +321,12 @@ impl AuthorizedInstall {
     /// Override of the compatibility check, if the installation skips it.
     pub fn admission_override(&self) -> Option<&AdmissionOverride> {
         self.admission_override.as_ref()
+    }
+
+    /// Override that allows a version below the minimum, if the installation may use
+    /// it.
+    pub fn version_override(&self) -> Option<&VersionOverride> {
+        self.version_override.as_ref()
     }
 
     /// Check that the installation can do what it requests after an update of `scope`.

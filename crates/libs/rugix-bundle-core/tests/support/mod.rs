@@ -185,9 +185,12 @@ pub fn trusting(hash: HashDigest) -> Overrides {
     reason = "tests choose the admission policy"
 )]
 pub fn admitted(bundle: rugix_bundle_core::AuthenticBundle) -> rugix_bundle_core::AdmittedBundle {
-    let policy = rugix_admission::AdmissionPolicy::from_device_configuration(false);
+    let policy = rugix_admission::AdmissionPolicy::from_device_configuration(
+        false,
+        rugix_admission::BundlePolicy::new(),
+    );
     let (bundle, _) = bundle
-        .admit::<()>(&policy, None, None)
+        .admit::<()>(&policy, None, None, None)
         .unwrap()
         .unwrap_or_else(|_| panic!("the bundle is rejected"));
     bundle

@@ -20,7 +20,7 @@
 //! use reportify::ResultExt;
 //! use rugix_bundle::BundleResult;
 //! use rugix_bundle::reader::{BundleReader, BundleSource};
-//! use rugix_admission::AdmissionPolicy;
+//! use rugix_admission::{AdmissionPolicy, BundlePolicy};
 //! use rugix_bundle_core::{Overrides, TrustConfig};
 //! # fn main() -> BundleResult<()> {
 //! # let temporary = tempfile::tempdir().whatever("unable to create example directory")?;
@@ -44,8 +44,8 @@
 //! let bundle =
 //!     BundleReader::start(source)?.authenticate(&TrustConfig::empty(), &overrides, &[])?;
 //! // Admit the bundle, which declares no components.
-//! let policy = AdmissionPolicy::from_device_configuration(false);
-//! let Ok((mut bundle, _)) = bundle.admit::<()>(&policy, None, None)? else {
+//! let policy = AdmissionPolicy::from_device_configuration(false, BundlePolicy::new());
+//! let Ok((mut bundle, _)) = bundle.admit::<()>(&policy, None, None, None)? else {
 //!     panic!("the bundle is incompatible");
 //! };
 //!
@@ -167,6 +167,7 @@ use rugix_admission::Admitted;
 use rugix_admission::ComponentSource;
 use rugix_admission::Installed;
 use rugix_admission::Rejected;
+use rugix_admission::VersionOverride;
 use rugix_bundle_core::AdmittedBundle;
 use rugix_bundle_core::AuthenticBundle;
 use rugix_bundle_core::DeltaOutputVerifier;
@@ -373,6 +374,7 @@ impl AuthenticReader {
         policy: &AdmissionPolicy,
         installed: Option<&Installed<S>>,
         skip: Option<&AdmissionOverride>,
+        version_skip: Option<&VersionOverride>,
     ) -> BundleResult<ReaderAdmission<S>> {
         let Self {
             cursor,
@@ -383,7 +385,7 @@ impl AuthenticReader {
             mid_payload,
         } = self;
         Ok(bundle
-            .admit(policy, installed, skip)?
+            .admit(policy, installed, skip, version_skip)?
             .map(|(bundle, admitted)| {
                 (
                     PayloadsReader {

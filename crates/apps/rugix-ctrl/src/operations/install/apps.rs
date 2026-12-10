@@ -75,6 +75,7 @@ pub(crate) fn install_payloads(
         admission_policy,
         || crate::components::load_installed(app_manager),
         authorized.admission_override(),
+        authorized.version_override(),
         BundleKind::App,
         events,
     )?;

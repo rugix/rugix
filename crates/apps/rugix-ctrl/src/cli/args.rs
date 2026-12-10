@@ -169,6 +169,12 @@ pub enum UpdateCommand {
         /// Skip component compatibility checks.
         #[clap(long)]
         skip_compatibility_check: bool,
+        /// Install a version below the minimum (insecure, do not use in production).
+        ///
+        /// Skips only the comparison with the minimum version that the device
+        /// configuration or the app's floor sets. The product check still applies.
+        #[clap(long)]
+        insecure_allow_downgrade: bool,
         /// Root certificate to use for signature verification.
         ///
         /// This replaces the configured root certificates. It cannot be used when
@@ -376,6 +382,12 @@ pub enum AppsCommand {
         /// Skip component compatibility checks.
         #[clap(long)]
         skip_compatibility_check: bool,
+        /// Install a version below the minimum (insecure, do not use in production).
+        ///
+        /// Skips only the comparison with the minimum version that the device
+        /// configuration or the app's floor sets. The product check still applies.
+        #[clap(long)]
+        insecure_allow_downgrade: bool,
         /// Root certificate to use for signature verification.
         ///
         /// This replaces the configured root certificates. It cannot be used when

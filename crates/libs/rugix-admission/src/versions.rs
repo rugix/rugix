@@ -1,10 +1,13 @@
 //! Versions and products that bundles declare, for rollback protection.
 
+use std::collections::BTreeMap;
+
 use reportify::ResultExt;
 use reportify::bail;
 use rugix_component_set::Version;
 
 use crate::AdmissionResult;
+use crate::admission::Scope;
 
 /// Version, version floor, and products that a bundle declares.
 ///
@@ -76,5 +79,205 @@ impl BundleVersions {
     /// Products that the bundle is built for.
     pub fn products(&self) -> &[String] {
         &self.products
+    }
+}
+
+/// Device policy for the versions and products of bundles.
+///
+/// Part of the [`AdmissionPolicy`](crate::AdmissionPolicy), which only the device
+/// configuration creates.
+#[derive(Debug, Clone, Default)]
+pub struct BundlePolicy {
+    product: Option<String>,
+    require_app_products: bool,
+    minimum_system_version: Option<Version>,
+    minimum_app_versions: BTreeMap<String, Version>,
+}
+
+impl BundlePolicy {
+    /// Policy that accepts bundles of every version and product.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Refuse system bundles that do not list `product`, and app bundles that list
+    /// products but not `product`.
+    pub fn with_product(mut self, product: impl Into<String>) -> Self {
+        self.product = Some(product.into());
+        self
+    }
+
+    /// Also refuse app bundles that list no products, if a product is configured.
+    pub fn with_required_app_products(mut self, required: bool) -> Self {
+        self.require_app_products = required;
+        self
+    }
+
+    /// Refuse system updates below `version`.
+    pub fn with_minimum_system_version(mut self, version: Version) -> Self {
+        self.minimum_system_version = Some(version);
+        self
+    }
+
+    /// Refuse versions of `app` below `version`.
+    pub fn with_minimum_app_version(mut self, app: impl Into<String>, version: Version) -> Self {
+        self.minimum_app_versions.insert(app.into(), version);
+        self
+    }
+
+    /// Configured product, if any.
+    pub fn product(&self) -> Option<&str> {
+        self.product.as_deref()
+    }
+
+    /// Configured minimum version of system updates, if any.
+    pub fn minimum_system_version(&self) -> Option<&Version> {
+        self.minimum_system_version.as_ref()
+    }
+
+    /// Configured minimum version of `app`, if any.
+    pub fn minimum_app_version(&self, app: &str) -> Option<&Version> {
+        self.minimum_app_versions.get(app)
+    }
+}
+
+/// Explicit override that admits a version below the minimum.
+#[derive(Debug)]
+pub struct VersionOverride {
+    _private: (),
+}
+
+impl VersionOverride {
+    /// Allow a downgrade, as `--insecure-allow-downgrade` requests.
+    ///
+    /// Rugix Ctrl creates this override only where it converts the options of a request,
+    /// which Clippy's `disallowed-methods` lint enforces. It skips only the comparison
+    /// with the minimum, never the product check.
+    pub fn allow_downgrade() -> Self {
+        Self { _private: () }
+    }
+}
+
+/// Where a minimum version comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MinimumSource {
+    /// The device configuration.
+    Configured,
+    /// The floor recorded on the device.
+    Floor,
+}
+
+/// Minimum version that applies to a bundle or generation, with its source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Minimum {
+    /// The minimum version.
+    pub version: Version,
+    /// Where the minimum comes from.
+    pub source: MinimumSource,
+}
+
+/// Why a version or product check refused a bundle or generation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VersionRejection {
+    /// The bundle is not built for the configured product.
+    ProductMismatch {
+        /// The configured product.
+        product: String,
+    },
+    /// The version is absent or below the minimum.
+    BelowMinimum {
+        /// The minimum that applies.
+        minimum: Minimum,
+        /// The version, if any.
+        version: Option<Version>,
+    },
+}
+
+impl std::fmt::Display for VersionRejection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ProductMismatch { product } => {
+                write!(f, "the bundle is not built for the product {product:?}")
+            }
+            Self::BelowMinimum { minimum, version } => {
+                let source = match minimum.source {
+                    MinimumSource::Configured => "configured in /etc/rugix/ctrl.toml",
+                    MinimumSource::Floor => "recorded on the device",
+                };
+                match version {
+                    Some(version) => write!(
+                        f,
+                        "version {version} is below the minimum version {} {source}",
+                        minimum.version
+                    ),
+                    None => write!(
+                        f,
+                        "the bundle declares no version, but the minimum version {} {source} applies",
+                        minimum.version
+                    ),
+                }
+            }
+        }
+    }
+}
+
+/// Check `versions` of a bundle or generation with `scope` against `policy` and the
+/// device `floor` of its app, unless `skip` allows a downgrade.
+///
+/// The product check applies even with `skip`.
+#[expect(
+    clippy::result_large_err,
+    reason = "rejections are rare and carry the versions that explain them"
+)]
+pub fn check_versions(
+    policy: &BundlePolicy,
+    floor: Option<&Version>,
+    scope: &Scope,
+    versions: &BundleVersions,
+    skip: Option<&VersionOverride>,
+) -> Result<(), VersionRejection> {
+    if let Some(product) = &policy.product {
+        let listed = versions.products.contains(product);
+        let accepted = match scope {
+            Scope::System | Scope::Incremental => listed,
+            Scope::App(_) => {
+                listed || (versions.products.is_empty() && !policy.require_app_products)
+            }
+        };
+        if !accepted {
+            return Err(VersionRejection::ProductMismatch {
+                product: product.clone(),
+            });
+        }
+    }
+    let configured = match scope {
+        Scope::System | Scope::Incremental => policy.minimum_system_version.as_ref(),
+        Scope::App(app) => policy.minimum_app_versions.get(app),
+    };
+    let configured = configured.map(|version| Minimum {
+        version: version.clone(),
+        source: MinimumSource::Configured,
+    });
+    let floor = floor.map(|version| Minimum {
+        version: version.clone(),
+        source: MinimumSource::Floor,
+    });
+    let minimum = match (configured, floor) {
+        (Some(configured), Some(floor)) if floor.version > configured.version => Some(floor),
+        (Some(configured), _) => Some(configured),
+        (None, floor) => floor,
+    };
+    let Some(minimum) = minimum else {
+        return Ok(());
+    };
+    if skip.is_some() {
+        return Ok(());
+    }
+    match &versions.version {
+        Some(version) if *version >= minimum.version => Ok(()),
+        version => Err(VersionRejection::BelowMinimum {
+            minimum,
+            version: version.clone(),
+        }),
     }
 }

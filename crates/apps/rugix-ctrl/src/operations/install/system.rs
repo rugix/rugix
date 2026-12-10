@@ -83,6 +83,7 @@ pub(crate) fn install_payloads(
             crate::components::load_installed(&apps)
         },
         authorized.admission_override(),
+        authorized.version_override(),
         BundleKind::System,
         events,
     )?;
@@ -884,7 +885,9 @@ mod tests {
         install_payloads(
             &system,
             &Config::default(),
-            &crate::trust::DeviceConfiguration::for_tests(Config::default()).admission_policy(),
+            &crate::trust::DeviceConfiguration::for_tests(Config::default())
+                .admission_policy()
+                .unwrap(),
             reader,
             None,
             &authorized,
@@ -909,11 +912,14 @@ mod tests {
                 "[compatibility]\nrequire-bundle-components = {required}\n"
             ))
             .unwrap();
-            let policy = crate::trust::DeviceConfiguration::for_tests(config).admission_policy();
+            let policy = crate::trust::DeviceConfiguration::for_tests(config)
+                .admission_policy()
+                .unwrap();
             let result = super::super::admit_bundle(
                 reader,
                 &policy,
                 || panic!("installed components were loaded"),
+                None,
                 None,
                 super::BundleKind::System,
                 &mut IgnoreEvents,

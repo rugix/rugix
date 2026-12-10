@@ -24,6 +24,7 @@ use crate::schema::events::AppActivationResultEvent;
 use crate::schema::events::CompatibilityCheckSkippedEvent;
 use crate::schema::events::Event;
 use crate::schema::events::UpdateProgressEvent;
+use crate::schema::events::VersionCheckSkippedEvent;
 use crate::trust::DeviceConfiguration;
 use rugix_authorization::Authority;
 
@@ -129,7 +130,8 @@ impl EventSink<BundleInstallEvent> for CliOperationEventSink {
                 }
                 self.progress_cursors.mark_json_emitted(*progress);
             }
-            BundleInstallEvent::CompatibilityCheckSkipped { .. } => {
+            BundleInstallEvent::CompatibilityCheckSkipped { .. }
+            | BundleInstallEvent::VersionCheckSkipped { .. } => {
                 if rugix_cli::stdout_is_terminal() {
                     return;
                 }
@@ -206,6 +208,12 @@ fn operation_event_as_cli_event(event: &BundleInstallEvent) -> Option<Event> {
                 reason: reason.clone().into(),
             }),
         ),
+        BundleInstallEvent::VersionCheckSkipped { scope, reason } => {
+            Some(Event::VersionCheckSkipped(VersionCheckSkippedEvent {
+                scope: scope.clone().into(),
+                reason: reason.clone().into(),
+            }))
+        }
         BundleInstallEvent::CompatibilityCheckFailed { .. } => None,
     }
 }
