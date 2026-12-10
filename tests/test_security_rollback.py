@@ -17,9 +17,14 @@ import pytest
 from rugix_testkit import BakeryBuilder, Bundler, RugixCtrl, VMHandle
 
 from support import (
+    TEST_ROOT_CONFIG,
     assert_boot_unchanged,
+    client_command,
     exists,
     refused,
+    refused_for_client,
+    restart_daemon,
+    setup_daemon_client,
     spare_partitions,
     write_ctrl_config,
 )
@@ -74,6 +79,29 @@ def bundles(bundler: Bundler, rugix_project: Path) -> dict[str, Path]:
     }
     return {
         name: _script_bundle(bundler, directory, name, versioning)
+        for name, versioning in versions.items()
+    }
+
+
+@pytest.fixture(scope="module")
+def signed_bundles(
+    bundler: Bundler, rugix_project: Path, update_keys: Path
+) -> dict[str, Path]:
+    """Signed incremental bundles, which daemon clients may install."""
+    directory = rugix_project / "build" / "rollback-signed"
+    directory.mkdir(parents=True, exist_ok=True)
+    versions = {
+        "daemon-first": [],
+        "daemon-below": ["--version", "1.9"],
+        "daemon-above": ["--version", "2.1"],
+    }
+    return {
+        name: bundler.sign(
+            _script_bundle(bundler, directory, name, versioning),
+            update_keys / "signer.crt",
+            update_keys / "signer.key",
+            directory / f"{name}-signed.rugixb",
+        )
         for name, versioning in versions.items()
     }
 
@@ -172,3 +200,42 @@ def test_refused_full_updates_leave_the_spare_partitions_unchanged(
         assert reason in stderr, stderr
     assert spare_partitions(vm) == before
     assert_boot_unchanged(vm, rugix)
+
+
+def test_daemon_clients_follow_the_current_policy(
+    vm: VMHandle,
+    update_keys: Path,
+    signed_bundles: dict[str, Path],
+    bundle_url: Callable[[Path], str],
+) -> None:
+    """The daemon reads `/etc/rugix/ctrl.toml` for every request, so once the file
+    configures a minimum, the running daemon refuses a client's update below it.
+    A client may use `--insecure-allow-downgrade` only with `dangerously-insecure`,
+    and the same client installs updates at or above the minimum."""
+    url = {name: bundle_url(bundle) for name, bundle in signed_bundles.items()}
+    install = ["update", "install"]
+    vm.upload(update_keys / "root.crt", "/etc/rugix/root.crt")
+    setup_daemon_client(vm)
+    client_command(vm, [*install, url["daemon-first"]], check=True)
+    assert exists(vm, _marker("daemon-first"))
+
+    write_ctrl_config(vm, TEST_ROOT_CONFIG + POLICY)
+    stderr = refused_for_client(vm, [*install, url["daemon-below"]])
+    assert "version 1.9 is below the minimum version 2.0" in stderr, stderr
+    stderr = refused_for_client(
+        vm, [*install, "--insecure-allow-downgrade", url["daemon-below"]]
+    )
+    assert "dangerously-insecure = true" in stderr, stderr
+    assert not exists(vm, _marker("daemon-below"))
+    client_command(vm, [*install, url["daemon-above"]], check=True)
+    assert exists(vm, _marker("daemon-above"))
+
+    vm.run(
+        ["sh", "-c", "printf 'dangerously-insecure = true\\n' >/etc/rugix/daemon.toml"],
+        hide=True,
+    )
+    restart_daemon(vm)
+    client_command(
+        vm, [*install, "--insecure-allow-downgrade", url["daemon-below"]], check=True
+    )
+    assert exists(vm, _marker("daemon-below"))

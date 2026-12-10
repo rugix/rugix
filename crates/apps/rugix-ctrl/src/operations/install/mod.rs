@@ -14,6 +14,8 @@ use rugix_admission::Installed;
 use rugix_admission::Rejected;
 use rugix_admission::Scope;
 use rugix_admission::VersionOverride;
+use rugix_admission::VersionRejection;
+use rugix_admission::check_versions;
 use rugix_authorization::AuthorizedInstall;
 use rugix_authorization::InstallReboot;
 use rugix_authorization::InstallRequest;
@@ -613,10 +615,24 @@ fn admit_bundle(
         .then(installed)
         .transpose()
         .whatever("unable to load installed components")?;
+    // The override matters only if the bundle is below its minimum.
+    let skips_minimum = version_skip.is_some() && {
+        let bundle = reader.bundle();
+        let scope = bundle
+            .scope()
+            .whatever("unable to check the bundle's version")?;
+        let versions = bundle
+            .versions()
+            .whatever("unable to check the bundle's version")?;
+        matches!(
+            check_versions(policy.bundles(), None, &scope, &versions, None),
+            Err(VersionRejection::BelowMinimum { .. })
+        )
+    };
     let admission = reader
         .admit(policy, installed.as_ref(), skip, version_skip)
         .whatever("unable to check component compatibility")?;
-    if version_skip.is_some() {
+    if skips_minimum && admission.is_ok() {
         warn!(scope = kind.scope(), "skipping version check");
         events.emit(BundleInstallEvent::VersionCheckSkipped {
             scope: kind.scope().to_owned(),

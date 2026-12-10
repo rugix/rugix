@@ -32,6 +32,7 @@ BANNED = (
     "rugix_bundle_core::Overrides::skip_verification",
     "rugix_admission::AdmissionPolicy::from_device_configuration",
     "rugix_admission::AdmissionOverride::skip_compatibility_check",
+    "rugix_admission::VersionOverride::allow_downgrade",
     "rugix_admission::Installed::loaded",
     "rugix_admission::GenerationComponents::loaded",
     "rugix_admission::Locked::loaded",

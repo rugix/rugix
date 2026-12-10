@@ -20,7 +20,10 @@
   the system image, a system update raises the minimum by shipping a higher one.
   `--insecure-allow-downgrade` of `rugix-ctrl update install` and `rugix-ctrl apps
   install` skips the comparison, emits a `VersionCheckSkipped` event, and requires
-  `dangerously-insecure` for daemon clients.
+  `dangerously-insecure` for daemon clients. The daemon reads `/etc/rugix/ctrl.toml` for
+  every request, so a replaced configuration applies without a restart. The daemon
+  protocol changes for the new option; restart a daemon that was running before the
+  upgrade.
 
 - With `product` under `[bundle-policy]`, Rugix Ctrl refuses system bundles that do not
   list the product, and app bundles that list products but not it. App bundles without
@@ -38,7 +41,7 @@
   `rugix-ctrl bundle inspect` reads only the bundle header and still shows them. The
   `--insecure-allow-missing-block-index` option of `rugix-ctrl update install` and
   `rugix-ctrl apps install` and its daemon request field are removed, so the daemon
-  protocol version is now 3; restart a daemon that was running before the upgrade.
+  protocol changes; restart a daemon that was running before the upgrade.
   Rugix Bakery and `rugix-bundler apps pack` already set a block encoding for every
   payload; rebuild other bundles that lack one.
 
@@ -256,8 +259,8 @@
 
 - Large outputs, such as those of `rugix-ctrl apps logs` and `rugix-ctrl apps info`
   for apps with many generations, work through the daemon. Previously, they could
-  exceed the frame size limit of 8 MiB. The daemon protocol version is 3, so the
-  client and the daemon must run the same version.
+  exceed the frame size limit of 8 MiB. The daemon protocol changes, so the client and
+  the daemon must run the same version.
 
 - A client whose streamed bundle the daemon rejected exits right away, even while its
   input stays open.

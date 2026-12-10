@@ -95,7 +95,9 @@ pub(crate) fn serve(settings: DaemonSettings) -> CtrlResult<()> {
         .whatever("unable to set daemon socket permissions")
         .field("socket", settings.socket_path.clone())?;
     let _socket_guard = SocketGuard::new(settings.socket_path.clone());
-    let device = Arc::new(DeviceConfiguration::load()?);
+    // Each request loads the device configuration again, so that a replaced
+    // `ctrl.toml` applies without a restart. Loading it here reports errors early.
+    DeviceConfiguration::load()?;
     let policy = RequestPolicy::new(&settings);
     let daemon_info = settings.info();
     info!(socket = %settings.socket_path.display(), "Rugix Ctrl daemon listening");
@@ -123,22 +125,28 @@ pub(crate) fn serve(settings: DaemonSettings) -> CtrlResult<()> {
             continue;
         }
         let connection = ActiveConnection(active.clone());
-        let device = device.clone();
         let policy = policy.clone();
         let daemon_info = daemon_info.clone();
         let limits = ConnectionLimits::new(&settings);
         std::thread::spawn(move || {
             let _connection = connection;
-            if let Err(error) = handle_connection(socket, &device, &policy, &daemon_info, limits) {
+            if let Err(error) = handle_connection(
+                socket,
+                &DeviceConfiguration::load,
+                &policy,
+                &daemon_info,
+                limits,
+            ) {
                 warn!(error = ?error, "daemon connection failed");
             }
         });
     }
 }
 
+/// Handle one request, with the device configuration that `load_device` loads for it.
 fn handle_connection(
     mut socket: UnixStream,
-    device: &DeviceConfiguration,
+    load_device: &dyn Fn() -> CtrlResult<DeviceConfiguration>,
     policy: &RequestPolicy,
     daemon_info: &DaemonInfo,
     limits: ConnectionLimits,
@@ -194,10 +202,23 @@ fn handle_connection(
         operation,
         "admitted daemon request"
     );
+    // The request takes its trust anchors and policies from one snapshot of the file.
+    let device = match load_device() {
+        Ok(device) => device,
+        Err(error) => {
+            write_error(
+                &mut socket,
+                max_control_frame_size,
+                ErrorKind::Operation,
+                "unable to load the Rugix Ctrl configuration".to_owned(),
+            )?;
+            return Err(error);
+        }
+    };
     dispatch(
         request,
         socket,
-        device,
+        &device,
         policy.authority(),
         daemon_info,
         limits,
@@ -830,13 +851,16 @@ mod tests {
         let (mut client, server) = UnixStream::pair().unwrap();
         let settings = DaemonSettings::for_tests(false, DaemonFeatureSettings::default());
         let policy = RequestPolicy::new(&settings);
-        let device = crate::trust::DeviceConfiguration::for_tests(Config::default());
 
         std::thread::scope(|scope| {
             let server = scope.spawn(|| {
                 handle_connection(
                     server,
-                    &device,
+                    &|| {
+                        Ok(crate::trust::DeviceConfiguration::for_tests(
+                            Config::default(),
+                        ))
+                    },
                     &policy,
                     &settings.info(),
                     ConnectionLimits::new(&settings),

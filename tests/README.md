@@ -156,7 +156,10 @@ product, and app bundles that list products must include it.
   version install as before. It refuses system updates that do not list the
   configured product, also with the override, and a full system update below the
   minimum or for another product before it writes the spare partitions or selects
-  the spare group. `test_security_rollback_apps.py` refuses app bundles below the
+  the spare group. After `ctrl.toml` is replaced with a minimum, the running daemon
+  refuses a client's update below it without a restart; the client may use the
+  override only with `dangerously-insecure`, and installs updates at or above the
+  minimum. `test_security_rollback_apps.py` refuses app bundles below the
   app's minimum, without a version, and for another product, leaving no
   generation behind, installs product-independent app bundles and app bundles
   for the product, and refuses product-independent app bundles once the device
