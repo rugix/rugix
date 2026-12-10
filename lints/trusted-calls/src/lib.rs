@@ -15,11 +15,11 @@
 //!   The hash covers the caller's visibility, its signature, its source tokens, the
 //!   function after macro expansion as the compiler prints it, and the definition path of
 //!   every path and method that it resolves, in order. The printed expansion normalizes
-//!   only the call locations that logging macros of `tracing` and `log` record as
-//!   metadata, see `records_location`. Edits, including a changed macro of the crate, a
-//!   changed included file, or a rebound import, therefore change the hash; formatting,
-//!   comments, and the lines that logging macros record do not. Updating a dependency
-//!   whose macro the caller uses may change the hash too.
+//!   only the call locations that `tracing` records in its callsite metadata, see
+//!   `records_location`. Edits, including a changed macro of the crate, a changed
+//!   included file, or a rebound import, therefore change the hash; formatting, comments,
+//!   and the lines that `tracing` records do not. Updating a dependency whose macro the
+//!   caller uses may change the hash too.
 //! - An approved caller of a restricted function from another crate is itself restricted
 //!   and a trivial wrapper: its body is exactly one call of the function with its
 //!   parameters in order, without macros. The policy then pins the wrappers' callers,
@@ -651,23 +651,23 @@ impl rustc_hir_pretty::PpAnn for LocationAnn<'_, '_> {
     }
 }
 
-/// Crates whose macros record the location of their call as logging metadata.
-const LOGGING_CRATES: [&str; 3] = ["tracing", "tracing_core", "log"];
+/// Definition path of the constructor of the callsite metadata of `tracing`.
+const TRACING_METADATA: &str = "tracing_core::metadata::Metadata::new";
 
-/// Whether the literal `expr` records the location of a logging macro's call.
+/// Whether the literal `expr` records where a `tracing` macro was called.
 ///
-/// Logging macros record the file and line of their call, which would tie the hash to
-/// the position of the caller in its file. Only these literals are replaced:
+/// The callsite metadata of `tracing` records the file and line of the call, which would
+/// tie the hash to the position of the caller in its file. Only these arguments of
+/// [`TRACING_METADATA`] in code of `tracing`'s macros are replaced:
 ///
-/// - The literal of `line!()`, `column!()`, or `file!()` in code of a logging macro.
-///   These built-ins give their literal the span of the outermost macro call, whose
-///   context is the root, and the expression around it comes from the logging macro.
-/// - A callsite name `"event FILE:LINE"` of `tracing`, which joins `file!()` and
-///   `line!()`.
+/// - The literal in `Some(line!())` and `Some(file!())`. These built-ins give their
+///   literal the span of the outermost macro call, whose context is the root.
+/// - The callsite name `"event FILE:LINE"`, which joins `file!()` and `line!()`.
 ///
-/// Every other literal remains, including location literals outside logging macros and
-/// literals of `include_str!()`, `env!()`, and `concat!()`.
-fn records_location(tcx: TyCtxt<'_>, expr: &Expr<'_>) -> bool {
+/// Every other literal remains, including location literals that a caller passes to a
+/// logging macro or uses otherwise, and literals of `include_str!()`, `env!()`, and
+/// `concat!()`.
+fn records_location(tcx: TyCtxt<'_>, typeck: &TypeckResults<'_>, expr: &Expr<'_>) -> bool {
     let ExprKind::Lit(literal) = expr.kind else {
         return false;
     };
@@ -683,8 +683,15 @@ fn records_location(tcx: TyCtxt<'_>, expr: &Expr<'_>) -> bool {
                 None
             )
         );
-        let parent = tcx.hir_span(tcx.parent_hir_id(expr.hir_id));
-        return !is_literal && from_logging_macro(tcx, parent);
+        let parent = tcx.parent_hir_id(expr.hir_id);
+        let is_some = matches!(
+            tcx.hir_node(parent),
+            rustc_hir::Node::Expr(Expr {
+                kind: ExprKind::Call(_, [argument]),
+                ..
+            }) if argument.hir_id == expr.hir_id
+        );
+        return !is_literal && is_some && is_metadata_argument(tcx, typeck, parent);
     }
     let rustc_ast::LitKind::Str(name, _) = literal.node else {
         return false;
@@ -693,19 +700,43 @@ fn records_location(tcx: TyCtxt<'_>, expr: &Expr<'_>) -> bool {
         .lookup_char_pos(expr.span.source_callsite().lo())
         .line;
     let name = name.as_str();
-    from_logging_macro(tcx, expr.span)
-        && name.starts_with("event ")
+    name.starts_with("event ")
         && name.ends_with(&format!(":{line}"))
+        && is_metadata_argument(tcx, typeck, expr.hir_id)
 }
 
-/// Whether `span` comes from a macro of one of the [`LOGGING_CRATES`].
-fn from_logging_macro(tcx: TyCtxt<'_>, span: Span) -> bool {
+/// Whether `hir_id` is an argument of [`TRACING_METADATA`] in code of a `tracing` macro.
+fn is_metadata_argument(tcx: TyCtxt<'_>, typeck: &TypeckResults<'_>, hir_id: HirId) -> bool {
+    let rustc_hir::Node::Expr(Expr {
+        kind: ExprKind::Call(callee, arguments),
+        span,
+        ..
+    }) = tcx.hir_node(tcx.parent_hir_id(hir_id))
+    else {
+        return false;
+    };
+    let ExprKind::Path(ref qpath) = callee.kind else {
+        return false;
+    };
+    arguments.iter().any(|argument| argument.hir_id == hir_id)
+        && matches!(
+            typeck.qpath_res(qpath, callee.hir_id),
+            Res::Def(_, def_id) if def_path(tcx, def_id) == TRACING_METADATA
+        )
+        && from_tracing_macro(tcx, *span)
+}
+
+/// Whether `span` comes from a macro of `tracing`.
+fn from_tracing_macro(tcx: TyCtxt<'_>, span: Span) -> bool {
     let mut ctxt = span.ctxt();
     while !ctxt.is_root() {
         let expansion = ctxt.outer_expn_data();
         if let Some(def_id) = expansion.macro_def_id
             && !def_id.is_local()
-            && LOGGING_CRATES.contains(&tcx.crate_name(def_id.krate).as_str())
+            && matches!(
+                tcx.crate_name(def_id.krate).as_str(),
+                "tracing" | "tracing_core"
+            )
         {
             return true;
         }
@@ -749,7 +780,7 @@ impl<'tcx> Visitor<'tcx> for PathCollector<'tcx> {
                     self.paths.push(def_path(self.tcx, def_id));
                 }
             }
-            ExprKind::Lit(_) if records_location(self.tcx, expr) => {
+            ExprKind::Lit(_) if records_location(self.tcx, self.typeck, expr) => {
                 self.locations.insert(expr.hir_id);
             }
             _ => {}

@@ -1,8 +1,14 @@
-error: `locations::located` changed since `trusted-calls.toml` approved it for `locations::grant`: review the change and update its hash to "0ceff9e9dd3a4d32a8c26c3ba2d31635206dd3f56975df44daf0252edbb0d4ea"
+error: `locations::argued` changed since `trusted-calls.toml` approved it for `locations::grant`: review the change and update its hash to "4b26322f925d367bcc5cdf4018c097a4ccb644f4f38dc71d99dbf76dfca7187c"
   --> $DIR/locations.rs:20:1
+   |
+LL | pub fn argued() -> u32 {
+   | ^^^^^^^^^^^^^^^^^^^^^^
+
+error: `locations::located` changed since `trusted-calls.toml` approved it for `locations::grant`: review the change and update its hash to "dad5e676f44a594bf72fb5438b27f06f4eedee74029f3ad42de33f6924ea586c"
+  --> $DIR/locations.rs:26:1
    |
 LL | pub fn located() -> u32 {
    | ^^^^^^^^^^^^^^^^^^^^^^^
 
-error: aborting due to 1 previous error
+error: aborting due to 2 previous errors
 

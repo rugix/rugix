@@ -3,8 +3,9 @@
 # The `trusted_calls` lint in `lints/trusted-calls` checks this file, see its crate
 # documentation. Paths are definition paths: the crate and the module path of the
 # definition, without generic arguments. A caller's hash covers its visibility,
-# signature, source, expanded body, and the definitions that the body resolves, but not
-# its position in its file; the lint prints the new hash when a caller changes. Review every change of a hash together with the
+# signature, source, expanded body, and the definitions that the body resolves; the
+# lint prints the new hash when a caller changes. The lines that `tracing` records for
+# its logging calls do not affect hashes; any other location literal does. Review every change of a hash together with the
 # change of the function it pins.
 
 [core]
