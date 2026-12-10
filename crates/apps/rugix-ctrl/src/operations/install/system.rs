@@ -7,6 +7,7 @@ use std::io::Write;
 use std::path::Path;
 use std::process::Child;
 
+use crate::components::admission::AdmissionPolicy;
 use reportify::ErrorExt;
 use reportify::ResultExt;
 use reportify::bail;
@@ -21,6 +22,7 @@ use rugix_bundle::reader::StoredBlockProvider;
 use rugix_bundle::xdelta::xdelta_decompress;
 use rugix_bundle_core::Authentic;
 use rugix_bundle_core::AuthenticBundle;
+use rugix_bundle_core::Scope;
 use rugix_bundle_core::VerifiedBlock;
 use rugix_bundle_core::VerifiedPayload;
 use tracing::info;
@@ -35,11 +37,8 @@ use super::BundleKind;
 use super::ObservedWriter;
 use super::ProgressCursors;
 use super::SystemRebootMode;
-use super::enforce_bundle_component_policy;
-use super::report_compatibility_skip;
-use super::require_compatible_components;
+use super::admit_bundle;
 use super::require_streamable;
-use super::run_compatibility_check;
 use crate::error::CtrlResult;
 use crate::flags::clear_flag;
 use crate::hooks::HooksLoader;
@@ -55,22 +54,36 @@ use crate::system::boot_groups::BootGroup;
 use crate::system::slots::Slot;
 use crate::system::slots::SlotKind;
 
+#[expect(clippy::too_many_arguments)]
 pub(crate) fn install_payloads(
     system: &System,
     config: &crate::schema::config::Config,
+    admission_policy: &AdmissionPolicy,
     mut bundle_reader: AuthenticReader,
     boot_group: Option<&BootGroup>,
     options: &BundleInstallOptions,
     keep_overlay: bool,
     events: &mut dyn EventSink<BundleInstallEvent>,
 ) -> CtrlResult<SystemRebootMode> {
-    run_compatibility_check(options, BundleKind::System, events, |events| {
-        check_system_update_compatibility(config, &bundle_reader, events)
-    })?;
-    let is_incremental = bundle_reader
-        .header()
-        .whatever("unable to read bundle header")?
-        .is_incremental;
+    let scope = bundle_reader
+        .bundle()
+        .scope()
+        .whatever("invalid bundle deliveries")?;
+    if matches!(scope, Scope::App(_)) {
+        bail!("app bundles cannot be installed as a system update");
+    }
+    admit_bundle(
+        bundle_reader.bundle(),
+        admission_policy,
+        || {
+            let apps = crate::apps::open_manager().whatever("unable to open app manager")?;
+            crate::components::InstalledComponents::load(&apps)
+        },
+        options,
+        BundleKind::System,
+        events,
+    )?;
+    let is_incremental = matches!(scope, Scope::Incremental);
     let compute_missing_block_indices = auto_index_enabled(config, is_incremental);
 
     let update_hooks = HooksLoader::default()
@@ -509,38 +522,6 @@ fn auto_index_enabled(config: &crate::schema::config::Config, is_incremental: bo
             .unwrap_or(false)
 }
 
-fn check_system_update_compatibility(
-    config: &crate::schema::config::Config,
-    bundle_reader: &AuthenticReader,
-    events: &mut dyn EventSink<BundleInstallEvent>,
-) -> CtrlResult<()> {
-    let header = bundle_reader
-        .header()
-        .whatever("unable to read bundle header")?;
-    let Some(bundle_components) = header.components.as_ref() else {
-        enforce_bundle_component_policy(config, false, "update")?;
-        report_compatibility_skip(
-            "system",
-            "bundle component metadata is absent and not required by policy",
-            events,
-        );
-        return Ok(());
-    };
-    let apps = crate::apps::open_manager().whatever("unable to open app manager")?;
-    let installed = crate::components::InstalledComponents::load(&apps)
-        .whatever("unable to load installed components")?;
-    let output = if header.is_incremental {
-        installed
-            .check_incremental_update(bundle_components)
-            .whatever("unable to check incremental update compatibility")?
-    } else {
-        installed
-            .check_system_update(bundle_components)
-            .whatever("unable to check system update compatibility")?
-    };
-    require_compatible_components(output, events)
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum SystemPayloadDestination {
     Slot(Slot),
@@ -898,12 +879,42 @@ mod tests {
         install_payloads(
             &system,
             &Config::default(),
+            &crate::trust::DeviceConfiguration::for_tests(Config::default()).admission_policy(),
             reader,
             None,
             &options,
             true,
             &mut IgnoreEvents,
         )
+    }
+
+    /// Verifies that a system update without component metadata is admitted without
+    /// loading the installed components, unless the policy requires metadata.
+    #[test]
+    fn undeclared_system_updates_do_not_load_installed_components() {
+        let (_directory, bytes, hash) = execute_bundle();
+        let options = BundleInstallOptions::default();
+        for (required, admitted) in [(false, true), (true, false)] {
+            let reader = BundleReader::start(BundleSource::StreamSource(Box::new(
+                io::Cursor::new(bytes.clone()),
+            )))
+            .and_then(|reader| crate::trust::open_pinned_for_tests(reader, hash))
+            .unwrap();
+            let config = crate::config::parse_ctrl_config(&format!(
+                "[compatibility]\nrequire-bundle-components = {required}\n"
+            ))
+            .unwrap();
+            let policy = crate::trust::DeviceConfiguration::for_tests(config).admission_policy();
+            let result = super::super::admit_bundle(
+                reader.bundle(),
+                &policy,
+                || panic!("installed components were loaded"),
+                &options,
+                super::BundleKind::System,
+                &mut IgnoreEvents,
+            );
+            assert_eq!(result.is_ok(), admitted);
+        }
     }
 
     /// Verifies that an execute payload runs its handler with the verified payload.

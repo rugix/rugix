@@ -1,5 +1,7 @@
 //! Check of bundle signatures against signature policies.
 
+use std::time::SystemTime;
+
 use reportify::Report;
 use reportify::ResultExt;
 use reportify::bail;
@@ -82,13 +84,15 @@ pub fn validate_signatures(signatures: &Signatures) -> BundleResult<()> {
     Ok(())
 }
 
-/// Check the `signatures` of the stored header `header_raw` against `policies`.
+/// Check the `signatures` of the stored header `header_raw` against `policies` with
+/// certificates valid at `time`.
 ///
 /// One signature can match several signers, also of the same policy.
 pub(crate) fn check_signatures(
     header_raw: &[u8],
     signatures: Option<&Signatures>,
     policies: &[SignaturePolicy],
+    time: SystemTime,
 ) -> SignatureCheck {
     let Some(signatures) = signatures else {
         return SignatureCheck::Unsigned;
@@ -107,7 +111,7 @@ pub(crate) fn check_signatures(
         let mut matched = Vec::new();
         let mut policy_unmatched = Vec::new();
         for (signer_index, signer) in policy.signers.iter().enumerate() {
-            match find_matching_signature(header_raw, &signatures.cms_signatures, signer) {
+            match find_matching_signature(header_raw, &signatures.cms_signatures, signer, time) {
                 Ok(signature) => matched.push(signature),
                 Err(failures) => policy_unmatched.push(UnmatchedSigner {
                     policy: policy_index,
@@ -132,6 +136,7 @@ fn find_matching_signature(
     header_raw: &[u8],
     signatures: &[Bytes],
     signer: &SignerRequirement,
+    time: SystemTime,
 ) -> Result<usize, Vec<SignatureFailure>> {
     let mut failures = Vec::new();
     for (index, signature) in signatures.iter().enumerate() {
@@ -142,7 +147,7 @@ fn find_matching_signature(
             });
             continue;
         }
-        match check_signature(header_raw, &signature.raw, &signer.roots) {
+        match check_signature(header_raw, &signature.raw, &signer.roots, time) {
             Ok(()) => return Ok(index),
             Err(error) => failures.push(SignatureFailure {
                 signature: index,
@@ -159,8 +164,13 @@ pub fn signed_header_hash(content: &[u8]) -> BundleResult<si_crypto_hashes::Hash
 }
 
 /// Check that one CMS signature verifies against a root and covers the bundle header.
-fn check_signature(header_raw: &[u8], signature: &[u8], roots: &[CmsVerifier]) -> BundleResult<()> {
-    let verified = CmsVerifier::verify_with_any_root(signature, roots)
+fn check_signature(
+    header_raw: &[u8],
+    signature: &[u8],
+    roots: &[CmsVerifier],
+    time: SystemTime,
+) -> BundleResult<()> {
+    let verified = CmsVerifier::verify_with_any_root(signature, roots, time)
         .whatever("signature does not verify against any trusted root")?;
     let hash = signed_header_hash(&verified.content).whatever("signed metadata is invalid")?;
     if hash != hash.algorithm().hash(header_raw) {

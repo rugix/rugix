@@ -14,6 +14,8 @@ use std::sync::Arc;
 
 use byte_calc::ByteLen;
 use byte_calc::NumBytes;
+use std::time::SystemTime;
+
 use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
@@ -39,6 +41,7 @@ use crate::format::BundleEncryption;
 use crate::format::BundleHeader;
 use crate::format::KeyEnvelope;
 use crate::format::KeyEnvelopes;
+use crate::format::PayloadDelivery;
 use crate::format::PayloadEntry;
 use crate::format::PayloadHeader;
 use crate::format::SealedPayloadHeader;
@@ -150,11 +153,12 @@ impl ParsedBundle {
             }
             Some(Authentication::TrustedHash)
         } else if self.encryption.is_some() || !overrides.skip_verification {
+            let time = trust.verification_time;
             match &overrides.root_cert {
                 Some(root) => self
-                    .verify_signatures(&trust.signatures.with_replaced_root(root)?)
+                    .verify_signatures(&trust.signatures.with_replaced_root(root)?, time)
                     .map(|_| Authentication::ReplacementRoot),
-                None => self.verify_signatures(trust.signatures.policies()),
+                None => self.verify_signatures(trust.signatures.policies(), time),
             }
         } else {
             None
@@ -201,14 +205,23 @@ impl ParsedBundle {
         }
     }
 
-    /// Check the signatures against `policies` and log the outcome.
-    fn verify_signatures(&self, policies: &[SignaturePolicy]) -> Option<Authentication> {
+    /// Check the signatures against `policies` with certificates valid at `time` and log
+    /// the outcome.
+    fn verify_signatures(
+        &self,
+        policies: &[SignaturePolicy],
+        time: Option<SystemTime>,
+    ) -> Option<Authentication> {
         if policies.is_empty() {
             warn!("no signature roots or policies configured");
             return None;
         }
+        let Some(time) = time else {
+            warn!("no verification time for signer certificates");
+            return None;
+        };
         info!(policy_count = policies.len(), "checking bundle signatures");
-        match check_signatures(&self.header_raw, self.signatures.as_ref(), policies) {
+        match check_signatures(&self.header_raw, self.signatures.as_ref(), policies, time) {
             SignatureCheck::Verified { policy, signatures } => {
                 info!(policy, ?signatures, "bundle signatures satisfy policy");
                 Some(Authentication::Signatures { policy })
@@ -261,6 +274,17 @@ pub struct AuthenticBundle {
     authentication: Authentication,
 }
 
+/// What an update changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Scope {
+    /// A full system update, which replaces the system's components.
+    System,
+    /// An incremental system update, which replaces the components it declares.
+    Incremental,
+    /// A new generation of the app with this name, which replaces the app's components.
+    App(String),
+}
+
 impl AuthenticBundle {
     /// The authenticated, decrypted bundle header.
     pub fn header(&self) -> &BundleHeader {
@@ -275,6 +299,39 @@ impl AuthenticBundle {
     /// How the header was accepted.
     pub fn authentication(&self) -> Authentication {
         self.authentication
+    }
+
+    /// What installing the bundle changes, derived from the deliveries of its payloads.
+    ///
+    /// Fails for bundles that mix app and system payloads, install payloads of several
+    /// apps, or contain a payload without exactly one delivery.
+    pub fn scope(&self) -> BundleResult<Scope> {
+        let header = self.header();
+        let mut app = None;
+        let mut system = false;
+        for (index, entry) in header.payload_index.iter().enumerate() {
+            let name = match entry.delivery() {
+                None => bail!("payload {index} must declare exactly one delivery"),
+                Some(PayloadDelivery::Slot(_) | PayloadDelivery::Execute(_)) => {
+                    system = true;
+                    continue;
+                }
+                Some(PayloadDelivery::AppFile(file)) => &file.app,
+                Some(PayloadDelivery::AppArchive(archive)) => &archive.app,
+            };
+            match app {
+                Some(app) if app != name => {
+                    bail!("bundle installs more than one app ({app:?} and {name:?})")
+                }
+                _ => app = Some(name),
+            }
+        }
+        match (app, system) {
+            (Some(_), true) => bail!("bundle mixes app and system payloads"),
+            (Some(app), false) => Ok(Scope::App(app.clone())),
+            (None, _) if header.is_incremental => Ok(Scope::Incremental),
+            (None, _) => Ok(Scope::System),
+        }
     }
 
     /// Check that `payloads` are the verified payloads of this bundle, one for each
@@ -321,9 +378,19 @@ impl InspectedBundle {
         self.signatures.as_ref()
     }
 
-    /// Check the embedded signatures against `policies`.
-    pub fn check_signatures(&self, policies: &[SignaturePolicy]) -> SignatureCheck {
-        check_signatures(&self.opened.header_raw, self.signatures.as_ref(), policies)
+    /// Check the embedded signatures against `policies` with certificates valid at
+    /// `time`.
+    pub fn check_signatures(
+        &self,
+        policies: &[SignaturePolicy],
+        time: SystemTime,
+    ) -> SignatureCheck {
+        check_signatures(
+            &self.opened.header_raw,
+            self.signatures.as_ref(),
+            policies,
+            time,
+        )
     }
 
     /// Encryption parameters of an encrypted bundle.

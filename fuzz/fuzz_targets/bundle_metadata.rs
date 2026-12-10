@@ -9,6 +9,8 @@
 #![no_main]
 
 use std::sync::LazyLock;
+use std::time::Duration;
+use std::time::SystemTime;
 
 use libfuzzer_sys::fuzz_target;
 use rugix_bundle_core::Overrides;
@@ -48,7 +50,9 @@ fuzz_target!(|data: &[u8]| {
     )
     .expect("parsing is deterministic")
     .inspect();
-    let _ = inspected.check_signatures(&*POLICY);
+    // A fixed time in 2030, within the validity of the fixture certificates.
+    let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_893_456_000);
+    let _ = inspected.check_signatures(&*POLICY, time);
     assert!(
         parsed
             .authenticate(&TrustConfig::empty(), &Overrides::none(), &[])

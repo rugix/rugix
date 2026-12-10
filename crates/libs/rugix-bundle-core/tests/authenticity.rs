@@ -4,6 +4,9 @@
 
 mod support;
 
+use std::time::Duration;
+use std::time::SystemTime;
+
 use rugix_bundle_core::Authentication;
 use rugix_bundle_core::BundleError;
 use rugix_bundle_core::Overrides;
@@ -17,6 +20,7 @@ use support::replacing_roots;
 use support::signatures_segment;
 use support::skipping;
 use support::trust;
+use support::trust_at;
 use support::trusting;
 
 /// Verifies that a signature chaining to a configured root authenticates the header it
@@ -231,5 +235,37 @@ fn metadata_beyond_the_size_limits_is_rejected() {
             panic!("oversized metadata was accepted");
         };
         assert_eq!(BundleError::of(&error), BundleError::Limit);
+    }
+}
+
+/// Verifies that signatures authenticate a header only while the signer certificate is
+/// valid at the time of the trust configuration, also with a replacement root.
+#[test]
+fn signer_certificates_must_be_valid_at_the_trusted_time() {
+    // The test certificates are valid from 1975 to 4096.
+    let authority = Authority::generate();
+    let header = plain_header_raw();
+    let signatures = signatures_segment(vec![authority.sign(&header)]);
+    let years = |years: u64| Duration::from_secs(years * 366 * 24 * 60 * 60);
+    for (time, valid) in [
+        (SystemTime::UNIX_EPOCH, false),
+        (SystemTime::UNIX_EPOCH + years(60), true),
+        (SystemTime::UNIX_EPOCH + years(2200), false),
+    ] {
+        let configured = trust_at(
+            "roots = [\"/root.crt\"]",
+            &[("/root.crt", &authority.root_pem)],
+            Vec::new(),
+            time,
+        );
+        let replaced = trust_at("roots = []", &[], Vec::new(), time);
+        for (trust, overrides) in [
+            (&configured, Overrides::none()),
+            (&replaced, replacing_roots(&authority.root_pem)),
+        ] {
+            let result =
+                parse(&header, Some(&signatures), None).authenticate(trust, &overrides, &[]);
+            assert_eq!(result.is_ok(), valid, "{time:?}");
+        }
     }
 }

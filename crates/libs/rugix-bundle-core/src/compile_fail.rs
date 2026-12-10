@@ -10,12 +10,12 @@
 //! }
 //! ```
 //!
-//! An authenticated bundle cannot be built from an inspected one:
+//! An authenticated bundle cannot be constructed directly:
 //!
 //! ```compile_fail,E0451
-//! use rugix_bundle_core::{AuthenticBundle, Authentication, InspectedBundle};
-//! fn forge(inspected: InspectedBundle) -> AuthenticBundle {
-//!     AuthenticBundle { opened: inspected.opened, authentication: Authentication::Skipped }
+//! use rugix_bundle_core::{AuthenticBundle, Authentication};
+//! fn forge() -> AuthenticBundle {
+//!     AuthenticBundle { opened: todo!(), authentication: Authentication::Skipped }
 //! }
 //! ```
 //!
@@ -34,7 +34,7 @@
 //! ```compile_fail,E0451
 //! use rugix_bundle_core::TrustConfig;
 //! fn forge() -> TrustConfig {
-//!     TrustConfig { signatures: todo!(), keys: Vec::new() }
+//!     TrustConfig { signatures: todo!(), keys: Vec::new(), verification_time: None }
 //! }
 //! ```
 //!

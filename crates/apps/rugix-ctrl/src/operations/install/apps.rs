@@ -12,6 +12,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::path::PathBuf;
 
+use crate::components::admission::AdmissionPolicy;
 use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
@@ -38,10 +39,10 @@ use super::BundleInstallEvent;
 use super::BundleInstallOptions;
 use super::BundleKind;
 use super::ObservedWriter;
+use super::admit_bundle;
 use super::enforce_bundle_component_policy;
 use super::require_compatible_components;
 use super::require_streamable;
-use super::run_compatibility_check;
 use crate::apps::files::GenerationFiles;
 use crate::apps::manager::AppManager;
 use crate::error::CtrlResult;
@@ -53,14 +54,13 @@ use crate::schema::config::Config;
 
 pub(crate) fn install_payloads(
     config: &Config,
+    admission_policy: &AdmissionPolicy,
     app_manager: &AppManager,
     mut bundle_reader: AuthenticReader,
     options: &BundleInstallOptions,
     events: &mut dyn EventSink<BundleInstallEvent>,
 ) -> CtrlResult<()> {
-    let header = bundle_reader
-        .header()
-        .whatever("unable to read bundle header")?;
+    let header = bundle_reader.bundle().header();
     let app_name = validate_app_bundle_header(header)?;
     let bundle_components = header.components.clone();
     if let Some(components) = &bundle_components {
@@ -71,16 +71,14 @@ pub(crate) fn install_payloads(
         .lock_app(&app_name)
         .whatever("unable to lock app")?;
 
-    run_compatibility_check(options, BundleKind::App, events, |events| {
-        check_app_bundle_compatibility(
-            config,
-            app_manager,
-            bundle_components.as_ref(),
-            &app_name,
-            events,
-        )
-    })?;
-
+    admit_bundle(
+        bundle_reader.bundle(),
+        admission_policy,
+        || crate::components::InstalledComponents::load(app_manager),
+        options,
+        BundleKind::App,
+        events,
+    )?;
     let (generation, generation_dir) = app_manager
         .create_generation(&lock)
         .whatever("unable to create app generation")?;
@@ -520,9 +518,8 @@ fn check_app_bundle_compatibility(
     }
     let installed = crate::components::InstalledComponents::load(app_manager)
         .whatever("unable to load installed components")?;
-    let touched_apps = [app_name.to_owned()];
     let output = installed
-        .check_app_update(&touched_apps, bundle_components)
+        .check_app_update(app_name, bundle_components)
         .whatever("unable to check app bundle compatibility")?;
     require_compatible_components(output, events)
 }

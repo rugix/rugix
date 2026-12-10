@@ -8,6 +8,10 @@
 //! It is part of Rugix's trusted core: `rugix-bundle-core` uses it to verify bundle
 //! signatures and their certificate chains.
 //!
+//! Certificates must be valid at a time the caller passes in. This crate does not read
+//! the clock, and neither do the libraries it uses: `rustls-webpki` takes the time as an
+//! argument, and `aws-lc-rs` does not need it.
+//!
 //! # Features
 //!
 //! - Create CMS SignedData structures with embedded content
@@ -52,7 +56,7 @@
 //! let signature = signer.sign(b"Hello, World!").unwrap();
 //!
 //! let verifier = CmsVerifier::new(ca_cert_pem).unwrap();
-//! let result = verifier.verify(&signature).unwrap();
+//! let result = verifier.verify(&signature, std::time::SystemTime::now()).unwrap();
 //! assert_eq!(result.content, b"Hello, World!");
 //! ```
 

@@ -4,6 +4,7 @@ use std::fs;
 use std::io;
 use std::io::Write;
 
+use crate::components::admission::AdmissionPolicy;
 use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
@@ -15,6 +16,7 @@ use rugix_bundle::reader::PayloadTarget;
 use rugix_bundle::reader::ReaderOptions;
 use rugix_bundle_core::Authentic;
 use rugix_bundle_core::AuthenticBundle;
+use rugix_bundle_core::Scope;
 use rugix_bundle_core::TrustConfig;
 use rugix_bundle_core::VerifiedBlock;
 use rugix_bundle_core::VerifiedPayload;
@@ -24,6 +26,7 @@ use si_crypto_hashes::HashDigest;
 use tracing::info;
 use tracing::warn;
 
+use self::overrides::admission_override;
 use self::overrides::verification_overrides;
 use super::EventSink;
 use super::Operation;
@@ -33,6 +36,8 @@ use crate::bundle::source::BundleInput;
 use crate::bundle::source::BundleSourceResult;
 use crate::bundle::source::InstallSource;
 use crate::bundle::source::with_bundle_source;
+use crate::components::InstalledComponents;
+use crate::components::bundle_component_declarations;
 use crate::error::CtrlResult;
 use crate::schema::apps::AppConfiguration;
 use crate::schema::apps::AppOrigin;
@@ -282,7 +287,8 @@ fn install_bundle(
         kind,
         |bundle_reader| match &target {
             ResolvedInstallTarget::Apps(manager) => {
-                apps::install_payloads(config, manager, bundle_reader, &options, events)?;
+                let policy = context.admission_policy();
+                apps::install_payloads(config, &policy, manager, bundle_reader, &options, events)?;
                 Ok(TargetInstallOutput::Apps)
             }
             ResolvedInstallTarget::System {
@@ -299,6 +305,7 @@ fn install_bundle(
                 let default_reboot = system::install_payloads(
                     &target.system,
                     config,
+                    &context.admission_policy(),
                     bundle_reader,
                     target.boot_group(),
                     &options,
@@ -485,7 +492,7 @@ fn with_verified_bundle<T>(
             // The trust anchors, including the device's keys, are dropped once the
             // bundle is authenticated.
             let bundle_reader =
-                start_verified_bundle(&context.trust()?, source, options, kind, reader_options)?
+                start_verified_bundle(|| context.trust(), source, options, kind, reader_options)?
                     .with_size_hint(size_hint);
             deadline.settle_verified()?;
             install(bundle_reader)
@@ -493,21 +500,55 @@ fn with_verified_bundle<T>(
     )
 }
 
-fn run_compatibility_check(
+/// Check the authenticated header against the device policy before reading payloads.
+fn admit_bundle(
+    bundle: &AuthenticBundle,
+    policy: &AdmissionPolicy,
+    load_installed: impl FnOnce() -> CtrlResult<InstalledComponents>,
     options: &BundleInstallOptions,
     kind: BundleKind,
     events: &mut dyn EventSink<BundleInstallEvent>,
-    check: impl FnOnce(&mut dyn EventSink<BundleInstallEvent>) -> CtrlResult<()>,
 ) -> CtrlResult<()> {
-    if options.skip_compatibility_check {
-        report_compatibility_skip(
-            kind.scope(),
-            "explicit --skip-compatibility-check option",
-            events,
+    let scope = bundle
+        .scope()
+        .whatever("unable to check component compatibility")?;
+    let header = bundle.header();
+    let skip = admission_override(options);
+    let declares_components = header.components.is_some();
+    let needs_installed = skip.is_none()
+        && (declares_components
+            || (!policy.requires_bundle_components() && matches!(scope, Scope::App(_))));
+    let installed = needs_installed
+        .then(load_installed)
+        .transpose()
+        .whatever("unable to load installed components")?;
+    let declared = header
+        .components
+        .as_ref()
+        .map(bundle_component_declarations)
+        .transpose()
+        .whatever::<crate::error::CtrlError>("invalid bundle component metadata")
+        .whatever("unable to check component compatibility")?;
+    let skip_reason = if skip.is_some() {
+        Some("explicit --skip-compatibility-check option")
+    } else if !declares_components && policy.requires_bundle_components() {
+        bail!(
+            "{} bundle does not declare required component metadata; use --skip-compatibility-check to bypass the configured policy",
+            match kind {
+                BundleKind::App => "app",
+                BundleKind::System => "update",
+            }
         );
-        return Ok(());
+    } else if let Some(installed) = installed {
+        require_compatible_components(installed.check_update(&scope, declared), events)?;
+        None
+    } else {
+        Some("bundle component metadata is absent and not required by policy")
+    };
+    if let Some(reason) = skip_reason {
+        report_compatibility_skip(kind.scope(), reason, events);
     }
-    check(events)
+    Ok(())
 }
 
 fn enforce_bundle_component_policy(
@@ -548,8 +589,11 @@ fn require_compatible_components(
 
 /// Read a bundle and authenticate it with the device's trust anchors and the requested
 /// overrides, decrypting it if it is encrypted.
+///
+/// The trust configuration is loaded with `load_trust` only once the bundle metadata is
+/// read, so that signer certificates are checked at the time of authentication.
 fn start_verified_bundle(
-    trust: &TrustConfig,
+    load_trust: impl FnOnce() -> CtrlResult<TrustConfig>,
     source: BundleSource,
     options: &BundleInstallOptions,
     kind: BundleKind,
@@ -567,7 +611,7 @@ fn start_verified_bundle(
     };
     reader
         .authenticate(
-            trust,
+            &load_trust()?,
             &verification_overrides(options),
             &options.key_envelopes,
         )
@@ -752,7 +796,7 @@ mod tests {
                 ..BundleInstallOptions::default()
             };
             start_verified_bundle(
-                &trust_for_tests(&config),
+                || Ok(trust_for_tests(&config)),
                 source,
                 &options,
                 BundleKind::System,
@@ -808,7 +852,7 @@ mod tests {
                     BundleSource::from_seekable(std::fs::File::open(path("ecdsa.rugixb")).unwrap())
                         .unwrap();
                 start_verified_bundle(
-                    &trust_for_tests(&hybrid_config),
+                    || Ok(trust_for_tests(&hybrid_config)),
                     source,
                     options,
                     BundleKind::System,
@@ -838,7 +882,7 @@ mod tests {
             let source =
                 BundleSource::from_seekable(std::fs::File::open(path(bundle)).unwrap()).unwrap();
             start_verified_bundle(
-                &trust_for_tests(&roots_config),
+                || Ok(trust_for_tests(&roots_config)),
                 source,
                 options,
                 kind,
@@ -949,7 +993,6 @@ mod tests {
         for (config_text, explicit_root, expected) in cases {
             let config = crate::config::parse_ctrl_config(&config_text).unwrap();
             let explicit_root = explicit_root.map(|path| std::fs::read(path).unwrap());
-            let trust = trust_for_tests(&config);
             let options = BundleInstallOptions {
                 root_cert: explicit_root.clone(),
                 ..BundleInstallOptions::default()
@@ -960,7 +1003,7 @@ mod tests {
                 )
                 .unwrap();
                 start_verified_bundle(
-                    &trust,
+                    || Ok(trust_for_tests(&config)),
                     source,
                     &options,
                     BundleKind::System,
@@ -1066,7 +1109,7 @@ mod tests {
         let start_bundle = |bundle: &str, options: BundleInstallOptions| {
             let source = open(bundle);
             start_verified_bundle(
-                &trust_for_tests(&config),
+                || Ok(trust_for_tests(&config)),
                 source,
                 &BundleInstallOptions {
                     key_envelopes: vec![envelope.clone()],

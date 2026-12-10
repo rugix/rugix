@@ -1,5 +1,8 @@
 //! Adversarial CMS decoding and signer-certificate policy regressions.
 
+use std::time::Duration;
+use std::time::SystemTime;
+
 use cms::content_info::ContentInfo;
 use cms::signed_data::SignedData;
 use der::Decode;
@@ -72,7 +75,7 @@ fn signer_certificate_usage_matches_device() {
         assert!(
             CmsVerifier::new(root.as_bytes())
                 .unwrap()
-                .verify(&cms)
+                .verify(&cms, std::time::SystemTime::now())
                 .is_ok()
         );
     }
@@ -101,7 +104,7 @@ fn reject_ecdsa_and_ed25519_signature_parameters() {
             assert!(
                 CmsVerifier::new(root.as_bytes())
                     .unwrap()
-                    .verify(&modified)
+                    .verify(&modified, std::time::SystemTime::now())
                     .is_err()
             );
             assert!(verify_cms_with_certificate(&modified, cert.as_bytes()).is_err());
@@ -164,7 +167,9 @@ fn reject_oversized_metadata_before_set_sorting() {
         .to_der()
         .unwrap();
         for error in [
-            verifier.verify(&cms).unwrap_err(),
+            verifier
+                .verify(&cms, std::time::SystemTime::now())
+                .unwrap_err(),
             verify_cms_with_certificate(&cms, cert.as_bytes()).unwrap_err(),
             inspect_cms(&cms).unwrap_err(),
         ] {
@@ -229,7 +234,9 @@ fn reject_excess_collection_elements_before_set_sorting() {
     for (digests, certificates, rejected) in [(256, 256, false), (257, 0, true), (0, 257, true)] {
         let cms = cms_with_collections(digests, certificates);
         for error in [
-            verifier.verify(&cms).unwrap_err(),
+            verifier
+                .verify(&cms, std::time::SystemTime::now())
+                .unwrap_err(),
             verify_cms_with_certificate(&cms, cert.as_bytes()).unwrap_err(),
             inspect_cms(&cms).unwrap_err(),
         ] {
@@ -266,7 +273,7 @@ fn reject_excess_signer_infos() {
     assert!(
         CmsVerifier::new(root.as_bytes())
             .unwrap()
-            .verify(&cms)
+            .verify(&cms, std::time::SystemTime::now())
             .unwrap_err()
             .to_string()
             .contains("16 signer")
@@ -289,7 +296,13 @@ fn metadata_budget_exempts_only_primitive_octets() {
         .sign(&content)
         .unwrap();
     let verifier = CmsVerifier::new(root.as_bytes()).unwrap();
-    assert_eq!(verifier.verify(&cms).unwrap().content, content);
+    assert_eq!(
+        verifier
+            .verify(&cms, std::time::SystemTime::now())
+            .unwrap()
+            .content,
+        content
+    );
     assert_eq!(
         verify_cms_with_certificate(&cms, cert.as_bytes()).unwrap(),
         content
@@ -302,7 +315,7 @@ fn metadata_budget_exempts_only_primitive_octets() {
     let modified = ci.to_der().unwrap();
     assert!(
         verifier
-            .verify(&modified)
+            .verify(&modified, std::time::SystemTime::now())
             .unwrap_err()
             .to_string()
             .contains("metadata exceeds")
@@ -312,5 +325,56 @@ fn metadata_budget_exempts_only_primitive_octets() {
             .unwrap_err()
             .to_string()
             .contains("metadata exceeds")
+    );
+}
+
+/// Signer certificate valid from 2030 to 2031, issued by a root valid for longer.
+fn pki_valid_in_2030() -> (String, String, String) {
+    let root_key = KeyPair::generate().unwrap();
+    let mut root = CertificateParams::new(vec!["Root".into()]).unwrap();
+    root.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    root.key_usages = vec![KeyUsagePurpose::KeyCertSign];
+    let root = root.self_signed(&root_key).unwrap();
+    let key = KeyPair::generate().unwrap();
+    let mut signer = CertificateParams::new(vec!["Signer".into()]).unwrap();
+    signer.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+    signer.not_before = rcgen::date_time_ymd(2030, 1, 1);
+    signer.not_after = rcgen::date_time_ymd(2031, 1, 1);
+    let signer = signer.signed_by(&key, &root, &root_key).unwrap();
+    (root.pem(), signer.pem(), key.serialize_pem())
+}
+
+/// Time at the start of `year`, approximately.
+fn year(year: u64) -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_secs((year - 1970) * 365 * 24 * 60 * 60)
+}
+
+/// Verifies that signatures verify only at a given time within the validity of the signer
+/// certificate, not before and not after it.
+#[test]
+fn signer_certificates_must_be_valid_at_the_given_time() {
+    let (root, cert, key) = pki_valid_in_2030();
+    let cms = CmsSigner::new(cert.as_bytes(), key.as_bytes())
+        .unwrap()
+        .sign(b"metadata")
+        .unwrap();
+    let verifier = CmsVerifier::new(root.as_bytes()).unwrap();
+    let not_yet_valid = verifier.verify(&cms, year(2029)).unwrap_err();
+    assert!(
+        not_yet_valid.to_string().contains("NotValidYet"),
+        "{not_yet_valid}"
+    );
+    assert_eq!(
+        verifier
+            .verify(&cms, year(2030) + Duration::from_secs(180 * 24 * 60 * 60))
+            .unwrap()
+            .content,
+        b"metadata"
+    );
+    let expired = verifier.verify(&cms, year(2032)).unwrap_err();
+    assert!(expired.to_string().contains("Expired"), "{expired}");
+    assert!(
+        CmsVerifier::verify_with_any_root(&cms, std::slice::from_ref(&verifier), year(2032))
+            .is_err()
     );
 }
