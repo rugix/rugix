@@ -5,9 +5,10 @@
 //! literals name every field, so that compilers report the private fields as E0451.
 //!
 //! ```
-//! use rugix_bundle_core::{AuthenticBundle, Overrides, ParsedBundle, TrustConfig};
+//! use rugix_authorization::VerificationOverrides;
+//! use rugix_bundle_core::{AuthenticBundle, ParsedBundle, TrustConfig};
 //! fn open(parsed: ParsedBundle) -> Option<AuthenticBundle> {
-//!     parsed.authenticate(&TrustConfig::empty(), &Overrides::none(), &[]).ok()
+//!     parsed.authenticate(&TrustConfig::empty(), &VerificationOverrides::none(), &[]).ok()
 //! }
 //! ```
 //!
@@ -55,15 +56,6 @@
 //! use rugix_bundle_core::TrustConfig;
 //! fn forge() -> TrustConfig {
 //!     TrustConfig { signatures: todo!(), keys: Vec::new(), verification_time: None }
-//! }
-//! ```
-//!
-//! Overrides cannot be built field by field, only through their named constructors:
-//!
-//! ```compile_fail,E0451
-//! use rugix_bundle_core::Overrides;
-//! fn forge() -> Overrides {
-//!     Overrides { header_hash: None, root_cert: None, skip_verification: true }
 //! }
 //! ```
 //!

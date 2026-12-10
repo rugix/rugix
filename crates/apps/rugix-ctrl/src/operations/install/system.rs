@@ -73,7 +73,7 @@ pub(crate) fn install_payloads(
         bail!("app bundles cannot be installed as a system update");
     }
     authorized
-        .check_scope(&scope)
+        .check_target(scope.target())
         .whatever("unable to install the update")?;
     let mut bundle_reader = admit_bundle(
         bundle_reader,

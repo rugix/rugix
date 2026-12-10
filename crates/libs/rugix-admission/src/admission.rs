@@ -1,6 +1,9 @@
 //! The admission decision for an update.
 
 use reportify::bail;
+use rugix_authorization::AdmissionOverride;
+use rugix_authorization::Target;
+use rugix_authorization::VersionOverride;
 use rugix_component_set::Component;
 
 use crate::AdmissionResult;
@@ -9,7 +12,6 @@ use crate::inventory::Inventory;
 use crate::versions::AppFloor;
 use crate::versions::BundlePolicy;
 use crate::versions::BundleVersions;
-use crate::versions::VersionOverride;
 use crate::versions::VersionRejection;
 use crate::versions::app_floor;
 use crate::versions::check_versions;
@@ -23,6 +25,17 @@ pub enum Scope {
     Incremental,
     /// A new generation of the app with this name, which replaces the app's components.
     App(String),
+}
+
+impl Scope {
+    /// What an update with this scope changes, for authorization.
+    pub fn target(&self) -> Target<'_> {
+        match self {
+            Scope::System => Target::System,
+            Scope::Incremental => Target::Incremental,
+            Scope::App(app) => Target::App(app),
+        }
+    }
 }
 
 /// Device policy for admitting updates.
@@ -56,22 +69,6 @@ impl AdmissionPolicy {
     /// Whether bundles must declare their components.
     pub fn requires_bundle_components(&self) -> bool {
         self.require_bundle_components
-    }
-}
-
-/// Explicit override that admits an update without checking its compatibility.
-#[derive(Debug)]
-pub struct AdmissionOverride {
-    _private: (),
-}
-
-impl AdmissionOverride {
-    /// Skip the compatibility check, as `--skip-compatibility-check` requests.
-    ///
-    /// Rugix Ctrl creates this override only where it converts the options of a request,
-    /// which Clippy's `disallowed-methods` lint enforces.
-    pub fn skip_compatibility_check() -> Self {
-        Self { _private: () }
     }
 }
 

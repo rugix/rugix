@@ -187,11 +187,9 @@ mod tests {
 
 #[cfg(test)]
 pub(crate) mod testing {
-    use rugix_bundle_core::Overrides;
     use rugix_bundle_core::TrustConfig;
     use si_crypto_hashes::HashDigest;
 
-    use rugix_admission::AdmissionOverride;
     use rugix_admission::AdmissionPolicy;
 
     use crate::BundleResult;
@@ -208,11 +206,15 @@ pub(crate) mod testing {
         reader: BundleReader,
         hash: HashDigest,
     ) -> BundleResult<AdmittedReader> {
-        let reader = reader.authenticate(
-            &TrustConfig::empty(),
-            &Overrides::none().trust_header_hash(hash),
-            &[],
-        )?;
+        let root = rugix_authorization::Authority::root_operator();
+        let pinned = root
+            .authorize_install(&rugix_authorization::InstallRequest {
+                bundle_hash: Some(hash),
+                ..rugix_authorization::InstallRequest::default()
+            })
+            .unwrap();
+        let reader = reader.authenticate(&TrustConfig::empty(), pinned.overrides(), &[])?;
+        let lifecycle = root.authorize_app_lifecycle(true, false).unwrap();
         let floor = match reader.bundle().scope()? {
             rugix_admission::Scope::App(app) => {
                 Some(rugix_admission::AppFloor::loaded(&(), &app, None, None))
@@ -227,7 +229,7 @@ pub(crate) mod testing {
                 ),
                 None,
                 floor,
-                Some(&AdmissionOverride::skip_compatibility_check()),
+                lifecycle.admission_override(),
                 None,
             )?
             .unwrap_or_else(|_| unreachable!("skipped admission never rejects"));

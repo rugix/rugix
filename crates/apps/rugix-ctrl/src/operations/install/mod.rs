@@ -19,6 +19,7 @@ use rugix_authorization::AuthorizedInstall;
 use rugix_authorization::InstallReboot;
 use rugix_authorization::InstallRequest;
 use rugix_authorization::PostInstall;
+use rugix_authorization::VerificationOverrides;
 use rugix_bundle::reader::AdmittedReader;
 use rugix_bundle::reader::AuthenticReader;
 use rugix_bundle::reader::BundleReader;
@@ -29,7 +30,6 @@ use rugix_bundle::reader::ReaderOptions;
 use rugix_bundle_core::AdmittedBundle;
 use rugix_bundle_core::Authentic;
 use rugix_bundle_core::Finished;
-use rugix_bundle_core::Overrides;
 use rugix_bundle_core::TrustConfig;
 use rugix_bundle_core::VerifiedBlock;
 use rugix_bundle_core::VerifiedBundle;
@@ -394,7 +394,7 @@ fn install_bundle(
                 );
             }
             let post_install = authorized
-                .post_install(&bundle)
+                .post_install(&*bundle)
                 .whatever("unable to complete the installation")?;
             match post_install.action() {
                 InstallReboot::Yes => {
@@ -429,7 +429,7 @@ fn install_bundle(
 fn try_installed_group(
     system: &System,
     boot_group: &BootGroup,
-    post_install: &PostInstall<'_>,
+    post_install: &PostInstall<'_, VerifiedBundle>,
 ) -> CtrlResult<()> {
     let selection =
         BootSelection::installed(post_install).whatever("unable to select boot group")?;
@@ -712,7 +712,7 @@ fn require_compatible_components(
 fn start_verified_bundle(
     load_trust: impl FnOnce() -> CtrlResult<TrustConfig>,
     source: BundleSource,
-    overrides: &Overrides,
+    overrides: &VerificationOverrides,
     key_envelopes: &[Vec<u8>],
     kind: BundleKind,
     reader_options: ReaderOptions,
@@ -1227,7 +1227,7 @@ mod tests {
         ] {
             let result = BundleReader::start(open(bundle)).unwrap().authenticate(
                 &trust_for_tests(&config),
-                &rugix_bundle_core::Overrides::none(),
+                &rugix_authorization::VerificationOverrides::none(),
                 std::slice::from_ref(&envelope),
             );
             assert_eq!(result.is_ok(), decrypts, "{bundle}");

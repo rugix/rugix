@@ -6,6 +6,7 @@ use std::path::Path;
 use reportify::ResultExt;
 use rugix_authorization::InstallReboot;
 use rugix_authorization::PostInstall;
+use rugix_bundle_core::VerifiedBundle;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -24,7 +25,7 @@ struct DeferredRebootTarget {
 /// a deferred reboot as its authorized `post_install` action installed to.
 pub fn set_deferred_reboot_target(
     boot_group: &str,
-    post_install: &PostInstall<'_>,
+    post_install: &PostInstall<'_, VerifiedBundle>,
 ) -> CtrlResult<()> {
     if matches!(
         post_install.bundle().scope(),

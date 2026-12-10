@@ -19,7 +19,6 @@ use std::time::SystemTime;
 use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
-use rugix_admission::AdmissionOverride;
 use rugix_admission::AdmissionPolicy;
 use rugix_admission::Admitted;
 use rugix_admission::AppFloor;
@@ -28,10 +27,12 @@ use rugix_admission::ComponentSource;
 use rugix_admission::Installed;
 use rugix_admission::Rejected;
 use rugix_admission::Scope;
-use rugix_admission::VersionOverride;
 use rugix_admission::admit;
 use rugix_admission::declared_components;
 use rugix_admission::needs_installed;
+use rugix_authorization::AdmissionOverride;
+use rugix_authorization::VerificationOverrides;
+use rugix_authorization::VersionOverride;
 use si_crypto_hashes::HashAlgorithm;
 use si_crypto_hashes::HashDigest;
 use tracing::info;
@@ -73,7 +74,6 @@ use crate::signatures::SignatureCheck;
 use crate::signatures::SignaturePolicy;
 use crate::signatures::check_signatures;
 use crate::signatures::validate_signatures;
-use crate::trust::Overrides;
 use crate::trust::TrustConfig;
 
 /// Bundle metadata as stored, before authentication.
@@ -191,20 +191,20 @@ impl ParsedBundle {
     pub fn authenticate(
         self,
         trust: &TrustConfig,
-        overrides: &Overrides,
+        overrides: &VerificationOverrides,
         extra_envelopes: &[Vec<u8>],
     ) -> BundleResult<AuthenticBundle> {
-        if overrides.root_cert.is_some() {
+        if overrides.root_cert().is_some() {
             trust.signatures.check_root_replacement()?;
         }
-        let authentication = if let Some(expected) = overrides.header_hash {
-            if expected.algorithm().hash(&self.header_raw) != expected {
+        let authentication = if let Some(expected) = overrides.header_hash() {
+            if expected.algorithm().hash(&self.header_raw) != *expected {
                 return Err(BundleError::Integrity.report("invalid header hash"));
             }
             Some(Authentication::TrustedHash)
-        } else if self.is_encrypted() || !overrides.skip_verification {
+        } else if self.is_encrypted() || !overrides.skips_verification() {
             let time = trust.verification_time;
-            match &overrides.root_cert {
+            match overrides.root_cert() {
                 Some(root) => self
                     .verify_signatures(&trust.signatures.with_replaced_root(root)?, time)
                     .map(|_| Authentication::ReplacementRoot),
@@ -215,7 +215,7 @@ impl ParsedBundle {
         };
         let authentication = match authentication {
             Some(authentication) => authentication,
-            None if !overrides.skip_verification => bail!("bundle verification failed"),
+            None if !overrides.skips_verification() => bail!("bundle verification failed"),
             None if self.is_encrypted() => bail!(
                 "encrypted bundles require verified signatures or a bundle hash, refusing to \
                 decrypt the bundle"

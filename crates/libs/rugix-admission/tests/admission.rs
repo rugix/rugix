@@ -4,10 +4,9 @@
 
 #![expect(
     clippy::disallowed_methods,
-    reason = "tests choose admission policies and overrides"
+    reason = "tests choose admission policies and create authorities"
 )]
 
-use rugix_admission::AdmissionOverride;
 use rugix_admission::AdmissionPolicy;
 use rugix_admission::Admitted;
 use rugix_admission::AppChange;
@@ -28,9 +27,20 @@ use rugix_admission::admit;
 use rugix_admission::admit_app_change;
 use rugix_admission::declared_components;
 use rugix_admission::needs_installed;
+use rugix_authorization::AdmissionOverride;
+use rugix_authorization::AppLifecycle;
+use rugix_authorization::Authority;
+use rugix_authorization::Target;
 use rugix_component_set::Capability;
 use rugix_component_set::CapabilitySelector;
 use rugix_component_set::Component;
+
+/// Overrides of app lifecycle changes that root requests.
+fn lifecycle(skip_compatibility_check: bool, allow_downgrade: bool) -> AppLifecycle {
+    Authority::root_operator()
+        .authorize_app_lifecycle(skip_compatibility_check, allow_downgrade)
+        .unwrap()
+}
 
 /// Source of a test component.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,6 +130,15 @@ fn policy(require_bundle_components: bool) -> AdmissionPolicy {
         require_bundle_components,
         rugix_admission::BundlePolicy::new(),
     )
+}
+
+/// Verifies that each scope maps to the authorization target of the same kind, which
+/// authorization decides on.
+#[test]
+fn scopes_map_to_their_targets() {
+    assert_eq!(Scope::System.target(), Target::System);
+    assert_eq!(Scope::Incremental.target(), Target::Incremental);
+    assert_eq!(Scope::App("web".to_owned()).target(), Target::App("web"));
 }
 
 /// Verifies that a system update is admitted only if the installed components still
@@ -219,7 +238,8 @@ fn undeclared_updates_follow_the_policy_and_overrides_skip_checks() {
         decide(&policy(true), &installed, &Scope::System, None, None),
         Err(Rejected::Undeclared)
     ));
-    let skip = AdmissionOverride::skip_compatibility_check();
+    let lifecycle = lifecycle(true, false);
+    let skip = lifecycle.admission_override().unwrap();
     let incompatible = system("2.0.0");
     for (policy, declared) in [(policy(true), None), (policy(false), Some(&incompatible))] {
         assert!(matches!(
@@ -228,7 +248,7 @@ fn undeclared_updates_follow_the_policy_and_overrides_skip_checks() {
                 &installed,
                 &Scope::System,
                 declared.map(Vec::as_slice),
-                Some(&skip)
+                Some(skip)
             ),
             Ok(Admitted::Skipped)
         ));
@@ -274,7 +294,8 @@ fn declared_component_files_are_validated() {
 /// on them, and that a decision that needs them fails without them.
 #[test]
 fn installed_components_are_needed_only_for_checks() {
-    let skip = AdmissionOverride::skip_compatibility_check();
+    let lifecycle = lifecycle(true, false);
+    let skip = lifecycle.admission_override().unwrap();
     let app = Scope::App("web".to_owned());
     assert!(!needs_installed(
         &policy(false),
@@ -287,7 +308,7 @@ fn installed_components_are_needed_only_for_checks() {
         &policy(false),
         &Scope::System,
         true,
-        Some(&skip)
+        Some(skip)
     ));
     assert!(needs_installed(&policy(false), &Scope::System, true, None));
     assert!(needs_installed(&policy(false), &app, false, None));
@@ -386,11 +407,12 @@ fn app_changes_must_keep_requirements_satisfied() {
     assert_eq!(admitted.app(), "other");
     assert_eq!(admitted.change(), AppChange::Deactivate);
 
-    let skip = AdmissionOverride::skip_compatibility_check();
+    let lifecycle = lifecycle(true, false);
+    let skip = lifecycle.admission_override().unwrap();
     let (mut first, mut second) = ((), ());
     let skipped = Locked::<(), Source>::without_components(&mut first);
     let overrides = AppChangeOverrides {
-        compatibility: Some(&skip),
+        compatibility: Some(skip),
         version: None,
     };
     assert!(

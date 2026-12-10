@@ -27,12 +27,7 @@ PROJECT = Path(__file__).resolve().parents[1]
 
 BANNED = (
     "rugix_bundle_core::TrustConfig::from_device_configuration",
-    "rugix_bundle_core::Overrides::trust_header_hash",
-    "rugix_bundle_core::Overrides::replace_roots",
-    "rugix_bundle_core::Overrides::skip_verification",
     "rugix_admission::AdmissionPolicy::from_device_configuration",
-    "rugix_admission::AdmissionOverride::skip_compatibility_check",
-    "rugix_admission::VersionOverride::allow_downgrade",
     "rugix_admission::Installed::loaded",
     "rugix_admission::AppFloor::loaded",
     "rugix_admission::GenerationComponents::loaded",

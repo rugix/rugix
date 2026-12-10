@@ -7,13 +7,15 @@ mod support;
 use std::time::Duration;
 use std::time::SystemTime;
 
+use rugix_authorization::InstallRequest;
+use rugix_authorization::VerificationOverrides;
 use rugix_bundle_core::Authentication;
 use rugix_bundle_core::BundleError;
-use rugix_bundle_core::Overrides;
 use rugix_bundle_core::TrustConfig;
 use rugix_bundle_core::signatures::MAX_CMS_SIGNATURE_SIZE;
 use si_crypto_hashes::HashAlgorithm;
 use support::Authority;
+use support::authorized;
 use support::parse;
 use support::plain_header_raw;
 use support::replacing_roots;
@@ -37,7 +39,11 @@ fn headers_are_authentic_only_with_a_trusted_signature() {
         Vec::new(),
     );
     let open = |signatures: Option<Vec<u8>>, trust: &TrustConfig| {
-        parse(&header, signatures.as_deref(), None).authenticate(trust, &Overrides::none(), &[])
+        parse(&header, signatures.as_deref(), None).authenticate(
+            trust,
+            &VerificationOverrides::none(),
+            &[],
+        )
     };
 
     let signed = signatures_segment(vec![authority.sign(&header)]);
@@ -86,7 +92,7 @@ fn every_signer_of_a_policy_must_sign() {
     let open = |signatures: Vec<Vec<u8>>, trust: &TrustConfig| {
         let segment = signatures_segment(signatures);
         parse(&header, Some(&segment), None)
-            .authenticate(trust, &Overrides::none(), &[])
+            .authenticate(trust, &VerificationOverrides::none(), &[])
             .map(|bundle| bundle.authentication())
     };
 
@@ -113,15 +119,19 @@ fn key_algorithm_restrictions_apply_to_replacement_roots() {
         &[("/root.crt", &authority.root_pem)],
         Vec::new(),
     );
-    let open = |overrides: &Overrides| {
+    let open = |overrides: &VerificationOverrides| {
         parse(&header, Some(&signatures), None).authenticate(&ml_dsa_only, overrides, &[])
     };
-    assert!(open(&Overrides::none()).is_err());
-    assert!(open(&replacing_roots(&authority.root_pem)).is_err());
+    assert!(open(&VerificationOverrides::none()).is_err());
+    assert!(open(replacing_roots(&authority.root_pem).overrides()).is_err());
 
     let unrestricted = trust("roots = []", &[], Vec::new());
     let bundle = parse(&header, Some(&signatures), None)
-        .authenticate(&unrestricted, &replacing_roots(&authority.root_pem), &[])
+        .authenticate(
+            &unrestricted,
+            replacing_roots(&authority.root_pem).overrides(),
+            &[],
+        )
         .unwrap();
     assert_eq!(bundle.authentication(), Authentication::ReplacementRoot);
 }
@@ -138,22 +148,29 @@ fn replacement_roots_cannot_override_explicit_policies() {
         &[("/root.crt", &authority.root_pem)],
         Vec::new(),
     );
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test combines root decisions"
-    )]
+    let root_cert = Some(authority.root_pem.as_slice());
     let combined = [
-        Overrides::none().replace_roots(authority.root_pem.clone()),
-        Overrides::none()
-            .replace_roots(authority.root_pem.clone())
-            .trust_header_hash(HashAlgorithm::Sha256.hash(&header)),
-        Overrides::none()
-            .replace_roots(authority.root_pem.clone())
-            .skip_verification(),
+        authorized(InstallRequest {
+            root_cert,
+            ..InstallRequest::default()
+        }),
+        authorized(InstallRequest {
+            root_cert,
+            bundle_hash: Some(HashAlgorithm::Sha256.hash(&header)),
+            ..InstallRequest::default()
+        }),
+        authorized(InstallRequest {
+            root_cert,
+            skip_verification: true,
+            ..InstallRequest::default()
+        }),
     ];
-    for overrides in combined {
-        let result =
-            parse(&header, Some(&signatures), None).authenticate(&policies, &overrides, &[]);
+    for authorized in combined {
+        let result = parse(&header, Some(&signatures), None).authenticate(
+            &policies,
+            authorized.overrides(),
+            &[],
+        );
         assert!(result.is_err());
     }
 }
@@ -166,7 +183,7 @@ fn trusted_hashes_replace_signatures() {
     let bundle = parse(&header, None, None)
         .authenticate(
             &TrustConfig::empty(),
-            &trusting(HashAlgorithm::Sha256.hash(&header)),
+            trusting(HashAlgorithm::Sha256.hash(&header)).overrides(),
             &[],
         )
         .unwrap();
@@ -174,7 +191,7 @@ fn trusted_hashes_replace_signatures() {
 
     let Err(error) = parse(&header, None, None).authenticate(
         &TrustConfig::empty(),
-        &trusting(HashAlgorithm::Sha256.hash(b"other")),
+        trusting(HashAlgorithm::Sha256.hash(b"other")).overrides(),
         &[],
     ) else {
         panic!("a header with another hash was accepted");
@@ -187,7 +204,7 @@ fn trusted_hashes_replace_signatures() {
 fn skipping_authentication_is_explicit() {
     let header = plain_header_raw();
     let bundle = parse(&header, None, None)
-        .authenticate(&TrustConfig::empty(), &skipping(), &[])
+        .authenticate(&TrustConfig::empty(), skipping().overrides(), &[])
         .unwrap();
     assert_eq!(bundle.authentication(), Authentication::Skipped);
 }
@@ -206,7 +223,11 @@ fn signature_limits_bound_the_work_before_authentication() {
     let oversized = vec![0; MAX_CMS_SIGNATURE_SIZE + 1];
     let open = |signatures: Vec<Vec<u8>>| {
         let segment = signatures_segment(signatures);
-        parse(&header, Some(&segment), None).authenticate(&trust, &Overrides::none(), &[])
+        parse(&header, Some(&segment), None).authenticate(
+            &trust,
+            &VerificationOverrides::none(),
+            &[],
+        )
     };
     assert!(open(vec![oversized.clone(), authority.sign(&header)]).is_ok());
     assert!(open(vec![oversized]).is_err());
@@ -259,12 +280,15 @@ fn signer_certificates_must_be_valid_at_the_trusted_time() {
             time,
         );
         let replaced = trust_at("roots = []", &[], Vec::new(), time);
-        for (trust, overrides) in [
-            (&configured, Overrides::none()),
+        for (trust, authorized) in [
+            (&configured, authorized(InstallRequest::default())),
             (&replaced, replacing_roots(&authority.root_pem)),
         ] {
-            let result =
-                parse(&header, Some(&signatures), None).authenticate(trust, &overrides, &[]);
+            let result = parse(&header, Some(&signatures), None).authenticate(
+                trust,
+                authorized.overrides(),
+                &[],
+            );
             assert_eq!(result.is_ok(), valid, "{time:?}");
         }
     }

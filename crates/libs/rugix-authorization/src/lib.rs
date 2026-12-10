@@ -19,9 +19,16 @@
 //!
 //! Rugix Ctrl's effects, such as committing, rebooting, selecting a boot group, and
 //! managing apps, take these values or a verified bundle as evidence. This crate
-//! performs no I/O.
+//! performs no I/O and depends on no other crate of Rugix.
 //!
 //! # Trust Boundary
+//!
+//! The overrides that widen what a device trusts are defined here: the
+//! [`VerificationOverrides`] of bundle authentication, the [`AdmissionOverride`] of the
+//! compatibility check, and the [`VersionOverride`] of the version check. Their
+//! constructors are private to this crate, so the compiler guarantees that only an
+//! authorization decision creates them. `rugix-bundle-core` and `rugix-admission` take
+//! them as arguments.
 //!
 //! The authorities come from constructors that the workspace's `clippy.toml` bans
 //! everywhere except in audited places, which are reviewed together with this crate:
@@ -31,20 +38,155 @@
 //! - [`DaemonPolicy::from_daemon_configuration`] in Rugix Ctrl's `src/daemon/config.rs`,
 //!   which creates the daemon's authority while it loads `/etc/rugix/daemon.toml`.
 //!
-//! This crate itself calls the banned constructors of the overrides of
-//! `rugix-bundle-core` and `rugix-admission`. The workspace lints make the ban an error,
-//! and `scripts/check_trusted_calls.py` checks that no other code silences it.
+//! The workspace lints make the ban an error, and `scripts/check_trusted_calls.py`
+//! checks that no other code silences it.
 
 #![forbid(unsafe_code)]
 
+use std::marker::PhantomData;
+
 use reportify::Report;
 use reportify::bail;
-use rugix_admission::AdmissionOverride;
-use rugix_admission::Scope;
-use rugix_admission::VersionOverride;
-use rugix_bundle_core::Overrides;
-use rugix_bundle_core::VerifiedBundle;
 use si_crypto_hashes::HashDigest;
+
+/// What an update changes, as far as authorization decides on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target<'a> {
+    /// A full system update, which installs into a boot group.
+    System,
+    /// An incremental update of the running system.
+    Incremental,
+    /// An update of the app with this name.
+    App(&'a str),
+}
+
+/// A bundle that an installation installed.
+///
+/// `rugix-bundle-core` implements it for its verified bundles. Effects that follow an
+/// installation require a [`PostInstall`] of that bundle type, so that another
+/// implementation gains nothing.
+pub trait InstalledBundle {
+    /// What the bundle updates.
+    fn target(&self) -> Target<'_>;
+}
+
+/// Explicit decisions of root that replace or skip parts of bundle authentication.
+///
+/// [`VerificationOverrides::none`] applies the device's trust configuration unchanged.
+/// Only [`Authority::authorize_install`] creates other values, for the overrides that the
+/// requester may use. Code outside this crate can neither build them field by field nor
+/// call their constructors:
+///
+/// ```compile_fail,E0451
+/// use rugix_authorization::VerificationOverrides;
+/// fn forge() -> VerificationOverrides {
+///     VerificationOverrides { header_hash: None, root_cert: None, skip_verification: true }
+/// }
+/// ```
+///
+/// ```compile_fail,E0624
+/// use rugix_authorization::VerificationOverrides;
+/// fn forge(hash: si_crypto_hashes::HashDigest) -> VerificationOverrides {
+///     VerificationOverrides::none().trust_header_hash(hash)
+/// }
+/// ```
+#[derive(Debug, Default)]
+pub struct VerificationOverrides {
+    header_hash: Option<HashDigest>,
+    root_cert: Option<Vec<u8>>,
+    skip_verification: bool,
+}
+
+impl VerificationOverrides {
+    /// No overrides: authenticate with the device's trust configuration.
+    pub fn none() -> Self {
+        Self::default()
+    }
+
+    /// Accept the bundle whose stored header has this hash instead of checking
+    /// signatures (`--bundle-hash`).
+    pub(crate) fn trust_header_hash(mut self, hash: HashDigest) -> Self {
+        self.header_hash = Some(hash);
+        self
+    }
+
+    /// Replace the configured roots with the PEM-encoded `root_cert` (`--root-cert`).
+    pub(crate) fn replace_roots(mut self, root_cert: Vec<u8>) -> Self {
+        self.root_cert = Some(root_cert);
+        self
+    }
+
+    /// Skip authentication of unencrypted bundles
+    /// (`--insecure-skip-bundle-verification`).
+    pub(crate) fn skip_verification(mut self) -> Self {
+        self.skip_verification = true;
+        self
+    }
+
+    /// Hash of the header to accept instead of checking signatures, if any.
+    ///
+    /// The hash comes from a source that an attacker cannot influence.
+    pub fn header_hash(&self) -> Option<&HashDigest> {
+        self.header_hash.as_ref()
+    }
+
+    /// PEM-encoded root certificate that replaces the configured roots, if any.
+    ///
+    /// Authentication fails if the configuration declares explicit signature policies.
+    pub fn root_cert(&self) -> Option<&[u8]> {
+        self.root_cert.as_deref()
+    }
+
+    /// Whether to skip the authentication of unencrypted bundles.
+    ///
+    /// Encrypted bundles are never decrypted without authentication.
+    pub fn skips_verification(&self) -> bool {
+        self.skip_verification
+    }
+}
+
+/// Explicit override that admits an update without checking its compatibility.
+///
+/// Only an authorization of an installation or of app lifecycle changes creates it:
+///
+/// ```compile_fail,E0624
+/// fn forge() -> rugix_authorization::AdmissionOverride {
+///     rugix_authorization::AdmissionOverride::skip_compatibility_check()
+/// }
+/// ```
+#[derive(Debug)]
+pub struct AdmissionOverride {
+    _private: (),
+}
+
+impl AdmissionOverride {
+    /// Skip the compatibility check, as `--skip-compatibility-check` requests.
+    pub(crate) fn skip_compatibility_check() -> Self {
+        Self { _private: () }
+    }
+}
+
+/// Explicit override that admits a version below the minimum.
+///
+/// Only an authorization of an installation or of app lifecycle changes creates it. It
+/// skips only the comparison with the minimum, never the product check.
+///
+/// ```compile_fail,E0624
+/// fn forge() -> rugix_authorization::VersionOverride {
+///     rugix_authorization::VersionOverride::allow_downgrade()
+/// }
+/// ```
+#[derive(Debug)]
+pub struct VersionOverride {
+    _private: (),
+}
+
+impl VersionOverride {
+    /// Allow a downgrade, as `--insecure-allow-downgrade` requests.
+    pub(crate) fn allow_downgrade() -> Self {
+        Self { _private: () }
+    }
+}
 
 /// Error of the authorization crate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,10 +263,6 @@ impl Authority {
     }
 
     /// Authorize an installation as `request` describes it.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "authorization converts the overrides it permits"
-    )]
     pub fn authorize_install(
         &self,
         request: &InstallRequest<'_>,
@@ -155,7 +293,7 @@ impl Authority {
                 )?;
             }
         }
-        let mut overrides = Overrides::none();
+        let mut overrides = VerificationOverrides::none();
         if let Some(hash) = request.bundle_hash {
             overrides = overrides.trust_header_hash(hash);
         }
@@ -181,10 +319,6 @@ impl Authority {
     /// Authorize managing apps beyond installing them, skipping the compatibility check
     /// of lifecycle changes if `skip_compatibility_check` is set, and allowing versions
     /// below the minimum if `allow_downgrade` is set.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "authorization converts the overrides it permits"
-    )]
     pub fn authorize_app_lifecycle(
         &self,
         skip_compatibility_check: bool,
@@ -298,7 +432,7 @@ pub struct InstallRequest<'request> {
 /// ```compile_fail,E0451
 /// fn forge() -> rugix_authorization::AuthorizedInstall {
 ///     rugix_authorization::AuthorizedInstall {
-///         overrides: rugix_bundle_core::Overrides::none(),
+///         overrides: rugix_authorization::VerificationOverrides::none(),
 ///         admission_override: None,
 ///         version_override: None,
 ///         reboot: None,
@@ -308,7 +442,7 @@ pub struct InstallRequest<'request> {
 /// ```
 #[derive(Debug)]
 pub struct AuthorizedInstall {
-    overrides: Overrides,
+    overrides: VerificationOverrides,
     admission_override: Option<AdmissionOverride>,
     version_override: Option<VersionOverride>,
     reboot: Option<InstallReboot>,
@@ -317,7 +451,7 @@ pub struct AuthorizedInstall {
 
 impl AuthorizedInstall {
     /// Verification overrides of the installation.
-    pub fn overrides(&self) -> &Overrides {
+    pub fn overrides(&self) -> &VerificationOverrides {
         &self.overrides
     }
 
@@ -332,13 +466,13 @@ impl AuthorizedInstall {
         self.version_override.as_ref()
     }
 
-    /// Check that the installation can do what it requests after an update of `scope`.
+    /// Check that the installation can do what it requests after an update of `target`.
     ///
     /// Fails for an incremental update that requests a boot group selection, either
     /// immediately or deferred. Checking before the update is installed leaves the
     /// system unchanged.
-    pub fn check_scope(&self, scope: &Scope) -> AuthorizationResult<()> {
-        post_install_action(self.reboot, scope).map(|_| ())
+    pub fn check_target(&self, target: Target<'_>) -> AuthorizationResult<()> {
+        post_install_action(self.reboot, target).map(|_| ())
     }
 
     /// What the installation does after it installed `bundle`.
@@ -348,11 +482,11 @@ impl AuthorizedInstall {
     /// update changes the running system and never selects a boot group: an explicit
     /// reboot restarts the active boot group, and a requested boot group selection
     /// fails. App bundles never change the boot selection.
-    pub fn post_install<'a>(
+    pub fn post_install<'a, B: InstalledBundle>(
         &'a self,
-        bundle: &'a VerifiedBundle,
-    ) -> AuthorizationResult<PostInstall<'a>> {
-        let (action, selects_boot_group) = post_install_action(self.reboot, bundle.scope())?;
+        bundle: &'a B,
+    ) -> AuthorizationResult<PostInstall<'a, B>> {
+        let (action, selects_boot_group) = post_install_action(self.reboot, bundle.target())?;
         Ok(PostInstall {
             action,
             selects_boot_group,
@@ -362,38 +496,45 @@ impl AuthorizedInstall {
 
     /// Permission to activate a generation of the app that the installation of `bundle`
     /// installed, if it is an app bundle.
-    pub fn app_activation<'a>(&'a self, bundle: &'a VerifiedBundle) -> Option<AppActivation<'a>> {
-        match bundle.scope() {
-            Scope::App(app) => Some(AppActivation { app }),
-            Scope::System | Scope::Incremental => None,
+    pub fn app_activation<'a, B: InstalledBundle>(
+        &'a self,
+        bundle: &'a B,
+    ) -> Option<AppActivation<'a, B>> {
+        match bundle.target() {
+            Target::App(app) => Some(AppActivation {
+                app,
+                bundle: PhantomData,
+            }),
+            Target::System | Target::Incremental => None,
         }
     }
 
     /// Permission to set the configuration of the app that the installation of `bundle`
     /// installed, if the request sets it and `bundle` is an app bundle.
-    pub fn configuration_change<'a>(
+    pub fn configuration_change<'a, B: InstalledBundle>(
         &'a self,
-        bundle: &'a VerifiedBundle,
-    ) -> Option<ConfigurationChange<'a>> {
-        match bundle.scope() {
-            Scope::App(app) if self.sets_app_configuration => {
-                Some(ConfigurationChange { app: Some(app) })
-            }
+        bundle: &'a B,
+    ) -> Option<ConfigurationChange<'a, B>> {
+        match bundle.target() {
+            Target::App(app) if self.sets_app_configuration => Some(ConfigurationChange {
+                app: Some(app),
+                bundle: PhantomData,
+            }),
             _ => None,
         }
     }
 }
 
-/// Action after an update of `scope` for the `requested` one, and whether it selects the
-/// installed boot group.
+/// Action after an update of `target` for the `requested` one, and whether it selects
+/// the installed boot group.
 fn post_install_action(
     requested: Option<InstallReboot>,
-    scope: &Scope,
+    target: Target<'_>,
 ) -> AuthorizationResult<(InstallReboot, bool)> {
-    match scope {
-        Scope::App(_) => Ok((InstallReboot::No, false)),
-        Scope::System => Ok((requested.unwrap_or(InstallReboot::Yes), true)),
-        Scope::Incremental => match requested.unwrap_or(InstallReboot::No) {
+    match target {
+        Target::App(_) => Ok((InstallReboot::No, false)),
+        Target::System => Ok((requested.unwrap_or(InstallReboot::Yes), true)),
+        Target::Incremental => match requested.unwrap_or(InstallReboot::No) {
             action @ (InstallReboot::No | InstallReboot::Yes) => Ok((action, false)),
             InstallReboot::Set | InstallReboot::Deferred => bail!(
                 "incremental updates do not select a boot group; reboot with `yes` or not at all with `no`"
@@ -406,14 +547,22 @@ fn post_install_action(
 ///
 /// Created only by [`AuthorizedInstall::post_install`], so that effects after an
 /// installation follow the authorized request.
-#[derive(Debug, Clone, Copy)]
-pub struct PostInstall<'a> {
+#[derive(Debug)]
+pub struct PostInstall<'a, B> {
     action: InstallReboot,
     selects_boot_group: bool,
-    bundle: &'a VerifiedBundle,
+    bundle: &'a B,
 }
 
-impl PostInstall<'_> {
+impl<B> Clone for PostInstall<'_, B> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<B> Copy for PostInstall<'_, B> {}
+
+impl<B> PostInstall<'_, B> {
     /// Action after the installation.
     ///
     /// Without [`selects_boot_group`](Self::selects_boot_group), `Yes` reboots into the
@@ -428,38 +577,64 @@ impl PostInstall<'_> {
     }
 
     /// The installed bundle.
-    pub fn bundle(&self) -> &VerifiedBundle {
+    pub fn bundle(&self) -> &B {
         self.bundle
     }
 }
 
-/// Permission to activate a generation of the app that an installation installed.
+/// Permission to activate a generation of the app that an installation of a bundle of
+/// type `B` installed.
+///
+/// Effects require the bundle type that `rugix-bundle-core` verifies, so that permits
+/// from other implementations of [`InstalledBundle`] are not accepted.
 ///
 /// ```compile_fail,E0451
-/// fn forge() -> rugix_authorization::AppActivation<'static> {
-///     rugix_authorization::AppActivation { app: "app" }
+/// fn forge() -> rugix_authorization::AppActivation<'static, ()> {
+///     rugix_authorization::AppActivation { app: "app", bundle: std::marker::PhantomData }
 /// }
 /// ```
-#[derive(Debug, Clone, Copy)]
-pub struct AppActivation<'a> {
+#[derive(Debug)]
+pub struct AppActivation<'a, B> {
     app: &'a str,
+    bundle: PhantomData<&'a B>,
 }
 
-impl AppActivation<'_> {
+impl<B> Clone for AppActivation<'_, B> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<B> Copy for AppActivation<'_, B> {}
+
+impl<B> AppActivation<'_, B> {
     /// Whether the permission covers `app`.
     pub fn permits(&self, app: &str) -> bool {
         self.app == app
     }
 }
 
-/// Permission to set an app's configuration.
-#[derive(Debug, Clone, Copy)]
-pub struct ConfigurationChange<'a> {
+/// Permission to set an app's configuration, from an installation of a bundle of type `B`
+/// or from an operator's [`AppLifecycle`].
+///
+/// Effects require the bundle type that `rugix-bundle-core` verifies, so that permits
+/// from other implementations of [`InstalledBundle`] are not accepted.
+#[derive(Debug)]
+pub struct ConfigurationChange<'a, B> {
     /// App whose configuration may be set, or `None` for any app.
     app: Option<&'a str>,
+    bundle: PhantomData<&'a B>,
 }
 
-impl ConfigurationChange<'_> {
+impl<B> Clone for ConfigurationChange<'_, B> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<B> Copy for ConfigurationChange<'_, B> {}
+
+impl<B> ConfigurationChange<'_, B> {
     /// Whether the permission covers `app`.
     pub fn permits(&self, app: &str) -> bool {
         self.app.is_none_or(|permitted| permitted == app)
@@ -488,8 +663,11 @@ impl AppLifecycle {
     }
 
     /// Permission to set the configuration of any app.
-    pub fn configuration_change(&self) -> ConfigurationChange<'_> {
-        ConfigurationChange { app: None }
+    pub fn configuration_change<B>(&self) -> ConfigurationChange<'_, B> {
+        ConfigurationChange {
+            app: None,
+            bundle: PhantomData,
+        }
     }
 }
 

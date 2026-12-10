@@ -21,7 +21,8 @@
 //! use rugix_bundle::BundleResult;
 //! use rugix_bundle::reader::{BundleReader, BundleSource};
 //! use rugix_admission::{AdmissionPolicy, BundlePolicy};
-//! use rugix_bundle_core::{Overrides, TrustConfig};
+//! use rugix_authorization::{Authority, InstallRequest};
+//! use rugix_bundle_core::TrustConfig;
 //! # fn main() -> BundleResult<()> {
 //! # let temporary = tempfile::tempdir().whatever("unable to create example directory")?;
 //! # let directory = temporary.path();
@@ -40,9 +41,19 @@
 //! let source = BundleSource::from_seekable(
 //!     File::open(bundle_path).whatever("unable to open bundle")?,
 //! )?;
-//! let overrides = Overrides::none().trust_header_hash(expected_hash);
-//! let bundle =
-//!     BundleReader::start(source)?.authenticate(&TrustConfig::empty(), &overrides, &[])?;
+//! // Root trusts the bundle with the expected hash.
+//! let request = InstallRequest {
+//!     bundle_hash: Some(expected_hash),
+//!     ..InstallRequest::default()
+//! };
+//! let authorized = Authority::root_operator()
+//!     .authorize_install(&request)
+//!     .whatever("unable to authorize the installation")?;
+//! let bundle = BundleReader::start(source)?.authenticate(
+//!     &TrustConfig::empty(),
+//!     authorized.overrides(),
+//!     &[],
+//! )?;
 //! // Admit the bundle, which declares no components.
 //! let policy = AdmissionPolicy::from_device_configuration(false, BundlePolicy::new());
 //! let Ok((mut bundle, _)) = bundle.admit::<()>(&policy, None, None, None, None)? else {
@@ -161,21 +172,21 @@ use byte_calc::NumBytes;
 use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
-use rugix_admission::AdmissionOverride;
 use rugix_admission::AdmissionPolicy;
 use rugix_admission::Admitted;
 use rugix_admission::AppFloor;
 use rugix_admission::ComponentSource;
 use rugix_admission::Installed;
 use rugix_admission::Rejected;
-use rugix_admission::VersionOverride;
+use rugix_authorization::AdmissionOverride;
+use rugix_authorization::VerificationOverrides;
+use rugix_authorization::VersionOverride;
 use rugix_bundle_core::AdmittedBundle;
 use rugix_bundle_core::AuthenticBundle;
 use rugix_bundle_core::DeltaOutputVerifier;
 use rugix_bundle_core::Finished;
 use rugix_bundle_core::InspectedBundle;
 use rugix_bundle_core::OpenedBundle;
-use rugix_bundle_core::Overrides;
 use rugix_bundle_core::ParsedBundle;
 use rugix_bundle_core::PayloadVerifier;
 use rugix_bundle_core::TrustConfig;
@@ -290,7 +301,7 @@ impl BundleReader {
     pub fn authenticate(
         self,
         trust: &TrustConfig,
-        overrides: &Overrides,
+        overrides: &VerificationOverrides,
         extra_envelopes: &[Vec<u8>],
     ) -> BundleResult<AuthenticReader> {
         let bundle = self

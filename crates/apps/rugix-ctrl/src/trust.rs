@@ -82,19 +82,36 @@ pub(crate) fn trust_for_tests(config: &Config) -> TrustConfig {
 
 /// Authenticate a bundle in a test by the hash of the header the test built.
 #[cfg(test)]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "tests trust the bundles they build"
-)]
 pub(crate) fn open_pinned_for_tests(
     reader: rugix_bundle::reader::BundleReader,
     hash: si_crypto_hashes::HashDigest,
 ) -> rugix_bundle::BundleResult<rugix_bundle::reader::AuthenticReader> {
     reader.authenticate(
         &TrustConfig::empty(),
-        &rugix_bundle_core::Overrides::none().trust_header_hash(hash),
+        pinned_for_tests(hash).overrides(),
         &[],
     )
+}
+
+/// Installation that root authorized to trust the header with hash `hash`, in a test.
+#[cfg(test)]
+pub(crate) fn pinned_for_tests(
+    hash: si_crypto_hashes::HashDigest,
+) -> rugix_authorization::AuthorizedInstall {
+    root_operator_for_tests()
+        .authorize_install(&rugix_authorization::InstallRequest {
+            bundle_hash: Some(hash),
+            ..rugix_authorization::InstallRequest::default()
+        })
+        .unwrap()
+}
+
+/// App lifecycle permit of root that skips the compatibility check, in a test.
+#[cfg(test)]
+pub(crate) fn skipping_lifecycle_for_tests() -> rugix_authorization::AppLifecycle {
+    root_operator_for_tests()
+        .authorize_app_lifecycle(true, false)
+        .unwrap()
 }
 
 /// Admit an authenticated bundle in a test without checking its compatibility.
@@ -120,7 +137,7 @@ pub(crate) fn admitted_for_tests(
             ),
             None,
             floor,
-            Some(&rugix_admission::AdmissionOverride::skip_compatibility_check()),
+            skipping_lifecycle_for_tests().admission_override(),
             None,
         )
         .unwrap()
@@ -151,7 +168,7 @@ pub(crate) fn app_change_for_tests<'guard>(
         }
         rugix_admission::AppChange::Deactivate => None,
     };
-    let skip = rugix_admission::AdmissionOverride::skip_compatibility_check();
+    let lifecycle = skipping_lifecycle_for_tests();
     rugix_admission::admit_app_change::<_, ()>(
         rugix_admission::Locked::loaded(
             activation,
@@ -163,7 +180,7 @@ pub(crate) fn app_change_for_tests<'guard>(
         change,
         generation,
         rugix_admission::AppChangeOverrides {
-            compatibility: Some(&skip),
+            compatibility: lifecycle.admission_override(),
             version: None,
         },
     )
@@ -324,7 +341,6 @@ mod tests {
     use rugix_bundle::format::KeyEnvelope;
     use rugix_bundle::reader::BundleReader;
     use rugix_bundle::reader::BundleSource;
-    use rugix_bundle_core::Overrides;
 
     use super::trust_for_tests;
     use crate::config::parse_ctrl_config;
@@ -348,10 +364,6 @@ mod tests {
     /// with an envelope from the request or one embedded in the bundle, also next to an
     /// invalid envelope, and that other keys and envelopes for other bundles do not.
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test trusts the bundle it builds"
-    )]
     fn configured_keys_decrypt_bundles_with_matching_envelopes() {
         let dir = tempfile::tempdir().unwrap();
         let path = |name: &str| dir.path().join(name);
@@ -392,7 +404,7 @@ mod tests {
                     BundleSource::from_seekable(File::open(path(name)).unwrap()).unwrap(),
                 )
                 .unwrap()
-                .authenticate(trust, &Overrides::none().trust_header_hash(hash), envelopes)
+                .authenticate(trust, super::pinned_for_tests(hash).overrides(), envelopes)
                 .is_ok()
             };
         for (bundle, envelopes, expected) in [

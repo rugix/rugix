@@ -538,3 +538,9 @@ impl VerifiedBundle {
         &self.scope
     }
 }
+
+impl rugix_authorization::InstalledBundle for VerifiedBundle {
+    fn target(&self) -> rugix_authorization::Target<'_> {
+        self.scope.target()
+    }
+}

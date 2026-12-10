@@ -4,9 +4,9 @@
 
 mod support;
 
+use rugix_authorization::VerificationOverrides;
 use rugix_bundle_core::Authentication;
 use rugix_bundle_core::BundleError;
-use rugix_bundle_core::Overrides;
 use rugix_bundle_core::TrustConfig;
 use rugix_bundle_core::encryption::ContentKey;
 use rugix_bundle_core::encryption::PreSharedKey;
@@ -40,13 +40,17 @@ fn authentic_bundles_are_decrypted_with_configured_keys() {
     );
 
     let bundle = parse(&header, Some(&signatures), None)
-        .authenticate(&trust, &Overrides::none(), &[envelope(&key, &psk)])
+        .authenticate(
+            &trust,
+            &VerificationOverrides::none(),
+            &[envelope(&key, &psk)],
+        )
         .unwrap();
     assert_eq!(bundle.header().manifest, plain_header().manifest);
     assert_eq!(bundle.hash(), HashAlgorithm::Sha256.hash(&header));
 
     let bundle = parse(&header, Some(&signatures), Some(&embedded))
-        .authenticate(&trust, &Overrides::none(), &[])
+        .authenticate(&trust, &VerificationOverrides::none(), &[])
         .unwrap();
     assert_eq!(
         bundle.authentication(),
@@ -72,22 +76,31 @@ fn encrypted_bundles_require_authentication_before_decryption() {
     };
     let foreign_signature = signatures_segment(vec![foreign.sign(&header)]);
 
-    let open = |signatures: Option<&[u8]>, overrides: &Overrides| {
+    let open = |signatures: Option<&[u8]>, overrides: &VerificationOverrides| {
         parse(&header, signatures, None).authenticate(&trust(), overrides, &envelopes)
     };
     let error = |result: Result<_, _>| match result {
         Ok(_) => panic!("an unauthenticated encrypted bundle was decrypted"),
         Err(error) => format!("{error:?}"),
     };
-    assert!(error(open(None, &Overrides::none())).contains("verification failed"));
+    assert!(error(open(None, &VerificationOverrides::none())).contains("verification failed"));
     assert!(
-        error(open(Some(&foreign_signature), &Overrides::none())).contains("verification failed")
+        error(open(
+            Some(&foreign_signature),
+            &VerificationOverrides::none()
+        ))
+        .contains("verification failed")
     );
     assert!(
-        error(open(None, &skipping())).contains("encrypted bundles require verified signatures")
+        error(open(None, skipping().overrides()))
+            .contains("encrypted bundles require verified signatures")
     );
 
-    let bundle = open(None, &trusting(HashAlgorithm::Sha256.hash(&header))).unwrap();
+    let bundle = open(
+        None,
+        trusting(HashAlgorithm::Sha256.hash(&header)).overrides(),
+    )
+    .unwrap();
     assert_eq!(bundle.authentication(), Authentication::TrustedHash);
 }
 
@@ -102,7 +115,11 @@ fn decryption_requires_a_matching_envelope_and_key() {
     let header = sealed_header_raw(&key);
     let pinned = trusting(HashAlgorithm::Sha256.hash(&header));
     let open = |keys: Vec<PreSharedKey>, envelopes: &[Vec<u8>]| {
-        parse(&header, None, None).authenticate(&trust("roots = []", &[], keys), &pinned, envelopes)
+        parse(&header, None, None).authenticate(
+            &trust("roots = []", &[], keys),
+            pinned.overrides(),
+            envelopes,
+        )
     };
     let copy = |psk: &PreSharedKey| PreSharedKey::from_pem(psk.to_pem().as_bytes()).unwrap();
 
@@ -138,7 +155,7 @@ fn inspection_decrypts_only_with_the_committed_key() {
     assert!(empty.unseal(&key).is_ok());
     assert!(
         parse(&header, None, None)
-            .authenticate(&TrustConfig::empty(), &Overrides::none(), &[])
+            .authenticate(&TrustConfig::empty(), &VerificationOverrides::none(), &[])
             .is_err()
     );
 }

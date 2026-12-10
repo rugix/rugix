@@ -908,7 +908,7 @@ pub(crate) fn admit_app_change<'guard>(
     }
 }
 
-/// Overrides of app changes that `lifecycle` permits.
+/// VerificationOverrides of app changes that `lifecycle` permits.
 pub(crate) fn lifecycle_overrides(lifecycle: &AppLifecycle) -> AppChangeOverrides<'_> {
     AppChangeOverrides {
         compatibility: lifecycle.admission_override(),

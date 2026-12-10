@@ -1,8 +1,10 @@
 //! Tests for the versions and products that bundles declare.
 
-#![expect(clippy::disallowed_methods, reason = "tests choose overrides")]
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests choose policies and create authorities"
+)]
 
-use rugix_admission::AdmissionOverride;
 use rugix_admission::AdmissionPolicy;
 use rugix_admission::AppChange;
 use rugix_admission::AppChangeOverrides;
@@ -15,11 +17,20 @@ use rugix_admission::Locked;
 use rugix_admission::Minimum;
 use rugix_admission::MinimumSource;
 use rugix_admission::Scope;
-use rugix_admission::VersionOverride;
 use rugix_admission::VersionRejection;
 use rugix_admission::admit_app_change;
 use rugix_admission::check_versions;
 use rugix_admission::component_set::Version;
+use rugix_authorization::AppLifecycle;
+use rugix_authorization::Authority;
+use rugix_authorization::VersionOverride;
+
+/// Overrides of app lifecycle changes that root requests.
+fn lifecycle(skip_compatibility_check: bool, allow_downgrade: bool) -> AppLifecycle {
+    Authority::root_operator()
+        .authorize_app_lifecycle(skip_compatibility_check, allow_downgrade)
+        .unwrap()
+}
 
 fn parse(
     version: Option<&str>,
@@ -107,7 +118,8 @@ fn products_are_checked_by_scope() {
                     }
                     (Some(_), _) => listed,
                 };
-                for skip in [None, Some(&VersionOverride::allow_downgrade())] {
+                let downgrade = lifecycle(false, true);
+                for skip in [None, downgrade.version_override()] {
                     let result = check_versions(&policy, None, &scope, &versions, skip);
                     assert_eq!(
                         result.is_ok(),
@@ -209,9 +221,10 @@ fn versions_are_compared_with_the_stricter_minimum() {
                     }),
                     "{scope:?} {floor:?} {declared:?}"
                 );
-                let skip = VersionOverride::allow_downgrade();
+                let downgrade = lifecycle(false, true);
+                let skip = downgrade.version_override().unwrap();
                 assert_eq!(
-                    check_versions(&policy, floor.as_ref(), &scope, &versions, Some(&skip)),
+                    check_versions(&policy, floor.as_ref(), &scope, &versions, Some(skip)),
                     Ok(())
                 );
             }
@@ -250,8 +263,9 @@ fn app_changes_check_the_activated_generation() {
             parse(Some(declared), None, products, true).unwrap(),
         )
     };
-    let skip = AdmissionOverride::skip_compatibility_check();
-    let downgrade = VersionOverride::allow_downgrade();
+    let overrides = lifecycle(true, true);
+    let skip = overrides.admission_override().unwrap();
+    let downgrade = overrides.version_override().unwrap();
     let decide = |change: AppChange,
                   target: Option<GenerationComponents<()>>,
                   floor: Option<AppFloor<'static>>,
@@ -264,7 +278,7 @@ fn app_changes_check_the_activated_generation() {
             change,
             target,
             AppChangeOverrides {
-                compatibility: Some(&skip),
+                compatibility: Some(skip),
                 version,
             },
         )
@@ -301,7 +315,7 @@ fn app_changes_check_the_activated_generation() {
             AppChange::Activate(3),
             Some(generation(3, "1.9", &[])),
             Some(floor()),
-            Some(&downgrade)
+            Some(downgrade)
         )
         .unwrap(),
         Ok(())
@@ -311,7 +325,7 @@ fn app_changes_check_the_activated_generation() {
             AppChange::Activate(3),
             Some(generation(3, "2.1", &["panel"])),
             Some(floor()),
-            Some(&downgrade)
+            Some(downgrade)
         )
         .unwrap(),
         Err(rejection) if matches!(*rejection, VersionRejection::ProductMismatch { .. })

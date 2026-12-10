@@ -13,7 +13,7 @@ use std::time::Duration;
 use std::time::SystemTime;
 
 use libfuzzer_sys::fuzz_target;
-use rugix_bundle_core::Overrides;
+use rugix_authorization::VerificationOverrides;
 use rugix_bundle_core::ParsedBundle;
 use rugix_bundle_core::TrustConfig;
 use rugix_bundle_core::signatures::SignaturePolicy;
@@ -55,7 +55,7 @@ fuzz_target!(|data: &[u8]| {
     let _ = inspected.check_signatures(&*POLICY, time);
     assert!(
         parsed
-            .authenticate(&TrustConfig::empty(), &Overrides::none(), &[])
+            .authenticate(&TrustConfig::empty(), &VerificationOverrides::none(), &[])
             .is_err(),
         "an empty trust configuration authenticated a bundle"
     );

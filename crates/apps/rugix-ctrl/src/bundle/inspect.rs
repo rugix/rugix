@@ -2,12 +2,12 @@
 
 use reportify::ResultExt;
 use reportify::bail;
+use rugix_authorization::VerificationOverrides;
 use rugix_bundle::encryption::Cipher;
 use rugix_bundle::format;
 use rugix_bundle::format::PayloadDelivery;
 use rugix_bundle::format::decode::decode_slice;
 use rugix_bundle::reader::BundleReader;
-use rugix_bundle_core::Overrides;
 use rugix_bundle_core::ParsedBundle;
 use si_crypto_hashes::HashAlgorithm;
 use si_crypto_hashes::HashDigest;
@@ -73,7 +73,7 @@ pub(crate) fn inspect(
                 let reader = reader
                     .authenticate(
                         &crate::trust::DeviceConfiguration::load()?.trust()?,
-                        &Overrides::none(),
+                        &VerificationOverrides::none(),
                         key_envelopes,
                     )
                     .whatever(

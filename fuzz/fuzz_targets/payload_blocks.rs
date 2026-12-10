@@ -12,8 +12,9 @@
 
 use libfuzzer_sys::fuzz_target;
 use rugix_admission::AdmissionPolicy;
+use rugix_authorization::Authority;
+use rugix_authorization::InstallRequest;
 use rugix_bundle_core::OpenedBundle;
-use rugix_bundle_core::Overrides;
 use rugix_bundle_core::ParsedBundle;
 use rugix_bundle_core::TrustConfig;
 use rugix_bundle_core::format::BundleHeader;
@@ -58,10 +59,15 @@ fuzz_target!(|data: &[u8]| {
         },
         tags::BUNDLE_HEADER,
     );
-    let overrides = Overrides::none().trust_header_hash(algorithm.hash(&header));
+    let authorized = Authority::root_operator()
+        .authorize_install(&InstallRequest {
+            bundle_hash: Some(algorithm.hash(&header)),
+            ..InstallRequest::default()
+        })
+        .expect("root may trust a bundle by its hash");
     let bundle = ParsedBundle::parse(header, None, None)
         .expect("the bundle header is valid")
-        .authenticate(&TrustConfig::empty(), &overrides, &[])
+        .authenticate(&TrustConfig::empty(), authorized.overrides(), &[])
         .expect("the bundle header is trusted by its hash");
     let (bundle, _) = bundle
         .admit::<()>(&AdmissionPolicy::from_device_configuration(false, rugix_admission::BundlePolicy::new()), None, None, None, None)

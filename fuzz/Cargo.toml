@@ -10,6 +10,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 rugix-admission = { path = "../crates/libs/rugix-admission" }
+rugix-authorization = { path = "../crates/libs/rugix-authorization" }
 rugix-boot = { path = "../crates/libs/rugix-boot" }
 rugix-bundle = { path = "../crates/libs/rugix-bundle" }
 rugix-bundle-core = { path = "../crates/libs/rugix-bundle-core" }

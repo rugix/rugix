@@ -1,9 +1,10 @@
 //! Admission of changes to the active generation of an app.
 
 use reportify::bail;
+use rugix_authorization::AdmissionOverride;
+use rugix_authorization::VersionOverride;
 
 use crate::AdmissionResult;
-use crate::admission::AdmissionOverride;
 use crate::admission::AdmissionPolicy;
 use crate::admission::Installed;
 use crate::admission::Scope;
@@ -12,7 +13,6 @@ use crate::inventory::Entry;
 use crate::inventory::Inventory;
 use crate::versions::AppFloor;
 use crate::versions::BundleVersions;
-use crate::versions::VersionOverride;
 use crate::versions::VersionRejection;
 use crate::versions::app_floor;
 use crate::versions::check_versions;

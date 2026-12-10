@@ -11,8 +11,6 @@ publish = false
 
 [dependencies]
 reportify.workspace = true
-rugix-admission.workspace = true
-rugix-bundle-core.workspace = true
 si-crypto-hashes.workspace = true
 
 [lints]

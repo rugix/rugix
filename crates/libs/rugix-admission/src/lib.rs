@@ -8,10 +8,10 @@
 //! app. If a minimum applies, bundles without a version are refused. If the device
 //! configures a product, system bundles must list it, and app bundles that list
 //! products must include it. [`check_versions`] decides this, and an explicit
-//! [`VersionOverride`] skips only the comparison with the minimum. [`admit`] checks
-//! installations, and [`admit_app_change`] checks activations and rollbacks against the
-//! versions recorded for the activated generation, except when the generation is
-//! already active.
+//! `VersionOverride` of `rugix-authorization` skips only the comparison with the
+//! minimum. [`admit`] checks installations, and [`admit_app_change`] checks activations
+//! and rollbacks against the versions recorded for the activated generation, except when
+//! the generation is already active.
 //!
 //! Components describe the software on a device: the capabilities it provides, the
 //! resources it claims, and the capabilities it requires or conflicts with. An update is
@@ -32,9 +32,6 @@
 //!
 //! - [`AdmissionPolicy::from_device_configuration`] in Rugix Ctrl's `src/trust.rs`, which
 //!   loads the policy from `/etc/rugix/ctrl.toml`.
-//! - [`AdmissionOverride::skip_compatibility_check`] and
-//!   [`VersionOverride::allow_downgrade`] in `rugix-authorization`, which creates them
-//!   for the installations and app lifecycle changes that the requester may override.
 //! - [`Installed::loaded`], [`Locked::loaded`], and [`GenerationComponents::loaded`] in
 //!   Rugix Ctrl's `src/components/installed.rs`, which hands the installed components,
 //!   under the app manager's activation lock where required, and the components of an app
@@ -46,6 +43,11 @@
 //!
 //! The workspace lints make the ban an error, and `scripts/check_trusted_calls.py`
 //! checks that no other code silences it.
+//!
+//! The overrides of the compatibility and version checks are
+//! `rugix_authorization::AdmissionOverride` and `rugix_authorization::VersionOverride`.
+//! Only `rugix-authorization` can create them, for the installations and app lifecycle
+//! changes that the requester may override; this crate takes them as arguments.
 
 #![forbid(unsafe_code)]
 
@@ -60,7 +62,6 @@ mod versions;
 
 pub use rugix_component_set as component_set;
 
-pub use self::admission::AdmissionOverride;
 pub use self::admission::AdmissionPolicy;
 pub use self::admission::Admitted;
 pub use self::admission::Decision;
@@ -87,7 +88,6 @@ pub use self::versions::BundlePolicy;
 pub use self::versions::BundleVersions;
 pub use self::versions::Minimum;
 pub use self::versions::MinimumSource;
-pub use self::versions::VersionOverride;
 pub use self::versions::VersionRejection;
 pub use self::versions::check_versions;
 pub use self::versions::effective_minimum;

@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use reportify::ResultExt;
 use rugix_authorization::AppLifecycle;
 use rugix_authorization::ConfigurationChange;
+use rugix_bundle_core::VerifiedBundle;
 use tracing::info;
 use tracing::warn;
 
@@ -152,7 +153,7 @@ impl AppManager {
         &self,
         lock: &AppLock,
         generation: u64,
-        configuration: Option<(&AppConfiguration, ConfigurationChange<'_>)>,
+        configuration: Option<(&AppConfiguration, ConfigurationChange<'_, VerifiedBundle>)>,
     ) -> AppsResult<AppDeployment> {
         let app_name = lock.app();
         let revision = match configuration {

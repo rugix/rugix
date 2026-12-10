@@ -241,13 +241,15 @@ group.
 ### Trust Boundary
 
 Only audited places create the values that widen what a device trusts, see the
-crate documentation of the core crates.
+crate documentation of the core crates. The overrides of verification,
+compatibility, and versions are types of `rugix-authorization` with constructors
+private to it, so only an authorization decision creates them.
 
 - Unit tests: `scripts/tests/test_check_trusted_calls.py` tests the check in
   `scripts/check_trusted_calls.py` that enforces this and that
   `rugix-pki` and `rugix-bundle-core` do not read the clock, and compile-fail
-  doc tests in the core crates check that their proofs cannot be created by
-  hand.
+  doc tests in the core crates check that their proofs and the overrides of
+  `rugix-authorization` cannot be created by hand.
 
 ## Project Layout
 

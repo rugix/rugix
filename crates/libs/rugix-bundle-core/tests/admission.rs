@@ -1,7 +1,10 @@
 //! Admission: payloads of an authentic bundle are available for installation only once
 //! the bundle is admitted, with a scope derived from its authenticated header.
 
-#![expect(clippy::disallowed_methods, reason = "tests choose admission policies")]
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests choose admission policies and create authorities"
+)]
 
 mod support;
 
@@ -12,9 +15,9 @@ use rugix_admission::Installed;
 use rugix_admission::Inventory;
 use rugix_admission::Rejected;
 use rugix_admission::Scope;
-use rugix_admission::VersionOverride;
 use rugix_admission::VersionRejection;
 use rugix_admission::component_set::Version;
+use rugix_authorization::VersionOverride;
 use rugix_bundle_core::AuthenticBundle;
 use rugix_bundle_core::TrustConfig;
 use rugix_bundle_core::format::AppArchivePayloadType;
@@ -98,7 +101,7 @@ fn versioned_bundle(
     parse(&header, None, None)
         .authenticate(
             &TrustConfig::empty(),
-            &trusting(algorithm.hash(&header)),
+            trusting(algorithm.hash(&header)).overrides(),
             &[],
         )
         .unwrap()
@@ -186,7 +189,10 @@ fn header_versions_are_checked_on_admission() {
             products,
         )
     };
-    let downgrade = VersionOverride::allow_downgrade();
+    let lifecycle = rugix_authorization::Authority::root_operator()
+        .authorize_app_lifecycle(false, true)
+        .unwrap();
+    let downgrade = lifecycle.version_override().unwrap();
     let admit = |bundle: AuthenticBundle, skip: Option<&VersionOverride>| {
         bundle.admit::<()>(&policy, None, None, None, skip)
     };
@@ -201,11 +207,11 @@ fn header_versions_are_checked_on_admission() {
             if matches!(*rejection, VersionRejection::BelowMinimum { .. })
     ));
     assert!(
-        admit(system("1.9", None, &["gateway"]), Some(&downgrade))
+        admit(system("1.9", None, &["gateway"]), Some(downgrade))
             .unwrap()
             .is_ok()
     );
-    for skip in [None, Some(&downgrade)] {
+    for skip in [None, Some(downgrade)] {
         assert!(matches!(
             admit(system("2.0", None, &["panel"]), skip).unwrap(),
             Err(Rejected::Version(rejection))

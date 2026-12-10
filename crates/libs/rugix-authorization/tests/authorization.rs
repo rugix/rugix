@@ -6,12 +6,12 @@
     reason = "tests create the authorities they check"
 )]
 
-use rugix_admission::Scope;
 use rugix_authorization::Authority;
 use rugix_authorization::DaemonPolicy;
 use rugix_authorization::Features;
 use rugix_authorization::InstallReboot;
 use rugix_authorization::InstallRequest;
+use rugix_authorization::Target;
 use si_crypto_hashes::HashAlgorithm;
 
 fn daemon(dangerously_insecure: bool, features: Features) -> Authority {
@@ -171,11 +171,11 @@ fn incremental_updates_do_not_select_boot_groups() {
             })
             .unwrap();
         assert_eq!(
-            authorized.check_scope(&Scope::Incremental).is_ok(),
+            authorized.check_target(Target::Incremental).is_ok(),
             incremental
         );
-        authorized.check_scope(&Scope::System).unwrap();
-        authorized.check_scope(&Scope::App("app".into())).unwrap();
+        authorized.check_target(Target::System).unwrap();
+        authorized.check_target(Target::App("app")).unwrap();
     }
 }
 

@@ -8,7 +8,8 @@
 use std::collections::BTreeMap;
 use std::time::SystemTime;
 
-use rugix_bundle_core::Overrides;
+use rugix_authorization::AuthorizedInstall;
+use rugix_authorization::InstallRequest;
 use rugix_bundle_core::ParsedBundle;
 use rugix_bundle_core::TrustConfig;
 use rugix_bundle_core::encryption::BundleSealer;
@@ -169,13 +170,20 @@ pub fn trust_at(
     )
 }
 
-/// Overrides that trust the header with hash `hash`.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "tests make explicit root decisions"
-)]
-pub fn trusting(hash: HashDigest) -> Overrides {
-    Overrides::none().trust_header_hash(hash)
+/// Installation that root authorized to trust the header with hash `hash`.
+pub fn trusting(hash: HashDigest) -> AuthorizedInstall {
+    authorized(InstallRequest {
+        bundle_hash: Some(hash),
+        ..InstallRequest::default()
+    })
+}
+
+/// Installation that root authorized as `request` describes it.
+#[expect(clippy::disallowed_methods, reason = "tests act as the root operator")]
+pub fn authorized(request: InstallRequest<'_>) -> AuthorizedInstall {
+    rugix_authorization::Authority::root_operator()
+        .authorize_install(&request)
+        .unwrap()
 }
 
 /// Admit an authentic bundle on a device without installed components, with a policy
@@ -196,20 +204,18 @@ pub fn admitted(bundle: rugix_bundle_core::AuthenticBundle) -> rugix_bundle_core
     bundle
 }
 
-/// Overrides that replace the configured roots with `root_pem`.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "tests make explicit root decisions"
-)]
-pub fn replacing_roots(root_pem: &[u8]) -> Overrides {
-    Overrides::none().replace_roots(root_pem.to_vec())
+/// Installation that root authorized to replace the configured roots with `root_pem`.
+pub fn replacing_roots(root_pem: &[u8]) -> AuthorizedInstall {
+    authorized(InstallRequest {
+        root_cert: Some(root_pem),
+        ..InstallRequest::default()
+    })
 }
 
-/// Overrides that skip authentication.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "tests make explicit root decisions"
-)]
-pub fn skipping() -> Overrides {
-    Overrides::none().skip_verification()
+/// Installation that root authorized to skip authentication.
+pub fn skipping() -> AuthorizedInstall {
+    authorized(InstallRequest {
+        skip_verification: true,
+        ..InstallRequest::default()
+    })
 }

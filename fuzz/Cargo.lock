@@ -921,11 +921,20 @@ name = "rugix-admission"
 version = "0.1.0"
 dependencies = [
  "reportify",
+ "rugix-authorization",
  "rugix-component-set",
  "serde",
  "sidex",
  "sidex-build-rs",
  "tracing",
+]
+
+[[package]]
+name = "rugix-authorization"
+version = "0.1.0"
+dependencies = [
+ "reportify",
+ "si-crypto-hashes",
 ]
 
 [[package]]
@@ -954,6 +963,7 @@ dependencies = [
  "pem-rfc7468",
  "reportify",
  "rugix-admission",
+ "rugix-authorization",
  "rugix-bundle-core",
  "rugix-chunker",
  "rugix-fs",
@@ -981,6 +991,7 @@ dependencies = [
  "pem-rfc7468",
  "reportify",
  "rugix-admission",
+ "rugix-authorization",
  "rugix-chunker",
  "rugix-pki",
  "serde",
@@ -1029,6 +1040,7 @@ version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "rugix-admission",
+ "rugix-authorization",
  "rugix-boot",
  "rugix-bundle",
  "rugix-bundle-core",

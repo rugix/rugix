@@ -110,7 +110,7 @@ fn encoded_bundle(
     let bundle = parse(&header, None, None)
         .authenticate(
             &TrustConfig::empty(),
-            &trusting(algorithm.hash(&header)),
+            trusting(algorithm.hash(&header)).overrides(),
             &[],
         )
         .unwrap();

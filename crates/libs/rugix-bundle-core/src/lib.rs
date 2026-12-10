@@ -11,7 +11,7 @@
 //! decrypted values, or an error.
 //!
 //! The only way to obtain payloads for installation is [`ParsedBundle::authenticate`],
-//! which checks the stored header against a [`TrustConfig`] and explicit [`Overrides`]
+//! which checks the stored header against a [`TrustConfig`] and explicit overrides
 //! before it decrypts anything. An authentic bundle provides payloads only once
 //! [`AuthenticBundle::admit`] admits it through `rugix-admission` as an
 //! [`AdmittedBundle`]. [`ParsedBundle::inspect`] opens a bundle for tools that
@@ -44,9 +44,11 @@
 //!   loads the trust configuration from `/etc/rugix/ctrl.toml` and reads the clock for
 //!   the time at which signer certificates must be valid. This crate does not read the
 //!   clock itself.
-//! - [`Overrides::trust_header_hash`], [`Overrides::replace_roots`], and
-//!   [`Overrides::skip_verification`] in `rugix-authorization`, which creates them for
-//!   installations that the requester may override.
+//!
+//! The overrides that replace or skip parts of authentication are
+//! `rugix_authorization::VerificationOverrides`. Only `rugix-authorization` can create
+//! them, for installations that the requester may override; this crate takes them as
+//! arguments.
 //!
 //! The workspace lints make the ban an error, and `scripts/check_trusted_calls.py`
 //! checks that no other code silences it and that this crate and `rugix-pki` do not
@@ -83,7 +85,6 @@ pub use self::payload::VerifiedBlock;
 pub use self::payload::VerifiedBundle;
 pub use self::payload::VerifiedPatch;
 pub use self::payload::VerifiedPayload;
-pub use self::trust::Overrides;
 pub use self::trust::TrustConfig;
 
 /// Kind of failure of a bundle operation.

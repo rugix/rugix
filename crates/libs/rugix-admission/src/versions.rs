@@ -1,5 +1,6 @@
 //! Versions and products that bundles declare, for rollback protection.
 
+use rugix_authorization::VersionOverride;
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
 
@@ -222,23 +223,6 @@ pub(crate) fn app_floor<'floor>(
         (Scope::App(app), Some(floor)) if floor.app == *app => Ok(floor.floor()),
         (Scope::App(_), _) => bail!("the decision needs the floor of the app"),
         (Scope::System | Scope::Incremental, _) => Ok(None),
-    }
-}
-
-/// Explicit override that admits a version below the minimum.
-#[derive(Debug)]
-pub struct VersionOverride {
-    _private: (),
-}
-
-impl VersionOverride {
-    /// Allow a downgrade, as `--insecure-allow-downgrade` requests.
-    ///
-    /// Rugix Ctrl creates this override only where it converts the options of a request,
-    /// which Clippy's `disallowed-methods` lint enforces. It skips only the comparison
-    /// with the minimum, never the product check.
-    pub fn allow_downgrade() -> Self {
-        Self { _private: () }
     }
 }
 

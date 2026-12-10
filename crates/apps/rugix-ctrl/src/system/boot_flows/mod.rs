@@ -63,7 +63,7 @@ impl<'a> BootSelection<'a> {
     ///
     /// Fails for app bundles, which do not install boot groups, and unless the action
     /// selects the group now.
-    pub fn installed(post_install: &'a PostInstall<'_>) -> BootFlowResult<Self> {
+    pub fn installed(post_install: &'a PostInstall<'_, VerifiedBundle>) -> BootFlowResult<Self> {
         if matches!(post_install.bundle().scope(), Scope::App(_)) {
             bail!("app bundles do not select boot groups");
         }
@@ -126,7 +126,7 @@ impl<'a> RebootReason<'a> {
     ///
     /// Fails for app bundles, which do not change the system, and unless the action
     /// reboots.
-    pub fn installed(post_install: &'a PostInstall<'_>) -> BootFlowResult<Self> {
+    pub fn installed(post_install: &'a PostInstall<'_, VerifiedBundle>) -> BootFlowResult<Self> {
         if matches!(post_install.bundle().scope(), Scope::App(_)) {
             bail!("app bundles do not reboot the system");
         }
