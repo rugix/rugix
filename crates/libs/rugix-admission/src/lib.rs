@@ -90,6 +90,7 @@ pub use self::versions::MinimumSource;
 pub use self::versions::VersionOverride;
 pub use self::versions::VersionRejection;
 pub use self::versions::check_versions;
+pub use self::versions::effective_minimum;
 
 /// Error of the admission crate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

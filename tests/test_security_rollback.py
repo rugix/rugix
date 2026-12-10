@@ -129,8 +129,10 @@ def test_system_updates_below_the_minimum_are_refused(
     """With a configured minimum, incremental updates below it and updates
     without a version are refused before their script runs, while updates at or
     above it install. Root installs a refused version with
-    `--insecure-allow-downgrade`."""
+    `--insecure-allow-downgrade`. `system info` shows the minimum."""
     write_ctrl_config(vm, POLICY)
+    info = vm.run_json(["rugix-ctrl", "system", "info"])
+    assert info["bundlePolicy"] == {"minimumSystemVersion": "2.0"}, info
     for name, reason in (
         ("unversioned", "declares no version, but the minimum version 2.0"),
         ("below", "version 1.9 is below the minimum version 2.0"),

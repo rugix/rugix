@@ -36,6 +36,9 @@
       "items": {
         "$ref": "#/$defs/rugix_ctrl.output.AppExportOutput"
       }
+    },
+    "minimumVersion": {
+      "$ref": "#/$defs/rugix_ctrl.output.AppMinimumVersionOutput"
     }
   },
   "required": [
@@ -374,6 +377,30 @@
         }
       ]
     },
+    "rugix_ctrl.output.AppMinimumSourceOutput": {
+      "enum": [
+        "configured",
+        "floor"
+      ],
+      "description": "Where the minimum version of an app comes from."
+    },
+    "rugix_ctrl.output.AppMinimumVersionOutput": {
+      "type": "object",
+      "description": "Minimum version of an app's generations, with its source.",
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/rugix_ctrl.output.AppMinimumSourceOutput"
+        }
+      },
+      "required": [
+        "version",
+        "source"
+      ],
+      "unevaluatedProperties": false
+    },
     "rugix_ctrl.output.GenerationInfoOutput": {
       "type": "object",
       "description": "Information about a generation.",
@@ -416,6 +443,21 @@
         },
         "staged": {
           "type": "boolean"
+        },
+        "version": {
+          "type": "string"
+        },
+        "versionFloor": {
+          "type": "string"
+        },
+        "products": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "refused": {
+          "type": "string"
         }
       },
       "required": [

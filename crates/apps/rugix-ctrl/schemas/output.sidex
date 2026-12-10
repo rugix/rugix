@@ -12,6 +12,18 @@ record SystemInfoOutput {
     boot?: BootInfoOutput,
     /// Information about the state management mechanism.
     state: StateInfoOutput,
+    /// Versions and products of the bundles that the device accepts, if configured.
+    bundle_policy?: BundlePolicyOutput,
+}
+
+/// Versions and products of the bundles that the device accepts.
+record BundlePolicyOutput {
+    /// Product that system bundles must list, if configured.
+    product?: string,
+    /// Minimum version of full and incremental system updates, if configured.
+    minimum_system_version?: string,
+    /// Whether app bundles must list the product, if set.
+    require_app_products?: bool,
 }
 
 /// Information about the state management mechanism.
@@ -105,6 +117,25 @@ record AppInfoOutput {
     /// Exports of the active generation that this Rugix Ctrl can fully interpret, in
     /// the order of its manifest, if a generation is active.
     exports?: [AppExportOutput],
+    /// Minimum version of the app's generations, if any applies.
+    minimum_version?: AppMinimumVersionOutput,
+}
+
+/// Minimum version of an app's generations, with its source.
+record AppMinimumVersionOutput {
+    /// The minimum version.
+    version: string,
+    /// Where the minimum comes from.
+    source: AppMinimumSourceOutput,
+}
+
+/// Where the minimum version of an app comes from.
+#[json(tagged = externally, rename_all = "lowercase")]
+variant AppMinimumSourceOutput {
+    /// The device configuration.
+    Configured,
+    /// The floor recorded on the device.
+    Floor,
 }
 
 /// Service of an app's workload offered for access from outside the device.
@@ -151,6 +182,18 @@ record GenerationInfoOutput {
     origin?: AppOrigin,
     /// Whether the generation was installed with `apps install --no-activate`.
     staged: bool,
+    /// Version that the generation's bundle declares, if any.
+    version?: string,
+    /// Version floor that the generation's bundle declares, if any.
+    version_floor?: string,
+    /// Products that the generation's bundle is built for, if any.
+    products?: [string],
+    /// Why the device refuses to activate the generation, if it does, for example
+    /// because its version is below the minimum.
+    ///
+    /// The active generation keeps running even if it is refused. Install a newer
+    /// version to replace it.
+    refused?: string,
 }
 
 /// Log record of an app's workload, as printed by `apps logs --json`, one per line.

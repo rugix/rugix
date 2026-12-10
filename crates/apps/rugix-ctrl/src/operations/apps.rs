@@ -8,6 +8,13 @@ use rugix_admission::AppChange;
 use rugix_admission::AppChangeAdmitted;
 use rugix_admission::AppChangeOverrides;
 use rugix_admission::AppChangeRejected;
+use rugix_admission::BundlePolicy;
+use rugix_admission::BundleVersions;
+use rugix_admission::Minimum;
+use rugix_admission::MinimumSource;
+use rugix_admission::Scope;
+use rugix_admission::check_versions;
+use rugix_admission::effective_minimum;
 use rugix_authorization::AppLifecycle;
 use rugix_bundle::manifest::AppExport;
 use rugix_bundle::manifest::app_exports::ManifestExport;
@@ -37,6 +44,8 @@ use crate::schema::output::AppHttpExportOutput;
 use crate::schema::output::AppInfoOutput;
 use crate::schema::output::AppListEntryOutput;
 use crate::schema::output::AppLogRecord;
+use crate::schema::output::AppMinimumSourceOutput;
+use crate::schema::output::AppMinimumVersionOutput;
 use crate::schema::output::ComponentsCheckOutput;
 use crate::schema::output::GenerationInfoOutput;
 
@@ -165,7 +174,8 @@ impl Operation for QueryApp {
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
     ) -> CtrlResult<Self::Output> {
-        context.with_app_manager(|manager| query_app(manager, self.name))
+        let policy = context.admission_policy()?;
+        context.with_app_manager(|manager| query_app(manager, policy.bundles(), self.name))
     }
 }
 
@@ -441,7 +451,11 @@ fn list_apps(manager: &AppManager) -> CtrlResult<IndexMap<String, AppListEntryOu
     Ok(entries)
 }
 
-fn query_app(manager: &AppManager, app: String) -> CtrlResult<AppInfoOutput> {
+fn query_app(
+    manager: &AppManager,
+    policy: &BundlePolicy,
+    app: String,
+) -> CtrlResult<AppInfoOutput> {
     let status = resolve_app_status(manager.app_status(&app).ok());
     let generations = manager
         .list_generations(&app)
@@ -455,9 +469,22 @@ fn query_app(manager: &AppManager, app: String) -> CtrlResult<AppInfoOutput> {
     let desired_configuration_revision = manager
         .desired_configuration_revision(&app)
         .whatever("unable to read desired app configuration revision")?;
+    let floor = manager
+        .effective_floor(&app)
+        .whatever("unable to read the app's floor")?;
+    let scope = Scope::App(app.clone());
+    let minimum_version = minimum_output(effective_minimum(policy, floor.as_ref(), &scope));
     let generation_entries = generations
         .iter()
         .map(|generation| {
+            let versions = manager.generation_versions(&app, generation.meta.number);
+            let refused = match &versions {
+                Ok(versions) => check_versions(policy, floor.as_ref(), &scope, versions, None)
+                    .err()
+                    .map(|rejection| rejection.to_string()),
+                Err(error) => Some(format!("{error}")),
+            };
+            let versions = versions.ok();
             let metadata = manager
                 .generation_dir(&app, generation.meta.number)
                 .ok()
@@ -473,6 +500,31 @@ fn query_app(manager: &AppManager, app: String) -> CtrlResult<AppInfoOutput> {
             .with_configuration_revision(generation.meta.configuration_revision)
             .with_metadata(metadata.map(Into::into))
             .with_origin(generation.meta.origin.clone())
+            .with_version(
+                versions
+                    .as_ref()
+                    .and_then(BundleVersions::version)
+                    .map(|version| version.to_string().into()),
+            )
+            .with_version_floor(
+                versions
+                    .as_ref()
+                    .and_then(BundleVersions::floor)
+                    .map(|floor| floor.to_string().into()),
+            )
+            .with_products(
+                versions
+                    .as_ref()
+                    .filter(|versions| !versions.products().is_empty())
+                    .map(|versions| {
+                        versions
+                            .products()
+                            .iter()
+                            .map(|product| product.as_str().into())
+                            .collect()
+                    }),
+            )
+            .with_refused(refused.map(Into::into))
         })
         .collect();
     let orchestrator = read_orchestrator(manager, &app, current);
@@ -481,8 +533,22 @@ fn query_app(manager: &AppManager, app: String) -> CtrlResult<AppInfoOutput> {
         AppInfoOutput::new(app, status, lifecycle, generation_entries)
             .with_orchestrator(orchestrator.map(Into::into))
             .with_desired_configuration_revision(desired_configuration_revision)
-            .with_exports(exports.map(Into::into)),
+            .with_exports(exports.map(Into::into))
+            .with_minimum_version(minimum_version),
     )
+}
+
+/// Output of the effective `minimum` of an app.
+fn minimum_output(minimum: Option<Minimum>) -> Option<AppMinimumVersionOutput> {
+    minimum.map(|minimum| {
+        AppMinimumVersionOutput::new(
+            Str::from(minimum.version.to_string()),
+            match minimum.source {
+                MinimumSource::Configured => AppMinimumSourceOutput::Configured,
+                MinimumSource::Floor => AppMinimumSourceOutput::Floor,
+            },
+        )
+    })
 }
 
 /// Read the exports of an app's active generation for inspection output.
@@ -895,5 +961,41 @@ mod tests {
             ),
             "failed"
         );
+    }
+
+    /// Verifies that `apps info` reports the stricter of the configured minimum and the
+    /// floor, with its source.
+    #[test]
+    fn app_info_reports_the_stricter_minimum() {
+        use super::minimum_output;
+        use crate::schema::output::AppMinimumSourceOutput;
+        let version =
+            |version: &str| rugix_admission::component_set::Version::parse(version).unwrap();
+        let output = |configured: Option<&str>, floor: Option<&str>| {
+            let mut policy = rugix_admission::BundlePolicy::new();
+            if let Some(configured) = configured {
+                policy = policy.with_minimum_app_version("web", version(configured));
+            }
+            minimum_output(rugix_admission::effective_minimum(
+                &policy,
+                floor.map(version).as_ref(),
+                &rugix_admission::Scope::App("web".to_owned()),
+            ))
+            .map(|minimum| {
+                let floor = matches!(minimum.source, AppMinimumSourceOutput::Floor);
+                (minimum.version.to_string(), floor)
+            })
+        };
+        assert_eq!(output(None, None), None);
+        assert_eq!(output(Some("2.0"), None), Some(("2.0".to_owned(), false)));
+        assert_eq!(
+            output(Some("2.0"), Some("1.0")),
+            Some(("2.0".to_owned(), false))
+        );
+        assert_eq!(
+            output(Some("2.0"), Some("3.0")),
+            Some(("3.0".to_owned(), true))
+        );
+        assert_eq!(output(None, Some("1.0")), Some(("1.0".to_owned(), true)));
     }
 }

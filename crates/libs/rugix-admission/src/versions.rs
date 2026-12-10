@@ -131,6 +131,11 @@ impl BundlePolicy {
         self.product.as_deref()
     }
 
+    /// Whether app bundles must list the configured product.
+    pub fn requires_app_products(&self) -> bool {
+        self.require_app_products
+    }
+
     /// Configured minimum version of system updates, if any.
     pub fn minimum_system_version(&self) -> Option<&Version> {
         self.minimum_system_version.as_ref()
@@ -300,6 +305,32 @@ impl std::fmt::Display for VersionRejection {
     }
 }
 
+/// Minimum version that applies to a bundle or generation with `scope`: the stricter of
+/// the minimum that `policy` configures and the app's `floor`.
+pub fn effective_minimum(
+    policy: &BundlePolicy,
+    floor: Option<&Version>,
+    scope: &Scope,
+) -> Option<Minimum> {
+    let configured = match scope {
+        Scope::System | Scope::Incremental => policy.minimum_system_version.as_ref(),
+        Scope::App(app) => policy.minimum_app_versions.get(app),
+    };
+    let configured = configured.map(|version| Minimum {
+        version: version.clone(),
+        source: MinimumSource::Configured,
+    });
+    let floor = floor.map(|version| Minimum {
+        version: version.clone(),
+        source: MinimumSource::Floor,
+    });
+    match (configured, floor) {
+        (Some(configured), Some(floor)) if floor.version > configured.version => Some(floor),
+        (Some(configured), _) => Some(configured),
+        (None, floor) => floor,
+    }
+}
+
 /// Check `versions` of a bundle or generation with `scope` against `policy` and the
 /// device `floor` of its app, unless `skip` allows a downgrade.
 ///
@@ -329,24 +360,7 @@ pub fn check_versions(
             });
         }
     }
-    let configured = match scope {
-        Scope::System | Scope::Incremental => policy.minimum_system_version.as_ref(),
-        Scope::App(app) => policy.minimum_app_versions.get(app),
-    };
-    let configured = configured.map(|version| Minimum {
-        version: version.clone(),
-        source: MinimumSource::Configured,
-    });
-    let floor = floor.map(|version| Minimum {
-        version: version.clone(),
-        source: MinimumSource::Floor,
-    });
-    let minimum = match (configured, floor) {
-        (Some(configured), Some(floor)) if floor.version > configured.version => Some(floor),
-        (Some(configured), _) => Some(configured),
-        (None, floor) => floor,
-    };
-    let Some(minimum) = minimum else {
+    let Some(minimum) = effective_minimum(policy, floor, scope) else {
         return Ok(());
     };
     if skip.is_some() {

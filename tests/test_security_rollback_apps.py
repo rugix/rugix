@@ -175,6 +175,14 @@ def test_floors_rise_only_with_committed_activations(
     stderr = refused(vm, [*INSTALL, url["v1"]])
     assert FLOOR_REFUSAL in stderr, stderr
     assert _generations(vm) == 3
+    info = app_info(vm, APP_NAME)
+    assert info["minimumVersion"] == {"version": "2.0", "source": "floor"}, info
+    generations = {
+        generation["number"]: generation for generation in info["generations"]
+    }
+    assert FLOOR_REFUSAL in generations[1]["refused"], generations
+    assert (generations[3]["version"], generations[3]["versionFloor"]) == ("2.0", "2.0")
+    assert "refused" not in generations[3], generations
     for command in (
         ["rugix-ctrl", "apps", "rollback", APP_NAME],
         ["rugix-ctrl", "apps", "activate", APP_NAME, "1"],
@@ -248,5 +256,7 @@ def test_running_generations_below_a_raised_minimum_keep_running(
     for command in ("stop", "start"):
         vm.run(["rugix-ctrl", "apps", command, APP_NAME], hide=True, timeout=600)
     assert _active(vm) == 1
+    [active] = [g for g in app_info(vm, APP_NAME)["generations"] if g["active"]]
+    assert "below the minimum version 2.0 configured" in active["refused"], active
     refused(vm, [*INSTALL, url["v3-failing"]])
     assert _active(vm) == 1

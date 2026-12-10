@@ -44,8 +44,12 @@
   generation below a minimum that a system update raised keeps running.
   `rugix-ctrl apps activate` and `rugix-ctrl apps rollback` take
   `--insecure-allow-downgrade`, which never lowers a floor. `rugix-ctrl apps gc`
-  removes generations below the minimum, and `rugix-ctrl apps info` shows the
-  versions of each generation.
+  removes generations below the minimum.
+
+- `rugix-ctrl system info` shows the configured product and system minimum.
+  `rugix-ctrl apps info` shows the version, floor, and products of each generation,
+  the app's effective minimum with its source, and why a generation would be refused,
+  for example an active generation below a minimum that a system update raised.
 
 - An app activation now commits when its state is replaced. A failure to update the
   `current` link of the app afterwards no longer rolls the activation back; the next

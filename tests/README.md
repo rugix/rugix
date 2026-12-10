@@ -164,7 +164,8 @@ minimums anyway.
 - System tests: `test_security_rollback.py` refuses incremental updates below the
   minimum, with a prerelease of the minimum, and without a version before their
   script runs, installs updates at or above it, and installs a refused version as
-  root with `--insecure-allow-downgrade`. Without a minimum, updates without a
+  root with `--insecure-allow-downgrade`, and `system info` shows the minimum.
+  Without a minimum, updates without a
   version install as before. It refuses system updates that do not list the
   configured product, also with the override, and a full system update below the
   minimum or for another product before it writes the spare partitions or selects
@@ -182,7 +183,8 @@ minimums anyway.
   it, refuses a generation staged before the floor rose, keeps the floor after
   `apps remove` until a factory reset, keeps a generation below a raised
   configured minimum running and restores it after a failed update, and removes
-  generations below the floor with `apps gc`.
+  generations below the floor with `apps gc`. `apps info` shows the effective
+  minimum and its source and why a generation would be refused.
 - Unit tests: `crates/libs/rugix-admission/tests/versions.rs`, which checks every
   scope against the product rules and the minimums and activations against the
   app's floor, the version tests of

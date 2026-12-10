@@ -1,5 +1,6 @@
 //! Operations concerning the Rugix system and its components.
 
+use rugix_admission::BundlePolicy;
 use rugix_authorization::SystemCommit;
 use rugix_authorization::SystemReboot;
 
@@ -18,6 +19,7 @@ use super::local::ExecutionContext;
 use crate::apps::manager::AppManager;
 use crate::error::CtrlResult;
 use crate::hooks::HooksLoader;
+use crate::schema::output::BundlePolicyOutput;
 use crate::schema::output::ComponentsCheckOutput;
 use crate::schema::output::SystemInfoOutput;
 use crate::system::System;
@@ -34,12 +36,13 @@ impl Operation for QuerySystem {
 
     fn execute(
         self,
-        _context: &ExecutionContext<'_>,
+        context: &ExecutionContext<'_>,
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
     ) -> CtrlResult<Self::Output> {
         let system = System::initialize()?;
-        query_system(&system)
+        let policy = context.admission_policy()?;
+        Ok(query_system(&system)?.with_bundle_policy(bundle_policy_output(policy.bundles())))
     }
 }
 
@@ -112,6 +115,19 @@ impl Operation for RebootSystem {
 
 fn query_system(system: &System) -> CtrlResult<SystemInfoOutput> {
     crate::system::info::state_from_system(system)
+}
+
+/// The parts of `policy` that apply to system updates, if any are configured.
+fn bundle_policy_output(policy: &BundlePolicy) -> Option<BundlePolicyOutput> {
+    let product = policy.product();
+    let minimum = policy.minimum_system_version();
+    let require_app_products = policy.requires_app_products();
+    (product.is_some() || minimum.is_some() || require_app_products).then(|| {
+        BundlePolicyOutput::new()
+            .with_product(product.map(Into::into))
+            .with_minimum_system_version(minimum.map(|minimum| minimum.to_string().into()))
+            .with_require_app_products(require_app_products.then_some(true))
+    })
 }
 
 fn check_components(apps: &AppManager) -> CtrlResult<ComponentsCheckOutput> {
