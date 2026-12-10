@@ -82,7 +82,7 @@ fn root_may_request_everything() {
     assert!(downgrade.version_override().is_some());
     assert!(downgrade.admission_override().is_none());
     assert!(
-        root.authorize_app_lifecycle(true)
+        root.authorize_app_lifecycle(true, false)
             .unwrap()
             .admission_override()
             .is_some()
@@ -104,12 +104,18 @@ fn daemon_overrides_require_dangerously_insecure_mode() {
     }
     let plain = safe.authorize_install(&InstallRequest::default()).unwrap();
     assert!(plain.admission_override().is_none());
-    assert!(safe.authorize_app_lifecycle(true).is_err());
+    assert!(safe.authorize_app_lifecycle(true, false).is_err());
     assert!(
         daemon(true, every_feature())
-            .authorize_app_lifecycle(true)
+            .authorize_app_lifecycle(true, false)
             .is_ok()
     );
+    assert!(safe.authorize_app_lifecycle(false, true).is_err());
+    let downgrade = daemon(true, every_feature())
+        .authorize_app_lifecycle(false, true)
+        .unwrap();
+    assert!(downgrade.version_override().is_some());
+    assert!(downgrade.admission_override().is_none());
 }
 
 /// Verifies that each privileged operation family needs its own daemon feature.
@@ -119,7 +125,7 @@ fn daemon_operations_require_their_features() {
     assert!(none.grant_factory_reset().is_err());
     assert!(none.grant_system_commit().is_err());
     assert!(none.grant_system_reboot().is_err());
-    assert!(none.authorize_app_lifecycle(false).is_err());
+    assert!(none.authorize_app_lifecycle(false, false).is_err());
     let rebooting = InstallRequest {
         reboot: Some(InstallReboot::Deferred),
         ..InstallRequest::default()
@@ -141,7 +147,7 @@ fn daemon_operations_require_their_features() {
     all.grant_factory_reset().unwrap();
     all.grant_system_commit().unwrap();
     all.grant_system_reboot().unwrap();
-    all.authorize_app_lifecycle(false).unwrap();
+    all.authorize_app_lifecycle(false, false).unwrap();
     all.authorize_install(&rebooting).unwrap();
     all.authorize_install(&configuring).unwrap();
 }
@@ -271,6 +277,19 @@ fn operations() -> Vec<(&'static str, &'static [Need], Operation)> {
             },
         ),
         (
+            "install allowing a downgrade",
+            &[Need::DangerouslyInsecure],
+            |a| {
+                install(
+                    a,
+                    InstallRequest {
+                        allow_downgrade: true,
+                        ..InstallRequest::default()
+                    },
+                )
+            },
+        ),
+        (
             "install skipping verification",
             &[Need::DangerouslyInsecure],
             |a| {
@@ -297,12 +316,17 @@ fn operations() -> Vec<(&'static str, &'static [Need], Operation)> {
             },
         ),
         ("app lifecycle", &[Need::AppLifecycle], |a| {
-            a.authorize_app_lifecycle(false).is_ok()
+            a.authorize_app_lifecycle(false, false).is_ok()
         }),
         (
             "app lifecycle skipping the compatibility check",
             &[Need::AppLifecycle, Need::DangerouslyInsecure],
-            |a| a.authorize_app_lifecycle(true).is_ok(),
+            |a| a.authorize_app_lifecycle(true, false).is_ok(),
+        ),
+        (
+            "app lifecycle allowing a downgrade",
+            &[Need::AppLifecycle, Need::DangerouslyInsecure],
+            |a| a.authorize_app_lifecycle(false, true).is_ok(),
         ),
         ("factory reset", &[Need::FactoryReset], |a| {
             a.grant_factory_reset().is_ok()

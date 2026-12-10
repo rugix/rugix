@@ -106,6 +106,12 @@ pub(crate) fn open_pinned_for_tests(
 pub(crate) fn admitted_for_tests(
     reader: rugix_bundle::reader::AuthenticReader,
 ) -> rugix_bundle::reader::AdmittedReader {
+    let floor = match reader.bundle().scope().unwrap() {
+        rugix_admission::Scope::App(app) => {
+            Some(rugix_admission::AppFloor::loaded(&app, None, None))
+        }
+        _ => None,
+    };
     let (reader, _) = reader
         .admit::<()>(
             &AdmissionPolicy::from_device_configuration(
@@ -113,6 +119,7 @@ pub(crate) fn admitted_for_tests(
                 rugix_admission::BundlePolicy::new(),
             ),
             None,
+            floor.as_ref(),
             Some(&rugix_admission::AdmissionOverride::skip_compatibility_check()),
             None,
         )
@@ -132,12 +139,30 @@ pub(crate) fn app_change_for_tests<'guard>(
     app: &str,
     change: rugix_admission::AppChange,
 ) -> rugix_admission::AppChangeAdmitted<'guard, crate::apps::manager::ActivationLock> {
+    let generation = match change {
+        rugix_admission::AppChange::Activate(number) => {
+            Some(rugix_admission::GenerationComponents::loaded(
+                app,
+                number,
+                (),
+                Vec::new(),
+                rugix_admission::BundleVersions::parse(None, None, &[], true).unwrap(),
+            ))
+        }
+        rugix_admission::AppChange::Deactivate => None,
+    };
+    let skip = rugix_admission::AdmissionOverride::skip_compatibility_check();
     rugix_admission::admit_app_change::<_, ()>(
         rugix_admission::Locked::without_components(activation),
+        &AdmissionPolicy::from_device_configuration(false, rugix_admission::BundlePolicy::new()),
         app,
         change,
-        None,
-        Some(&rugix_admission::AdmissionOverride::skip_compatibility_check()),
+        generation,
+        Some(&rugix_admission::AppFloor::loaded(app, None, None)),
+        rugix_admission::AppChangeOverrides {
+            compatibility: Some(&skip),
+            version: None,
+        },
     )
     .unwrap()
     .unwrap_or_else(|_| unreachable!("skipped admission never rejects"))
@@ -154,7 +179,7 @@ pub(crate) fn root_operator_for_tests() -> rugix_authorization::Authority {
 #[cfg(test)]
 pub(crate) fn lifecycle_for_tests() -> rugix_authorization::AppLifecycle {
     root_operator_for_tests()
-        .authorize_app_lifecycle(false)
+        .authorize_app_lifecycle(false, false)
         .unwrap()
 }
 

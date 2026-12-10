@@ -94,9 +94,10 @@ fn declare_configuration_schema(manager: &AppManager, app: &str, generation: u64
     .unwrap();
 }
 
-/// Publication failure restores prior contributions and retains recoverable state.
+/// A failure to publish the `current` link after the `Active` record is replaced does not
+/// roll back the committed activation, neither of an operator nor of a recovery.
 #[test]
-fn failed_link_publication_restores_transition_state() {
+fn failed_link_publication_keeps_the_committed_activation() {
     // Root bypasses the directory permissions used to inject this failure.
     if nix::unistd::geteuid().is_root() {
         return;
@@ -133,42 +134,21 @@ esac
             activate(&manager, &lock, 1).unwrap();
         }
         let result = if recovering_error {
-            manager.recover_app(&lock)
+            manager.recover_app(&lock, &rugix_admission::BundlePolicy::new())
         } else {
             activate(&manager, &lock, 2)
         };
         let app_dir = manager.app_dir("example");
         std::fs::set_permissions(&app_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-        assert!(result.is_err());
+        result.unwrap();
         assert!(matches!(
-            (recovering_error, manager.read_state("example").unwrap()),
-            (true, AppState::Error(_)) | (false, AppState::Switching(_))
+            manager.read_state("example").unwrap(),
+            AppState::Active(AppStateActive { generation: 2, .. })
         ));
         assert!(!app_dir.join("cleanup").exists());
-        let current = app_dir.join("current");
-        if recovering_error {
-            assert_eq!(
-                std::fs::symlink_metadata(&current).unwrap_err().kind(),
-                std::io::ErrorKind::NotFound
-            );
-        } else {
-            assert_eq!(
-                std::fs::read_link(&current).unwrap(),
-                std::path::Path::new("generations/1")
-            );
-            assert_eq!(manager.contribution_generation("example").unwrap(), Some(1));
-        }
-        std::fs::write(
-            manager
-                .generation_dir("example", 2)
-                .unwrap()
-                .join("orchestrator"),
-            "#!/bin/sh\nexit 0\n",
-        )
-        .unwrap();
-        manager.recover_app(&lock).unwrap();
+        // The link was replaced, and only synchronizing its directory failed.
         assert_eq!(
-            std::fs::read_link(&current).unwrap(),
+            std::fs::read_link(app_dir.join("current")).unwrap(),
             std::path::Path::new("generations/2")
         );
     }
@@ -279,14 +259,18 @@ fn recovery_reconciles_current_generation_links() {
     )
     .unwrap();
     let current = manager.app_dir("example").join("current");
-    manager.recover_app(&lock).unwrap();
+    manager
+        .recover_app(&lock, &rugix_admission::BundlePolicy::new())
+        .unwrap();
     assert_eq!(
         std::fs::read_link(&current).unwrap(),
         std::path::Path::new("generations/1")
     );
     std::fs::remove_file(&current).unwrap();
     std::os::unix::fs::symlink("generations/999", &current).unwrap();
-    manager.recover_app(&lock).unwrap();
+    manager
+        .recover_app(&lock, &rugix_admission::BundlePolicy::new())
+        .unwrap();
     assert_eq!(
         std::fs::read_link(&current).unwrap(),
         std::path::Path::new("generations/1")
@@ -296,10 +280,16 @@ fn recovery_reconciles_current_generation_links() {
         serde_json::to_vec(&AppState::Inactive).unwrap(),
     )
     .unwrap();
-    manager.recover_app(&lock).unwrap();
+    manager
+        .recover_app(&lock, &rugix_admission::BundlePolicy::new())
+        .unwrap();
     assert!(std::fs::symlink_metadata(&current).is_err());
     std::fs::write(&current, "keep").unwrap();
-    assert!(manager.recover_app(&lock).is_err());
+    assert!(
+        manager
+            .recover_app(&lock, &rugix_admission::BundlePolicy::new())
+            .is_err()
+    );
     assert_eq!(std::fs::read_to_string(&current).unwrap(), "keep");
 }
 
@@ -482,7 +472,9 @@ fn failed_activation_and_rollback_persist_error_state() {
     assert!(std::fs::symlink_metadata(&current).is_err());
     std::os::unix::fs::symlink("generations/1", &current).unwrap();
     let lock = manager.lock_app("example").unwrap();
-    manager.recover_app(&lock).unwrap();
+    manager
+        .recover_app(&lock, &rugix_admission::BundlePolicy::new())
+        .unwrap();
     assert!(std::fs::symlink_metadata(&current).is_err());
 }
 
@@ -533,12 +525,15 @@ fn interrupted_switch_is_recovered_to_the_requested_deployment() {
     std::fs::remove_file(&current).unwrap();
     std::os::unix::fs::symlink("generations/2", &current).unwrap();
     let lock = manager.lock_app("example").unwrap();
-    manager.recover_app(&lock).unwrap();
+    manager
+        .recover_app(&lock, &rugix_admission::BundlePolicy::new())
+        .unwrap();
     assert!(matches!(
         manager.read_state("example").unwrap(),
         AppState::Active(AppStateActive {
             generation: 2,
             configuration_revision: Some(2),
+            ..
         })
     ));
     assert_eq!(
@@ -639,6 +634,7 @@ fn app_update_and_rollback_use_their_expected_configuration_revisions() {
         AppState::Active(AppStateActive {
             generation: 2,
             configuration_revision: Some(2),
+            ..
         })
     ));
 
@@ -657,6 +653,7 @@ fn app_update_and_rollback_use_their_expected_configuration_revisions() {
         AppState::Active(AppStateActive {
             generation: 1,
             configuration_revision: Some(1),
+            ..
         })
     ));
     assert_eq!(
@@ -697,6 +694,7 @@ fn inactive_configuration_is_used_during_the_next_activation() {
         AppState::Active(AppStateActive {
             generation: 1,
             configuration_revision: Some(1),
+            ..
         })
     ));
 }
@@ -738,6 +736,7 @@ fn activating_a_generation_with_a_stricter_schema_requires_a_matching_document()
         AppState::Active(AppStateActive {
             generation: 1,
             configuration_revision: Some(1),
+            ..
         })
     ));
 
@@ -768,6 +767,7 @@ fn activating_a_generation_with_a_stricter_schema_requires_a_matching_document()
         AppState::Active(AppStateActive {
             generation: 2,
             configuration_revision: Some(2),
+            ..
         })
     ));
     assert_eq!(
@@ -868,7 +868,14 @@ fn setting_an_identical_configuration_reuses_its_revision() {
     );
     assert_eq!(count(), 3);
 
-    manager.gc(&lock, 1, &lifecycle_for_tests()).unwrap();
+    manager
+        .gc(
+            &lock,
+            1,
+            &rugix_admission::BundlePolicy::new(),
+            &lifecycle_for_tests(),
+        )
+        .unwrap();
     assert!(!manager.configuration_path("example", 1).exists());
     assert_eq!(
         manager
@@ -952,6 +959,7 @@ fn failed_configuration_application_restores_the_last_working_revision() {
         AppState::Active(AppStateActive {
             generation: 1,
             configuration_revision: Some(1),
+            ..
         })
     ));
     assert_eq!(
@@ -961,7 +969,14 @@ fn failed_configuration_application_restores_the_last_working_revision() {
         Some(working.clone())
     );
 
-    manager.gc(&lock, 1, &lifecycle_for_tests()).unwrap();
+    manager
+        .gc(
+            &lock,
+            1,
+            &rugix_admission::BundlePolicy::new(),
+            &lifecycle_for_tests(),
+        )
+        .unwrap();
     assert!(!manager.configuration_path("example", 2).exists());
 }
 
@@ -992,7 +1007,14 @@ fn garbage_collection_preserves_current_and_recent_rollback_generation() {
 
     let lock = manager.lock_app("example").unwrap();
     assert_eq!(
-        manager.gc(&lock, 1, &lifecycle_for_tests()).unwrap(),
+        manager
+            .gc(
+                &lock,
+                1,
+                &rugix_admission::BundlePolicy::new(),
+                &lifecycle_for_tests()
+            )
+            .unwrap(),
         vec![1, 4]
     );
     assert!(manager.generation_dir("example", 2).unwrap().exists());
@@ -1048,7 +1070,14 @@ fn garbage_collection_keeps_staged_generations_until_superseded() {
 
     let lock = manager.lock_app("example").unwrap();
     assert_eq!(
-        manager.gc(&lock, 0, &lifecycle_for_tests()).unwrap(),
+        manager
+            .gc(
+                &lock,
+                0,
+                &rugix_admission::BundlePolicy::new(),
+                &lifecycle_for_tests()
+            )
+            .unwrap(),
         vec![1, 2, 5]
     );
     assert!(manager.generation_dir("example", 4).unwrap().exists());
@@ -1064,7 +1093,14 @@ fn garbage_collection_keeps_staged_generations_until_superseded() {
         .write_state("example", &AppState::Active(AppStateActive::new(4)))
         .unwrap();
     assert_eq!(
-        manager.gc(&lock, 0, &lifecycle_for_tests()).unwrap(),
+        manager
+            .gc(
+                &lock,
+                0,
+                &rugix_admission::BundlePolicy::new(),
+                &lifecycle_for_tests()
+            )
+            .unwrap(),
         vec![3]
     );
 }
@@ -1119,7 +1155,14 @@ fn garbage_collection_releases_stored_files_of_removed_generations() {
 
     let lock = manager.lock_app("example").unwrap();
     assert_eq!(
-        manager.gc(&lock, 0, &lifecycle_for_tests()).unwrap(),
+        manager
+            .gc(
+                &lock,
+                0,
+                &rugix_admission::BundlePolicy::new(),
+                &lifecycle_for_tests()
+            )
+            .unwrap(),
         vec![1, 2]
     );
     let summary = manager.collect_store_garbage().unwrap();
@@ -1195,14 +1238,28 @@ fn garbage_collection_preserves_only_configuration_revisions_needed_for_rollback
         .unwrap();
 
     let lock = manager.lock_app("example").unwrap();
-    manager.gc(&lock, 1, &lifecycle_for_tests()).unwrap();
+    manager
+        .gc(
+            &lock,
+            1,
+            &rugix_admission::BundlePolicy::new(),
+            &lifecycle_for_tests(),
+        )
+        .unwrap();
 
     assert!(manager.configuration_path("example", 1).exists());
     assert!(manager.configuration_path("example", 2).exists());
     assert!(!manager.configuration_path("example", 3).exists());
 
     assert_eq!(
-        manager.gc(&lock, 0, &lifecycle_for_tests()).unwrap(),
+        manager
+            .gc(
+                &lock,
+                0,
+                &rugix_admission::BundlePolicy::new(),
+                &lifecycle_for_tests()
+            )
+            .unwrap(),
         vec![1]
     );
     assert!(!manager.configuration_path("example", 1).exists());
@@ -1257,7 +1314,14 @@ fn garbage_collection_preserves_recovery_deployments() {
 
         let lock = manager.lock_app(app).unwrap();
         assert_eq!(
-            manager.gc(&lock, 0, &lifecycle_for_tests()).unwrap(),
+            manager
+                .gc(
+                    &lock,
+                    0,
+                    &rugix_admission::BundlePolicy::new(),
+                    &lifecycle_for_tests()
+                )
+                .unwrap(),
             vec![3]
         );
         assert!(manager.generation_dir(app, 1).unwrap().exists());
@@ -1328,7 +1392,9 @@ fn recovery_skips_generations_with_conflicting_components() {
     manager
         .write_state("example", &AppState::Error(AppStateError::new(1, "failed")))
         .unwrap();
-    manager.recover_app(&lock).unwrap();
+    manager
+        .recover_app(&lock, &rugix_admission::BundlePolicy::new())
+        .unwrap();
     assert!(matches!(
         manager.read_state("example").unwrap(),
         AppState::Error(_)
@@ -1338,7 +1404,9 @@ fn recovery_skips_generations_with_conflicting_components() {
     let other = manager.lock_app("other").unwrap();
     deactivate(&manager, &other).unwrap();
     drop(other);
-    manager.recover_app(&lock).unwrap();
+    manager
+        .recover_app(&lock, &rugix_admission::BundlePolicy::new())
+        .unwrap();
     assert!(matches!(
         manager.read_state("example").unwrap(),
         AppState::Active(_)
@@ -1385,14 +1453,20 @@ fn recovery_stops_rejected_switch_targets_before_rolling_back() {
         AppState::Switching(AppStateSwitching::new().with_from(Some(1)).with_to(Some(2)));
     manager.write_state("example", &switching).unwrap();
     std::fs::write(manager.app_dir("example").join("fail"), "").unwrap();
-    assert!(manager.recover_app(&lock).is_err());
+    assert!(
+        manager
+            .recover_app(&lock, &rugix_admission::BundlePolicy::new())
+            .is_err()
+    );
     assert!(matches!(
         manager.read_state("example").unwrap(),
         AppState::Switching(state) if state.to == Some(2)
     ));
 
     std::fs::remove_file(manager.app_dir("example").join("fail")).unwrap();
-    manager.recover_app(&lock).unwrap();
+    manager
+        .recover_app(&lock, &rugix_admission::BundlePolicy::new())
+        .unwrap();
     assert!(matches!(
         manager.read_state("example").unwrap(),
         AppState::Active(state) if state.generation == 1
@@ -1424,7 +1498,14 @@ fn rollback_and_gc_follow_activation_history() {
     // Generation 1 ran right before generation 3.
     assert_eq!(manager.rollback_target_generation("example").unwrap(), 1);
     assert_eq!(
-        manager.gc(&lock, 1, &lifecycle_for_tests()).unwrap(),
+        manager
+            .gc(
+                &lock,
+                1,
+                &rugix_admission::BundlePolicy::new(),
+                &lifecycle_for_tests()
+            )
+            .unwrap(),
         vec![2]
     );
 }
@@ -1486,7 +1567,12 @@ fn gc_keeps_generations_with_unreadable_metadata() {
     std::fs::write(&metadata, "not json").unwrap();
     assert!(
         manager
-            .gc(&lock, 0, &lifecycle_for_tests())
+            .gc(
+                &lock,
+                0,
+                &rugix_admission::BundlePolicy::new(),
+                &lifecycle_for_tests()
+            )
             .unwrap()
             .is_empty()
     );
@@ -1527,7 +1613,14 @@ fn activations_without_sequence_keep_their_order() {
     activate(&manager, &lock, 4).unwrap();
     assert_eq!(manager.rollback_target_generation("example").unwrap(), 3);
     assert_eq!(
-        manager.gc(&lock, 2, &lifecycle_for_tests()).unwrap(),
+        manager
+            .gc(
+                &lock,
+                2,
+                &rugix_admission::BundlePolicy::new(),
+                &lifecycle_for_tests()
+            )
+            .unwrap(),
         vec![1]
     );
 }
@@ -1578,7 +1671,9 @@ fn other_orchestrators_do_not_take_over_workloads() {
         "#!/bin/sh\n[ \"$1\" = activate ] && exit 1\n[ \"$1\" = deactivate ] && touch \"$RUGIX_APP_DIR/stopped\" && exit 1\nexit 0\n",
     )
     .unwrap();
-    manager.recover_app(&lock).unwrap();
+    manager
+        .recover_app(&lock, &rugix_admission::BundlePolicy::new())
+        .unwrap();
     assert!(matches!(
         manager.read_state("example").unwrap(),
         AppState::Error(state) if state.from == Some(1) && state.to == 2
@@ -1732,4 +1827,245 @@ fn install_permits_cover_only_the_installed_app() {
             .unwrap()
             .permits("example")
     );
+}
+
+/// App manager with its own directories in `tempdir`.
+fn temporary_manager(tempdir: &tempfile::TempDir) -> AppManager {
+    AppManager::new(
+        tempdir.path().join("apps"),
+        Store::new(tempdir.path().join("store")),
+        AppsConfig::new(),
+    )
+    .with_locks_dir(tempdir.path().join("app-locks"))
+}
+
+/// Set up `generation` of `app` with `version` and `floor`, as an installation from a
+/// bundle declaring them records.
+fn setup_versioned_generation(
+    manager: &AppManager,
+    app: &str,
+    generation: u64,
+    script: &str,
+    version: &str,
+    floor: Option<&str>,
+) {
+    setup_generation(manager, app, generation, script);
+    let dir = manager.generation_dir(app, generation).unwrap();
+    manager
+        .write_generation_metadata(
+            &dir,
+            &AppGeneration::new(generation, "2026-07-13T00:00:00Z".to_owned())
+                .with_version(Some(version.into()))
+                .with_version_floor(floor.map(Into::into)),
+        )
+        .unwrap();
+}
+
+fn version(version: &str) -> rugix_admission::component_set::Version {
+    rugix_admission::component_set::Version::parse(version).unwrap()
+}
+
+/// Verifies that a committed activation records the floor of its generation, that the
+/// recorded floor only rises, and that it survives removing the app.
+#[test]
+fn floors_rise_with_committed_activations_and_survive_removal() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = temporary_manager(&tempdir);
+    setup_versioned_generation(&manager, "example", 1, "#!/bin/sh\n", "1.0", None);
+    setup_versioned_generation(&manager, "example", 2, "#!/bin/sh\n", "2.0", Some("1.5"));
+    let lock = manager.lock_app("example").unwrap();
+
+    activate(&manager, &lock, 1).unwrap();
+    assert_eq!(manager.recorded_floor("example").unwrap(), None);
+    activate(&manager, &lock, 2).unwrap();
+    assert_eq!(
+        manager.recorded_floor("example").unwrap(),
+        Some(version("1.5"))
+    );
+    assert!(matches!(
+        manager.read_state("example").unwrap(),
+        AppState::Active(AppStateActive {
+            generation: 2,
+            version_floor: Some(floor),
+            ..
+        }) if floor == "1.5"
+    ));
+
+    manager.raise_floor("example", &version("1.2")).unwrap();
+    assert_eq!(
+        manager.recorded_floor("example").unwrap(),
+        Some(version("1.5"))
+    );
+
+    remove(&manager, &lock).unwrap();
+    assert_eq!(
+        manager.effective_floor("example").unwrap(),
+        Some(version("1.5"))
+    );
+}
+
+/// Verifies that the floor of a committed activation counts while only its record
+/// carries it, as after a crash before the ledger write, and that it is recorded before
+/// a record without it replaces that record.
+#[test]
+fn outgoing_floors_are_recorded_before_their_record_is_replaced() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = temporary_manager(&tempdir);
+    setup_versioned_generation(&manager, "example", 1, "#!/bin/sh\n", "3.0", Some("3.0"));
+    let lock = manager.lock_app("example").unwrap();
+    std::fs::create_dir_all(manager.app_dir("example").join(".rugix")).unwrap();
+    std::fs::write(
+        manager.app_dir("example").join(".rugix/state.json"),
+        serde_json::to_string(&AppState::Active(
+            AppStateActive::new(1).with_version_floor(Some("3.0".into())),
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(manager.recorded_floor("example").unwrap(), None);
+    assert_eq!(
+        manager.effective_floor("example").unwrap(),
+        Some(version("3.0"))
+    );
+
+    deactivate(&manager, &lock).unwrap();
+    assert!(matches!(
+        manager.read_state("example").unwrap(),
+        AppState::Inactive
+    ));
+    assert_eq!(
+        manager.recorded_floor("example").unwrap(),
+        Some(version("3.0"))
+    );
+}
+
+/// Verifies that the recorded floor survives a state record written by a Rugix Ctrl
+/// release that does not know floors, and that such releases accept records with them.
+#[test]
+fn floors_survive_state_records_of_older_releases() {
+    #[derive(serde::Deserialize)]
+    #[serde(tag = "state", rename_all = "lowercase")]
+    #[expect(dead_code, reason = "only parsing is checked")]
+    enum StateOf151 {
+        Active {
+            generation: u64,
+            configuration_revision: Option<u64>,
+        },
+    }
+    let record = serde_json::to_string(&AppState::Active(
+        AppStateActive::new(1).with_version_floor(Some("3.0".into())),
+    ))
+    .unwrap();
+    serde_json::from_str::<StateOf151>(&record).unwrap();
+
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = temporary_manager(&tempdir);
+    setup_versioned_generation(&manager, "example", 1, "#!/bin/sh\n", "3.0", Some("3.0"));
+    let lock = manager.lock_app("example").unwrap();
+    activate(&manager, &lock, 1).unwrap();
+    std::fs::write(
+        manager.app_dir("example").join(".rugix/state.json"),
+        r#"{"state": "active", "generation": 1}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        manager.effective_floor("example").unwrap(),
+        Some(version("3.0"))
+    );
+}
+
+/// Verifies that a generation that fails to activate never records its floor, so that
+/// restoring the previous generation stays possible.
+#[test]
+fn failed_activations_do_not_raise_floors() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = temporary_manager(&tempdir);
+    setup_versioned_generation(&manager, "example", 1, "#!/bin/sh\n", "1.0", None);
+    setup_versioned_generation(
+        &manager,
+        "example",
+        2,
+        "#!/bin/sh\n[ \"$1\" = activate ] && exit 1\nexit 0\n",
+        "2.0",
+        Some("2.0"),
+    );
+    let lock = manager.lock_app("example").unwrap();
+    activate(&manager, &lock, 1).unwrap();
+    assert!(activate(&manager, &lock, 2).is_err());
+    assert!(matches!(
+        manager.read_state("example").unwrap(),
+        AppState::Active(AppStateActive { generation: 1, .. })
+    ));
+    assert_eq!(manager.effective_floor("example").unwrap(), None);
+}
+
+/// Verifies that recovery continues an interrupted switch only to a generation whose
+/// version the policy accepts, and otherwise restores the previous generation.
+#[test]
+fn recovery_restores_the_previous_generation_instead_of_a_refused_one() {
+    let policy =
+        rugix_admission::BundlePolicy::new().with_minimum_app_version("example", version("2.0"));
+    for (target, expected) in [("2.0", 2), ("1.5", 1)] {
+        let tempdir = tempfile::tempdir().unwrap();
+        let manager = temporary_manager(&tempdir);
+        setup_versioned_generation(&manager, "example", 1, "#!/bin/sh\n", "1.0", None);
+        setup_versioned_generation(&manager, "example", 2, "#!/bin/sh\n", target, None);
+        let lock = manager.lock_app("example").unwrap();
+        activate(&manager, &lock, 1).unwrap();
+        manager
+            .write_state(
+                "example",
+                &AppState::Switching(AppStateSwitching::new().with_from(Some(1)).with_to(Some(2))),
+            )
+            .unwrap();
+        manager.recover_app(&lock, &policy).unwrap();
+        assert!(
+            matches!(
+                manager.read_state("example").unwrap(),
+                AppState::Active(AppStateActive { generation, .. }) if generation == expected
+            ),
+            "{target}"
+        );
+    }
+}
+
+/// Verifies that garbage collection removes generations below the floor or the
+/// configured minimum, but never the active one.
+#[test]
+fn garbage_collection_removes_refused_generations() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = temporary_manager(&tempdir);
+    setup_versioned_generation(&manager, "example", 1, "#!/bin/sh\n", "1.0", None);
+    setup_versioned_generation(&manager, "example", 2, "#!/bin/sh\n", "2.0", None);
+    setup_versioned_generation(&manager, "example", 3, "#!/bin/sh\n", "3.0", Some("2.0"));
+    let lock = manager.lock_app("example").unwrap();
+    for generation in [1, 2, 3, 1] {
+        activate(&manager, &lock, generation).unwrap();
+    }
+    let removed = manager
+        .gc(
+            &lock,
+            10,
+            &rugix_admission::BundlePolicy::new(),
+            &lifecycle_for_tests(),
+        )
+        .unwrap();
+    assert!(removed.is_empty(), "{removed:?}");
+    activate(&manager, &lock, 3).unwrap();
+    let removed = manager
+        .gc(
+            &lock,
+            10,
+            &rugix_admission::BundlePolicy::new(),
+            &lifecycle_for_tests(),
+        )
+        .unwrap();
+    assert_eq!(removed, [1]);
+    let policy =
+        rugix_admission::BundlePolicy::new().with_minimum_app_version("example", version("3.0"));
+    let removed = manager
+        .gc(&lock, 10, &policy, &lifecycle_for_tests())
+        .unwrap();
+    assert_eq!(removed, [2]);
+    assert_eq!(manager.current_generation("example").unwrap(), Some(3));
 }

@@ -5,6 +5,9 @@ use std::fs;
 
 use reportify::ResultExt;
 use rugix_admission::AppChangeAdmitted;
+use rugix_admission::BundlePolicy;
+use rugix_admission::Scope;
+use rugix_admission::check_versions;
 use rugix_authorization::AppLifecycle;
 use rugix_store::GcSummary;
 use tracing::info;
@@ -53,17 +56,20 @@ impl AppManager {
 
     /// Garbage collect old generations.
     ///
-    /// Generations that were never activated are removed (they are not valid
-    /// rollback targets), except for complete generations installed with
+    /// Generations that `policy` and the app's floor refuse can no longer be activated
+    /// and are removed. Generations that were never activated are removed (they are not
+    /// valid rollback targets), except for complete generations installed with
     /// `--no-activate` that are newer than every activated generation, which wait
     /// for their activation. Among previously-activated generations, at most `keep`
-    /// of the most recent ones are retained. The currently active generation is never
-    /// removed. Stored files of removed generations remain in the store until its
-    /// next garbage collection. Requires the requester's `lifecycle` permit.
+    /// of the most recent ones are retained. The generations that the app's state names,
+    /// including the active one, are never removed. Stored files of removed generations
+    /// remain in the store until its next garbage collection. Requires the requester's
+    /// `lifecycle` permit.
     pub fn gc(
         &self,
         lock: &AppLock,
         keep: usize,
+        policy: &BundlePolicy,
         _lifecycle: &AppLifecycle,
     ) -> AppsResult<Vec<u64>> {
         let app_name = lock.app();
@@ -75,6 +81,46 @@ impl AppManager {
         let mut generations = self.list_generations(app_name)?;
         generations.sort_by_key(|g| g.meta.number);
         let mut removed = Vec::new();
+
+        // Generations whose version or product the policy and the floor refuse.
+        let floor = self.effective_floor(app_name)?;
+        let scope = Scope::App(app_name.to_owned());
+        generations.retain(|generation| {
+            let number = generation.meta.number;
+            if protected_generations.contains(&number) {
+                return true;
+            }
+            let refused = match self.generation_versions(app_name, number) {
+                Ok(versions) => {
+                    check_versions(policy, floor.as_ref(), &scope, &versions, None).is_err()
+                }
+                Err(error) => {
+                    warn!(
+                        app = app_name,
+                        generation = number,
+                        "keeping generation whose versions cannot be read: {error:?}"
+                    );
+                    false
+                }
+            };
+            if !refused {
+                return true;
+            }
+            match self.remove_generation(app_name, number) {
+                Ok(()) => {
+                    removed.push(number);
+                    false
+                }
+                Err(error) => {
+                    warn!(
+                        app = app_name,
+                        generation = number,
+                        "failed to remove refused generation: {error}"
+                    );
+                    true
+                }
+            }
+        });
 
         // An activation of a newer generation supersedes generations installed
         // without activation. Generation numbers only grow, unlike the clock.

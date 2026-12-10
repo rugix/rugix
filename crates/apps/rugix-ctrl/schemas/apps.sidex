@@ -40,6 +40,11 @@ record AppStateStarting {
     generation: u64,
     /// The active configuration revision, if any.
     configuration_revision?: u64,
+    /// Version floor that the generation declares, if any.
+    ///
+    /// The record that names the active generation carries its floor, so that
+    /// committing an activation records the floor in the same write.
+    version_floor?: string,
 }
 
 /// Details of a stopping state.
@@ -48,6 +53,11 @@ record AppStateStopping {
     generation: u64,
     /// The active configuration revision, if any.
     configuration_revision?: u64,
+    /// Version floor that the generation declares, if any.
+    ///
+    /// The record that names the active generation carries its floor, so that
+    /// committing an activation records the floor in the same write.
+    version_floor?: string,
 }
 
 /// Details of a switching state.
@@ -70,6 +80,11 @@ record AppStateActive {
     generation: u64,
     /// The active configuration revision, if any.
     configuration_revision?: u64,
+    /// Version floor that the generation declares, if any.
+    ///
+    /// The record that names the active generation carries its floor, so that
+    /// committing an activation records the floor in the same write.
+    version_floor?: string,
 }
 
 /// Details of an error state.
@@ -131,6 +146,12 @@ record AppGeneration {
     /// Garbage collection keeps such a generation until it is activated or a newer
     /// generation is activated.
     staged?: bool,
+    /// Version that the generation's bundle declares in its authenticated header.
+    version?: string,
+    /// Version floor that the generation's bundle declares.
+    version_floor?: string,
+    /// Products that the generation's bundle is built for.
+    products?: [string],
 }
 
 /// Arbitrary JSON document describing where a generation came from.

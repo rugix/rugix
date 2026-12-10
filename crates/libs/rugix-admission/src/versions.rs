@@ -141,6 +141,62 @@ impl BundlePolicy {
     }
 }
 
+/// Floor of an app recorded on the device, as the device's audited loader found it.
+///
+/// The floor is the highest floor that a generation of the app declared whose
+/// activation committed. It survives removing the app.
+#[derive(Debug, Clone)]
+pub struct AppFloor {
+    app: String,
+    floor: Option<Version>,
+    active: Option<u64>,
+}
+
+impl AppFloor {
+    /// Floor of `app` that the device's loader found, with the generation that the app's
+    /// state names as active, if any.
+    ///
+    /// Rugix Ctrl creates this value only in its loader of app floors, which Clippy's
+    /// `disallowed-methods` lint enforces, so that decisions on an app always consider
+    /// its floor.
+    pub fn loaded(app: &str, floor: Option<Version>, active: Option<u64>) -> Self {
+        Self {
+            app: app.to_owned(),
+            floor,
+            active,
+        }
+    }
+
+    /// App of the floor.
+    pub fn app(&self) -> &str {
+        &self.app
+    }
+
+    /// The floor, if any.
+    pub fn floor(&self) -> Option<&Version> {
+        self.floor.as_ref()
+    }
+
+    /// Generation that the app's state names as active, if any.
+    pub fn active(&self) -> Option<u64> {
+        self.active
+    }
+}
+
+/// Floor of the app that `scope` changes, if it is an app.
+///
+/// Fails if the scope is an app and `floor` is not its floor.
+pub(crate) fn app_floor<'floor>(
+    scope: &Scope,
+    floor: Option<&'floor AppFloor>,
+) -> AdmissionResult<Option<&'floor Version>> {
+    match (scope, floor) {
+        (Scope::App(app), Some(floor)) if floor.app == *app => Ok(floor.floor()),
+        (Scope::App(_), _) => bail!("the decision needs the floor of the app"),
+        (Scope::System | Scope::Incremental, _) => Ok(None),
+    }
+}
+
 /// Explicit override that admits a version below the minimum.
 #[derive(Debug)]
 pub struct VersionOverride {

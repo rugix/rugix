@@ -6,6 +6,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use reportify::ResultExt;
+use rugix_admission::BundleVersions;
 use rugix_authorization::AuthorizedInstall;
 use rugix_bundle::manifest::app_exports::ManifestExport;
 use rugix_bundle_core::Authentic;
@@ -120,6 +121,66 @@ impl AppManager {
         Ok(max + 1)
     }
 
+    /// Metadata of `generation` of `app`, or `None` if it has none, as a generation whose
+    /// installation was interrupted.
+    pub(crate) fn generation_metadata(
+        &self,
+        app_name: &str,
+        generation: u64,
+    ) -> AppsResult<Option<AppGeneration>> {
+        let path = self
+            .generation_dir(app_name, generation)?
+            .join(".rugix/generation.json");
+        match fs::read_to_string(&path) {
+            Ok(content) => serde_json::from_str(&content)
+                .map(Some)
+                .whatever("unable to parse generation metadata"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error).whatever("unable to read generation metadata"),
+        }
+    }
+
+    /// Versions recorded for `generation` of `app` when it was installed.
+    ///
+    /// Generations installed by Rugix Ctrl releases without versions have none. Fails
+    /// if the recorded values are invalid.
+    pub(crate) fn generation_versions(
+        &self,
+        app_name: &str,
+        generation: u64,
+    ) -> AppsResult<BundleVersions> {
+        let meta = self.generation_metadata(app_name, generation)?;
+        let meta = meta.as_ref();
+        let products = meta
+            .and_then(|meta| meta.products.as_ref())
+            .map(|products| {
+                products
+                    .iter()
+                    .map(|product| product.to_string())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        BundleVersions::parse(
+            meta.and_then(|meta| meta.version.as_deref()),
+            meta.and_then(|meta| meta.version_floor.as_deref()),
+            &products,
+            true,
+        )
+        .whatever("invalid versions recorded for the generation")
+    }
+
+    /// Floor that `generation` of `app` declares, if any.
+    pub(crate) fn generation_floor(
+        &self,
+        app_name: &str,
+        generation: u64,
+    ) -> AppsResult<Option<String>> {
+        Ok(self
+            .generation_versions(app_name, generation)?
+            .floor()
+            .map(ToString::to_string))
+    }
+
     /// Write generation metadata.
     pub fn write_generation_metadata(
         &self,
@@ -185,6 +246,26 @@ impl AppManager {
         if Self::completion(&gen_dir).whatever("unable to check generation completion")? {
             reportify::bail!("generation {} is already complete", pending.number);
         }
+        // Record the versions that the authenticated header declares, which later
+        // activations of the generation are checked against.
+        let versions = bundle.versions();
+        if !gen_dir.join(".rugix/generation.json").exists() {
+            self.write_generation_metadata(
+                &gen_dir,
+                &AppGeneration::new(pending.number, jiff::Timestamp::now().to_string()),
+            )?;
+        }
+        update_generation_metadata(&gen_dir, |generation| {
+            generation.version = versions.version().map(|version| version.to_string().into());
+            generation.version_floor = versions.floor().map(|floor| floor.to_string().into());
+            generation.products = (!versions.products().is_empty()).then(|| {
+                versions
+                    .products()
+                    .iter()
+                    .map(|product| product.as_str().into())
+                    .collect()
+            });
+        })?;
         finalize_generation_with(
             || {
                 rugix_fs::durable::sync_tree(&gen_dir)

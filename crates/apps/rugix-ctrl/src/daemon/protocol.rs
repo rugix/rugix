@@ -605,6 +605,7 @@ mod tests {
                 generation: Some(3),
                 configuration: Some(configuration),
                 skip_compatibility_check: true,
+                allow_downgrade: true,
             }),
             Request::DeactivateApp(DeactivateApp {
                 name: name(),
@@ -615,6 +616,7 @@ mod tests {
             Request::RollbackApp(RollbackApp {
                 name: name(),
                 skip_compatibility_check: false,
+                allow_downgrade: false,
             }),
             Request::RemoveApp(RemoveApp {
                 name: name(),

@@ -3,9 +3,11 @@
 use indexmap::IndexMap;
 use reportify::ResultExt;
 use reportify::bail;
-use rugix_admission::AdmissionOverride;
+use rugix_admission::AdmissionPolicy;
 use rugix_admission::AppChange;
 use rugix_admission::AppChangeAdmitted;
+use rugix_admission::AppChangeOverrides;
+use rugix_admission::AppChangeRejected;
 use rugix_admission::Locked;
 use rugix_authorization::AppLifecycle;
 use rugix_bundle::manifest::AppExport;
@@ -25,6 +27,7 @@ use crate::apps::logs::LogQuery;
 use crate::apps::manager::Activation;
 use crate::apps::manager::ActivationLock;
 use crate::apps::manager::AppManager;
+use crate::apps::manager::load_floor;
 use crate::error::CtrlResult;
 use crate::schema::apps::AppConfiguration;
 use crate::schema::apps::AppState;
@@ -80,7 +83,7 @@ impl Operation for QueryAppConfiguration {
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
     ) -> CtrlResult<Self::Output> {
-        let lifecycle = authorize_lifecycle(context, false)?;
+        let lifecycle = authorize_lifecycle(context, false, false)?;
         context.with_app_manager(|manager| {
             let _lock = manager
                 .lock_app(&self.name)
@@ -139,7 +142,7 @@ impl Operation for SetAppConfiguration {
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
     ) -> CtrlResult<Self::Output> {
-        let lifecycle = authorize_lifecycle(context, false)?;
+        let lifecycle = authorize_lifecycle(context, false, false)?;
         context.with_app_manager(|manager| {
             let lock = manager
                 .lock_app(&self.name)
@@ -187,7 +190,7 @@ impl Operation for QueryAppLogs {
         _input: Self::Input,
         events: &mut dyn EventSink<Self::Event>,
     ) -> CtrlResult<Self::Output> {
-        let lifecycle = authorize_lifecycle(context, false)?;
+        let lifecycle = authorize_lifecycle(context, false, false)?;
         let records = context.with_app_manager(|manager| {
             manager
                 .read_logs(&self.name, &self.query, &lifecycle)
@@ -207,6 +210,9 @@ pub struct ActivateApp {
     pub(crate) generation: Option<u64>,
     pub(crate) configuration: Option<AppConfiguration>,
     pub(crate) skip_compatibility_check: bool,
+    /// Allow activating a generation below the app's minimum version.
+    #[serde(default)]
+    pub(crate) allow_downgrade: bool,
 }
 
 impl Operation for ActivateApp {
@@ -220,10 +226,13 @@ impl Operation for ActivateApp {
         _input: Self::Input,
         events: &mut dyn EventSink<Self::Event>,
     ) -> CtrlResult<Self::Output> {
-        let lifecycle = authorize_lifecycle(context, self.skip_compatibility_check)?;
+        let lifecycle =
+            authorize_lifecycle(context, self.skip_compatibility_check, self.allow_downgrade)?;
+        let policy = context.admission_policy()?;
         context.with_app_manager(|manager| {
             activate_app(
                 manager,
+                &policy,
                 self.name,
                 self.generation,
                 self.configuration.as_ref(),
@@ -252,8 +261,11 @@ impl Operation for DeactivateApp {
         _input: Self::Input,
         events: &mut dyn EventSink<Self::Event>,
     ) -> CtrlResult<Self::Output> {
-        let lifecycle = authorize_lifecycle(context, self.skip_compatibility_check)?;
-        context.with_app_manager(|manager| deactivate_app(manager, &self.name, &lifecycle, events))
+        let lifecycle = authorize_lifecycle(context, self.skip_compatibility_check, false)?;
+        let policy = context.admission_policy()?;
+        context.with_app_manager(|manager| {
+            deactivate_app(manager, &policy, &self.name, &lifecycle, events)
+        })
     }
 }
 
@@ -274,7 +286,7 @@ impl Operation for StartApp {
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
     ) -> CtrlResult<Self::Output> {
-        let lifecycle = authorize_lifecycle(context, false)?;
+        let lifecycle = authorize_lifecycle(context, false, false)?;
         context.with_app_manager(|manager| start_app(manager, &self.name, &lifecycle))
     }
 }
@@ -296,7 +308,7 @@ impl Operation for StopApp {
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
     ) -> CtrlResult<Self::Output> {
-        let lifecycle = authorize_lifecycle(context, false)?;
+        let lifecycle = authorize_lifecycle(context, false, false)?;
         context.with_app_manager(|manager| stop_app(manager, &self.name, &lifecycle))
     }
 }
@@ -306,6 +318,9 @@ impl Operation for StopApp {
 pub struct RollbackApp {
     pub(crate) name: String,
     pub(crate) skip_compatibility_check: bool,
+    /// Allow rolling back to a generation below the app's minimum version.
+    #[serde(default)]
+    pub(crate) allow_downgrade: bool,
 }
 
 impl Operation for RollbackApp {
@@ -319,8 +334,12 @@ impl Operation for RollbackApp {
         _input: Self::Input,
         events: &mut dyn EventSink<Self::Event>,
     ) -> CtrlResult<Self::Output> {
-        let lifecycle = authorize_lifecycle(context, self.skip_compatibility_check)?;
-        context.with_app_manager(|manager| rollback_app(manager, &self.name, &lifecycle, events))
+        let lifecycle =
+            authorize_lifecycle(context, self.skip_compatibility_check, self.allow_downgrade)?;
+        let policy = context.admission_policy()?;
+        context.with_app_manager(|manager| {
+            rollback_app(manager, &policy, &self.name, &lifecycle, events)
+        })
     }
 }
 
@@ -342,8 +361,11 @@ impl Operation for RemoveApp {
         _input: Self::Input,
         events: &mut dyn EventSink<Self::Event>,
     ) -> CtrlResult<Self::Output> {
-        let lifecycle = authorize_lifecycle(context, self.skip_compatibility_check)?;
-        context.with_app_manager(|manager| remove_app(manager, &self.name, &lifecycle, events))
+        let lifecycle = authorize_lifecycle(context, self.skip_compatibility_check, false)?;
+        let policy = context.admission_policy()?;
+        context.with_app_manager(|manager| {
+            remove_app(manager, &policy, &self.name, &lifecycle, events)
+        })
     }
 }
 
@@ -365,9 +387,10 @@ impl Operation for GarbageCollectApps {
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
     ) -> CtrlResult<Self::Output> {
-        let lifecycle = authorize_lifecycle(context, false)?;
+        let lifecycle = authorize_lifecycle(context, false, false)?;
+        let policy = context.admission_policy()?;
         context.with_app_manager(|manager| {
-            garbage_collect_apps(manager, self.name, self.keep, &lifecycle)
+            garbage_collect_apps(manager, &policy, self.name, self.keep, &lifecycle)
         })
     }
 }
@@ -518,6 +541,7 @@ fn created_at(generation: &crate::schema::apps::AppGeneration) -> Option<String>
 
 fn activate_app(
     manager: &AppManager,
+    policy: &AdmissionPolicy,
     app: String,
     generation: Option<u64>,
     configuration: Option<&AppConfiguration>,
@@ -542,9 +566,10 @@ fn activate_app(
     let admitted = admit_app_change(
         manager,
         &mut activation_lock,
+        policy,
         &app,
         AppChange::Activate(generation),
-        lifecycle.admission_override(),
+        lifecycle_overrides(lifecycle),
         |report| require_compatible_components(report, events),
     )?;
     let target = manager
@@ -575,6 +600,7 @@ fn activate_app(
 
 fn deactivate_app(
     manager: &AppManager,
+    policy: &AdmissionPolicy,
     app: &str,
     lifecycle: &AppLifecycle,
     events: &mut dyn EventSink<AppLifecycleEvent>,
@@ -593,9 +619,10 @@ fn deactivate_app(
     let admitted = admit_app_change(
         manager,
         &mut activation,
+        policy,
         app,
         AppChange::Deactivate,
-        lifecycle.admission_override(),
+        lifecycle_overrides(lifecycle),
         |report| require_compatible_components(report, events),
     )?;
     manager
@@ -619,6 +646,7 @@ fn stop_app(manager: &AppManager, app: &str, lifecycle: &AppLifecycle) -> CtrlRe
 
 fn rollback_app(
     manager: &AppManager,
+    policy: &AdmissionPolicy,
     app: &str,
     lifecycle: &AppLifecycle,
     events: &mut dyn EventSink<AppLifecycleEvent>,
@@ -633,9 +661,10 @@ fn rollback_app(
     let admitted = admit_app_change(
         manager,
         &mut activation,
+        policy,
         app,
         AppChange::Activate(generation),
-        lifecycle.admission_override(),
+        lifecycle_overrides(lifecycle),
         |report| require_compatible_components(report, events),
     )?;
     manager
@@ -645,6 +674,7 @@ fn rollback_app(
 
 fn remove_app(
     manager: &AppManager,
+    policy: &AdmissionPolicy,
     app: &str,
     lifecycle: &AppLifecycle,
     events: &mut dyn EventSink<AppLifecycleEvent>,
@@ -662,9 +692,10 @@ fn remove_app(
             admit_app_change(
                 manager,
                 &mut activation,
+                policy,
                 app,
                 AppChange::Deactivate,
-                lifecycle.admission_override(),
+                lifecycle_overrides(lifecycle),
                 |report| require_compatible_components(report, events),
             )
         })
@@ -682,6 +713,7 @@ fn remove_app(
 
 fn garbage_collect_apps(
     manager: &AppManager,
+    policy: &AdmissionPolicy,
     app: Option<String>,
     keep: usize,
     lifecycle: &AppLifecycle,
@@ -694,7 +726,7 @@ fn garbage_collect_apps(
     for name in &app_names {
         let lock = manager.lock_app(name).whatever("unable to lock app")?;
         let removed = manager
-            .gc(&lock, keep, lifecycle)
+            .gc(&lock, keep, policy.bundles(), lifecycle)
             .whatever("unable to garbage collect")?;
         results.insert(name.clone(), AppGcAppOutput::new(removed.into()));
     }
@@ -740,40 +772,53 @@ fn resolve_app_status(
     status.unwrap_or(crate::apps::orchestrators::AppStatus::Unknown)
 }
 
-/// Admit `change` of `app` while `activation` is held, unless `skip` skips the check.
+/// Admit `change` of `app` under `policy` while `activation` is held, with the checks
+/// that `overrides` does not skip.
 ///
-/// The installed components and, for an activation, the generation's components are
-/// loaded only if the check runs. `report` renders the inconsistent components after a
-/// rejected change and fails.
+/// The installed components are loaded only if the compatibility check runs. An
+/// activation always loads the generation's components and versions and the app's floor.
+/// `report` renders the inconsistent components after a rejected change and fails.
 pub(crate) fn admit_app_change<'guard>(
     manager: &AppManager,
     activation: &'guard mut ActivationLock,
+    policy: &AdmissionPolicy,
     app: &str,
     change: AppChange,
-    skip: Option<&AdmissionOverride>,
+    overrides: AppChangeOverrides<'_>,
     report: impl FnOnce(ComponentsCheckOutput) -> CtrlResult<()>,
 ) -> CtrlResult<AppChangeAdmitted<'guard, ActivationLock>> {
-    let (locked, generation) = match (skip, change) {
-        (Some(_), _) => {
-            warn!("skipping app compatibility check");
-            (Locked::without_components(activation), None)
-        }
-        (None, AppChange::Activate(generation)) => (
-            crate::components::load_installed_locked(manager, activation)?,
+    let (generation, floor) = match change {
+        AppChange::Activate(generation) => (
             Some(crate::components::load_generation_components(
                 manager, app, generation,
             )?),
+            Some(load_floor(manager, app).whatever("unable to load the app's floor")?),
         ),
-        (None, AppChange::Deactivate) => (
-            crate::components::load_installed_locked(manager, activation)?,
-            None,
-        ),
+        AppChange::Deactivate => (None, None),
     };
-    match rugix_admission::admit_app_change(locked, app, change, generation, skip)
-        .whatever("unable to check app compatibility")?
+    let locked = if overrides.compatibility.is_some() {
+        warn!("skipping app compatibility check");
+        Locked::without_components(activation)
+    } else {
+        crate::components::load_installed_locked(manager, activation)?
+    };
+    if overrides.version.is_some() && matches!(change, AppChange::Activate(_)) {
+        warn!("skipping app version check");
+    }
+    match rugix_admission::admit_app_change(
+        locked,
+        policy,
+        app,
+        change,
+        generation,
+        floor.as_ref(),
+        overrides,
+    )
+    .whatever("unable to check app compatibility")?
     {
         Ok(admitted) => Ok(admitted),
-        Err(candidate) => {
+        Err(AppChangeRejected::Version(rejection)) => bail!("{rejection}"),
+        Err(AppChangeRejected::Incompatible(candidate)) => {
             report(
                 crate::components::InstalledComponents::from_inventory(candidate).check_output(),
             )?;
@@ -782,14 +827,23 @@ pub(crate) fn admit_app_change<'guard>(
     }
 }
 
+/// Overrides of app changes that `lifecycle` permits.
+pub(crate) fn lifecycle_overrides(lifecycle: &AppLifecycle) -> AppChangeOverrides<'_> {
+    AppChangeOverrides {
+        compatibility: lifecycle.admission_override(),
+        version: lifecycle.version_override(),
+    }
+}
+
 /// Authorize managing apps for the requester of `context`.
 fn authorize_lifecycle(
     context: &ExecutionContext<'_>,
     skip_compatibility_check: bool,
+    allow_downgrade: bool,
 ) -> CtrlResult<AppLifecycle> {
     context
         .authority()
-        .authorize_app_lifecycle(skip_compatibility_check)
+        .authorize_app_lifecycle(skip_compatibility_check, allow_downgrade)
         .whatever("app operation not permitted")
 }
 

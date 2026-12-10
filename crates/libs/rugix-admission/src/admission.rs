@@ -6,10 +6,12 @@ use rugix_component_set::Component;
 use crate::AdmissionResult;
 use crate::inventory::ComponentSource;
 use crate::inventory::Inventory;
+use crate::versions::AppFloor;
 use crate::versions::BundlePolicy;
 use crate::versions::BundleVersions;
 use crate::versions::VersionOverride;
 use crate::versions::VersionRejection;
+use crate::versions::app_floor;
 use crate::versions::check_versions;
 
 /// What an update changes.
@@ -139,21 +141,25 @@ pub enum Rejected<S> {
 /// `declared` may be installed on a device with the `installed` components.
 ///
 /// The update's product and version are checked first, see
-/// [`check_versions`](crate::check_versions). `version_skip` skips only the comparison
-/// with the minimum, and `skip` only the compatibility check. App updates without
-/// declared components are still checked, since replacing an app's generation removes
-/// the components of the previous one. Fails if the decision needs the installed
-/// components, see [`needs_installed`], and they are not given.
+/// [`check_versions`](crate::check_versions), against the device `floor` of the app for
+/// app updates. `version_skip` skips only the comparison with the minimum, and `skip`
+/// only the compatibility check. App updates without declared components are still
+/// checked, since replacing an app's generation removes the components of the previous
+/// one. Fails if the decision needs the installed components, see [`needs_installed`],
+/// or the floor of the app, and they are not given.
+#[expect(clippy::too_many_arguments, reason = "each input decides admission")]
 pub fn admit<S: ComponentSource>(
     policy: &AdmissionPolicy,
     installed: Option<&Installed<S>>,
+    floor: Option<&AppFloor>,
     scope: &Scope,
     versions: &BundleVersions,
     declared: Option<&[(String, Component)]>,
     skip: Option<&AdmissionOverride>,
     version_skip: Option<&VersionOverride>,
 ) -> AdmissionResult<Decision<S>> {
-    if let Err(rejection) = check_versions(&policy.bundles, None, scope, versions, version_skip) {
+    let floor = app_floor(scope, floor)?;
+    if let Err(rejection) = check_versions(&policy.bundles, floor, scope, versions, version_skip) {
         return Ok(Err(Rejected::Version(Box::new(rejection))));
     }
     if skip.is_some() {

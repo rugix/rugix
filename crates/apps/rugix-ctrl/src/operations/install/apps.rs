@@ -17,6 +17,7 @@ use reportify::bail;
 use reportify::whatever;
 use rugix_admission::AdmissionPolicy;
 use rugix_admission::AppChange;
+use rugix_admission::AppChangeOverrides;
 use rugix_admission::Scope;
 use rugix_authorization::AuthorizedInstall;
 use rugix_bundle::format;
@@ -46,6 +47,7 @@ use super::require_compatible_components;
 use super::require_streamable;
 use crate::apps::files::GenerationFiles;
 use crate::apps::manager::AppManager;
+use crate::apps::manager::load_floor;
 use crate::error::CtrlResult;
 use crate::operations::EventSink;
 use crate::payload_db;
@@ -70,12 +72,13 @@ pub(crate) fn install_payloads(
         .lock_app(&app_name)
         .whatever("unable to lock app")?;
 
+    let floor = load_floor(app_manager, &app_name).whatever("unable to load the app's floor")?;
     let mut bundle_reader = admit_bundle(
         bundle_reader,
         admission_policy,
         || crate::components::load_installed(app_manager),
-        authorized.admission_override(),
-        authorized.version_override(),
+        Some(&floor),
+        authorized,
         BundleKind::App,
         events,
     )?;
@@ -206,9 +209,13 @@ pub(crate) fn install_payloads(
     let admitted = crate::operations::apps::admit_app_change(
         app_manager,
         &mut activation,
+        admission_policy,
         &app_name,
         AppChange::Activate(generation),
-        authorized.admission_override(),
+        AppChangeOverrides {
+            compatibility: authorized.admission_override(),
+            version: authorized.version_override(),
+        },
         |report| require_compatible_components(report, events),
     )?;
     // Resolving configuration before activation means a document that does not satisfy

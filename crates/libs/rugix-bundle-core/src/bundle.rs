@@ -22,6 +22,7 @@ use reportify::whatever;
 use rugix_admission::AdmissionOverride;
 use rugix_admission::AdmissionPolicy;
 use rugix_admission::Admitted;
+use rugix_admission::AppFloor;
 use rugix_admission::BundleVersions;
 use rugix_admission::ComponentSource;
 use rugix_admission::Installed;
@@ -395,7 +396,8 @@ impl AuthenticBundle {
     }
 
     /// Decide whether the bundle may be installed on a device with the `installed`
-    /// components and the admission `policy`.
+    /// components and the admission `policy`, and, for an app bundle, the `floor` of its
+    /// app.
     ///
     /// `version_skip` skips the comparison with the minimum version, and `skip` the
     /// compatibility check. The installed components are needed only if
@@ -405,6 +407,7 @@ impl AuthenticBundle {
         self,
         policy: &AdmissionPolicy,
         installed: Option<&Installed<S>>,
+        floor: Option<&AppFloor>,
         skip: Option<&AdmissionOverride>,
         version_skip: Option<&VersionOverride>,
     ) -> BundleResult<AdmissionOutcome<S>> {
@@ -427,6 +430,7 @@ impl AuthenticBundle {
         Ok(admit(
             policy,
             installed,
+            floor,
             &scope,
             &versions,
             declared.as_deref(),
@@ -439,6 +443,7 @@ impl AuthenticBundle {
                 AdmittedBundle {
                     bundle: self,
                     scope,
+                    versions,
                 },
                 admitted,
             )
@@ -456,6 +461,7 @@ pub type AdmissionOutcome<S> = Result<(AdmittedBundle, Admitted<S>), Rejected<S>
 pub struct AdmittedBundle {
     bundle: AuthenticBundle,
     scope: Scope,
+    versions: BundleVersions,
 }
 
 impl AdmittedBundle {
@@ -486,6 +492,7 @@ impl AdmittedBundle {
             self.bundle.opened.id,
             self.hash(),
             self.scope.clone(),
+            self.versions.clone(),
             self.header().payload_index.len(),
             payloads,
         )

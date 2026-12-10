@@ -1,0 +1,98 @@
+//! Version floors of apps recorded on the device.
+//!
+//! An app's floor rises when the activation of a generation that declares a higher
+//! floor commits. The record that commits the activation, an `Active` app state, carries
+//! the floor in the same write. Before any write replaces such a record with one that
+//! does not carry the same floor, the floor is recorded in the app's ledger file, which
+//! lives next to the apps directory, so that removing the app keeps it and a factory
+//! reset clears it. The effective floor is the higher of the ledger and the floor of the
+//! current record.
+//!
+//! This module creates the [`AppFloor`] values that admission decisions take, which
+//! Clippy's `disallowed-methods` lint enforces. Changes here change which versions a
+//! device accepts, so it is part of Rugix's audited critical path.
+
+use std::fs;
+use std::path::PathBuf;
+
+use reportify::ResultExt;
+use rugix_admission::AppFloor;
+use rugix_admission::component_set::Version;
+
+use super::AppManager;
+use super::validate_app_name;
+use crate::apps::AppsResult;
+use crate::schema::apps::AppState;
+
+impl AppManager {
+    /// Ledger file of the floor of `app`.
+    fn floor_path(&self, app: &str) -> AppsResult<PathBuf> {
+        validate_app_name(app)?;
+        Ok(self.apps_dir.with_file_name("app-floors").join(app))
+    }
+
+    /// Floor of `app` recorded in its ledger file, if any.
+    ///
+    /// Fails if the file cannot be read or does not hold a version.
+    pub(crate) fn recorded_floor(&self, app: &str) -> AppsResult<Option<Version>> {
+        let path = self.floor_path(app)?;
+        match fs::read_to_string(&path) {
+            Ok(content) => Version::parse(content.trim())
+                .map(Some)
+                .whatever("invalid recorded app floor"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error).whatever("unable to read recorded app floor"),
+        }
+    }
+
+    /// Raise the recorded floor of `app` to `floor`, keeping a higher recorded floor.
+    ///
+    /// The caller holds the lock of `app`, which serializes the writes of its ledger.
+    pub(crate) fn raise_floor(&self, app: &str, floor: &Version) -> AppsResult<()> {
+        if self
+            .recorded_floor(app)?
+            .is_some_and(|recorded| recorded >= *floor)
+        {
+            return Ok(());
+        }
+        rugix_fs::durable::atomic_write(&self.floor_path(app)?, floor.to_string().as_bytes())
+            .whatever("unable to record app floor")
+    }
+
+    /// Effective floor of `app`: the higher of its recorded floor and the floor that the
+    /// record of its active generation carries.
+    pub(crate) fn effective_floor(&self, app: &str) -> AppsResult<Option<Version>> {
+        let recorded = self.recorded_floor(app)?;
+        let active = record_floor(&self.read_state(app)?)?;
+        Ok(recorded.max(active))
+    }
+}
+
+/// Floor that an app state record carries, which only the records naming an active
+/// generation do.
+///
+/// Fails if the floor is not a version.
+pub(crate) fn record_floor(state: &AppState) -> AppsResult<Option<Version>> {
+    let floor = match state {
+        AppState::Active(state) => state.version_floor.as_deref(),
+        AppState::Starting(state) => state.version_floor.as_deref(),
+        AppState::Stopping(state) => state.version_floor.as_deref(),
+        AppState::Inactive | AppState::Switching(_) | AppState::Error(_) => None,
+    };
+    floor
+        .map(|floor| Version::parse(floor).whatever("invalid app floor in app state"))
+        .transpose()
+}
+
+/// Floor of `app` for an admission decision.
+///
+/// This is the only place that creates [`AppFloor`] values, so that decisions always
+/// consider the effective floor.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the loader of app floors is their only source"
+)]
+pub(crate) fn load_floor(manager: &AppManager, app: &str) -> AppsResult<AppFloor> {
+    let active = manager.current_generation(app)?;
+    Ok(AppFloor::loaded(app, manager.effective_floor(app)?, active))
+}

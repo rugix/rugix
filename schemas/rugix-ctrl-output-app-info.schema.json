@@ -136,6 +136,9 @@
               "format": "uint64",
               "minimum": 0,
               "pattern": "^[0-9]+$"
+            },
+            "versionFloor": {
+              "type": "string"
             }
           },
           "required": [
@@ -166,6 +169,9 @@
               "format": "uint64",
               "minimum": 0,
               "pattern": "^[0-9]+$"
+            },
+            "versionFloor": {
+              "type": "string"
             }
           },
           "required": [
@@ -196,6 +202,9 @@
               "format": "uint64",
               "minimum": 0,
               "pattern": "^[0-9]+$"
+            },
+            "versionFloor": {
+              "type": "string"
             }
           },
           "required": [

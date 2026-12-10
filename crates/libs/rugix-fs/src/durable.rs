@@ -46,6 +46,37 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<(), Report<FsError>> {
     file.commit().whatever("unable to replace file")
 }
 
+/// Failure of [`atomic_replace`].
+#[derive(Debug)]
+pub enum ReplaceError {
+    /// The file was not replaced and keeps its old content.
+    NotReplaced(Report<FsError>),
+    /// The file was replaced, but the replacement may not survive a crash.
+    Unsynced(Report<FsError>),
+}
+
+/// Replace `path` like [`atomic_write`], telling apart failures before and after the
+/// file was replaced.
+pub fn atomic_replace(path: &Path, data: &[u8]) -> Result<(), ReplaceError> {
+    let mut file = atomic_file(path).map_err(ReplaceError::NotReplaced)?;
+    file.write_all(data)
+        .whatever("unable to write temporary file")
+        .map_err(ReplaceError::NotReplaced)?;
+    match file.commit() {
+        Ok(()) => Ok(()),
+        Err(error) if error.is_replaced() => Err(ReplaceError::Unsynced(
+            Err::<(), _>(error)
+                .whatever("unable to synchronize replaced file")
+                .unwrap_err(),
+        )),
+        Err(error) => Err(ReplaceError::NotReplaced(
+            Err::<(), _>(error)
+                .whatever("unable to replace file")
+                .unwrap_err(),
+        )),
+    }
+}
+
 /// Parent directory of `path`, or the current directory for a bare file name.
 fn parent_or_current(path: &Path) -> &Path {
     path.parent()

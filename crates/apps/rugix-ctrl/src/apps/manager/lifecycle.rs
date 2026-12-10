@@ -6,6 +6,9 @@ use std::path::PathBuf;
 use reportify::ResultExt;
 use rugix_admission::AppChange;
 use rugix_admission::AppChangeAdmitted;
+use rugix_admission::BundlePolicy;
+use rugix_admission::Scope;
+use rugix_admission::check_versions;
 use rugix_authorization::AppLifecycle;
 use tracing::error;
 use tracing::info;
@@ -63,7 +66,11 @@ impl<'a> Activation<'a> {
 
 impl AppManager {
     /// Check for and recover any interrupted transition for a single app.
-    pub fn recover_app(&self, lock: &AppLock) -> AppsResult<()> {
+    ///
+    /// Recovery restores the generation that was active before an interrupted or failed
+    /// switch without checking its version. It continues a switch to another generation
+    /// only if that generation's version and product are accepted under `policy`.
+    pub fn recover_app(&self, lock: &AppLock, policy: &BundlePolicy) -> AppsResult<()> {
         let app_name = lock.app();
         let state = self.read_state(app_name)?;
         self.sync_current_generation(app_name, &state)?;
@@ -79,11 +86,15 @@ impl AppManager {
                     .map(|generation| AppDeployment::new(generation, from_configuration_revision));
                 let mut to =
                     to.map(|generation| AppDeployment::new(generation, to_configuration_revision));
-                if from != to && self.recovery_adds_component_problems(app_name, to)? {
+                if from != to
+                    && (self.recovery_adds_component_problems(app_name, to)?
+                        || self.recovery_refuses_version(policy, app_name, to)?)
+                {
                     warn!(
                         app = app_name,
                         ?to,
-                        "rolling back interrupted switch, it would add component problems"
+                        "rolling back interrupted switch, it would add component problems or \
+                         activate a refused version"
                     );
                     // The target may have started before the interruption. The state keeps
                     // naming it until it is stopped, so that a later recovery stops it too.
@@ -114,6 +125,7 @@ impl AppManager {
             AppState::Starting(AppStateStarting {
                 generation,
                 configuration_revision,
+                ..
             }) => {
                 info!(app = app_name, generation, "recovering interrupted start");
                 let deployment = AppDeployment::new(generation, configuration_revision);
@@ -125,6 +137,7 @@ impl AppManager {
             AppState::Stopping(AppStateStopping {
                 generation,
                 configuration_revision,
+                ..
             }) => {
                 info!(app = app_name, generation, "recovering interrupted stop");
                 let deployment = AppDeployment::new(generation, configuration_revision);
@@ -152,6 +165,17 @@ impl AppManager {
                     .into_iter()
                     .chain([AppDeployment::new(to, to_configuration_revision)]);
                 for target in targets {
+                    // Only the generation that failed is new; the previous one is restored.
+                    if Some(target.generation) != from
+                        && self.recovery_refuses_version(policy, app_name, Some(target))?
+                    {
+                        warn!(
+                            app = app_name,
+                            target = target.generation,
+                            "skipping recovery target, its version is refused"
+                        );
+                        continue;
+                    }
                     // The app contributes no components in the error state, so other apps
                     // may have claimed them meanwhile.
                     if self.recovery_adds_component_problems(app_name, Some(target))? {
@@ -216,11 +240,34 @@ impl AppManager {
             .whatever("unable to check app compatibility")
     }
 
+    /// Whether recovering `app` to `target` would activate a generation whose version or
+    /// product `policy` refuses, given the app's floor.
+    fn recovery_refuses_version(
+        &self,
+        policy: &BundlePolicy,
+        app: &str,
+        target: Option<AppDeployment>,
+    ) -> AppsResult<bool> {
+        let Some(target) = target else {
+            return Ok(false);
+        };
+        let versions = self.generation_versions(app, target.generation)?;
+        let floor = self.effective_floor(app)?;
+        Ok(check_versions(
+            policy,
+            floor.as_ref(),
+            &Scope::App(app.to_owned()),
+            &versions,
+            None,
+        )
+        .is_err())
+    }
+
     /// Check for and recover interrupted transitions across all apps.
     ///
     /// Acquires the lock for each app internally, and the activation lock while an app
     /// recovers, so that recoveries check compatibility like other app changes.
-    pub fn recover_all(&self) -> AppsResult<()> {
+    pub fn recover_all(&self, policy: &BundlePolicy) -> AppsResult<()> {
         let apps = self.list_apps()?;
         for app_name in &apps {
             match self
@@ -228,7 +275,7 @@ impl AppManager {
                 .and_then(|lock| Ok((self.lock_activation(&lock)?, lock)))
             {
                 Ok((_activation, lock)) => {
-                    if let Err(e) = self.recover_app(&lock) {
+                    if let Err(e) = self.recover_app(&lock, policy) {
                         warn!(app = %app_name, "recovery failed: {e:?}");
                     }
                 }
@@ -576,7 +623,7 @@ impl AppManager {
         self.mark_activated(app_name, &gen_dir, deployment.configuration_revision)?;
 
         self.write_configuration_revision(app_name, deployment.configuration_revision)?;
-        self.write_active_state(app_name, deployment)?;
+        self.commit_active_state(app_name, deployment)?;
         info!(
             app = app_name,
             generation = deployment.generation,
@@ -633,6 +680,7 @@ impl AppManager {
         let AppState::Active(AppStateActive {
             generation,
             configuration_revision,
+            version_floor,
         }) = self.read_state(app_name)?
         else {
             reportify::bail!("app {app_name} has no active generation");
@@ -643,7 +691,8 @@ impl AppManager {
             app_name,
             &AppState::Starting(
                 AppStateStarting::new(generation)
-                    .with_configuration_revision(configuration_revision),
+                    .with_configuration_revision(configuration_revision)
+                    .with_version_floor(version_floor),
             ),
         )?;
 
@@ -667,6 +716,7 @@ impl AppManager {
         let AppState::Active(AppStateActive {
             generation,
             configuration_revision,
+            version_floor,
         }) = self.read_state(app_name)?
         else {
             reportify::bail!("app {app_name} has no active generation");
@@ -677,7 +727,8 @@ impl AppManager {
             app_name,
             &AppState::Stopping(
                 AppStateStopping::new(generation)
-                    .with_configuration_revision(configuration_revision),
+                    .with_configuration_revision(configuration_revision)
+                    .with_version_floor(version_floor),
             ),
         )?;
 

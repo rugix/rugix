@@ -11,6 +11,8 @@ use rugix_admission::AdmissionOverride;
 use rugix_admission::AdmissionPolicy;
 use rugix_admission::Admitted;
 use rugix_admission::AppChange;
+use rugix_admission::AppChangeOverrides;
+use rugix_admission::AppFloor;
 use rugix_admission::BundleVersions;
 use rugix_admission::ComponentSource;
 use rugix_admission::Decision;
@@ -65,9 +67,14 @@ fn decide(
     declared: Option<&[(String, Component)]>,
     skip: Option<&AdmissionOverride>,
 ) -> Decision<Source> {
+    let floor = match scope {
+        Scope::App(app) => Some(AppFloor::loaded(app, None, None)),
+        Scope::System | Scope::Incremental => None,
+    };
     admit(
         policy,
         Some(installed),
+        floor.as_ref(),
         scope,
         &unversioned(),
         declared,
@@ -286,10 +293,24 @@ fn installed_components_are_needed_only_for_checks() {
     assert!(needs_installed(&policy(false), &app, false, None));
     assert!(!needs_installed(&policy(true), &app, false, None));
     let none = unversioned();
-    assert!(admit::<Source>(&policy(false), None, &app, &none, None, None, None).is_err());
+    let floor = AppFloor::loaded("web", None, None);
+    assert!(
+        admit::<Source>(
+            &policy(false),
+            None,
+            Some(&floor),
+            &app,
+            &none,
+            None,
+            None,
+            None
+        )
+        .is_err()
+    );
     assert!(matches!(
         admit::<Source>(
             &policy(false),
+            None,
             None,
             &Scope::System,
             &none,
@@ -319,7 +340,13 @@ fn app_changes_must_keep_requirements_satisfied() {
                 component,
             })
             .collect::<Vec<_>>();
-        GenerationComponents::loaded("platform", number, Source::App("platform"), components)
+        GenerationComponents::loaded(
+            "platform",
+            number,
+            Source::App("platform"),
+            components,
+            unversioned(),
+        )
     }
     fn activate(
         guard: &mut (),
@@ -328,10 +355,12 @@ fn app_changes_must_keep_requirements_satisfied() {
     ) -> rugix_admission::AdmissionResult<rugix_admission::AppChangeDecision<'_, (), Source>> {
         admit_app_change(
             locked(guard),
+            &policy(false),
             "platform",
             AppChange::Activate(number),
             components,
-            None,
+            Some(&AppFloor::loaded("platform", None, None)),
+            AppChangeOverrides::default(),
         )
     }
     // A generation declaring a component that the system declares already is rejected.
@@ -343,10 +372,12 @@ fn app_changes_must_keep_requirements_satisfied() {
     let mut guard = ();
     let admitted = admit_app_change(
         locked(&mut guard),
+        &policy(false),
         "other",
         AppChange::Deactivate,
         None,
         None,
+        AppChangeOverrides::default(),
     )
     .unwrap()
     .unwrap();
@@ -356,11 +387,34 @@ fn app_changes_must_keep_requirements_satisfied() {
     let skip = AdmissionOverride::skip_compatibility_check();
     let (mut first, mut second) = ((), ());
     let skipped = Locked::<(), Source>::without_components(&mut first);
+    let overrides = AppChangeOverrides {
+        compatibility: Some(&skip),
+        version: None,
+    };
     assert!(
-        admit_app_change(skipped, "web", AppChange::Deactivate, None, Some(&skip))
-            .unwrap()
-            .is_ok()
+        admit_app_change(
+            skipped,
+            &policy(false),
+            "web",
+            AppChange::Deactivate,
+            None,
+            None,
+            overrides
+        )
+        .unwrap()
+        .is_ok()
     );
     let unchecked = Locked::<(), Source>::without_components(&mut second);
-    assert!(admit_app_change(unchecked, "web", AppChange::Deactivate, None, None).is_err());
+    assert!(
+        admit_app_change(
+            unchecked,
+            &policy(false),
+            "web",
+            AppChange::Deactivate,
+            None,
+            None,
+            AppChangeOverrides::default()
+        )
+        .is_err()
+    );
 }

@@ -144,13 +144,13 @@ fn inconsistent_bundles_are_rejected() {
         ("b.toml", "id = \"b\"\n[[claims]]\nid = \"display\"\n"),
     ];
     let outcome = bundle(&[Delivery::Slot], false, &conflicting)
-        .admit(&policy, Some(&installed), None, None)
+        .admit(&policy, Some(&installed), None, None, None)
         .unwrap();
     assert!(matches!(outcome, Err(Rejected::Incompatible(_))));
 
     let consistent = [("a.toml", "id = \"a\"\n")];
     let Ok((admitted, Admitted::Compatible(_))) = bundle(&[Delivery::Slot], false, &consistent)
-        .admit(&policy, Some(&installed), None, None)
+        .admit(&policy, Some(&installed), None, None, None)
         .unwrap()
     else {
         panic!("a consistent bundle was rejected");
@@ -160,7 +160,7 @@ fn inconsistent_bundles_are_rejected() {
     let invalid = [("../a.toml", "id = \"a\"\n")];
     assert!(
         bundle(&[Delivery::Slot], false, &invalid)
-            .admit(&policy, Some(&installed), None, None)
+            .admit(&policy, Some(&installed), None, None, None)
             .is_err()
     );
 }
@@ -188,7 +188,7 @@ fn header_versions_are_checked_on_admission() {
     };
     let downgrade = VersionOverride::allow_downgrade();
     let admit = |bundle: AuthenticBundle, skip: Option<&VersionOverride>| {
-        bundle.admit::<()>(&policy, None, None, skip)
+        bundle.admit::<()>(&policy, None, None, None, skip)
     };
 
     assert!(matches!(

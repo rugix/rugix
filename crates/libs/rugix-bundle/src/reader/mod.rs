@@ -45,7 +45,7 @@
 //!     BundleReader::start(source)?.authenticate(&TrustConfig::empty(), &overrides, &[])?;
 //! // Admit the bundle, which declares no components.
 //! let policy = AdmissionPolicy::from_device_configuration(false, BundlePolicy::new());
-//! let Ok((mut bundle, _)) = bundle.admit::<()>(&policy, None, None, None)? else {
+//! let Ok((mut bundle, _)) = bundle.admit::<()>(&policy, None, None, None, None)? else {
 //!     panic!("the bundle is incompatible");
 //! };
 //!
@@ -164,6 +164,7 @@ use reportify::whatever;
 use rugix_admission::AdmissionOverride;
 use rugix_admission::AdmissionPolicy;
 use rugix_admission::Admitted;
+use rugix_admission::AppFloor;
 use rugix_admission::ComponentSource;
 use rugix_admission::Installed;
 use rugix_admission::Rejected;
@@ -373,6 +374,7 @@ impl AuthenticReader {
         self,
         policy: &AdmissionPolicy,
         installed: Option<&Installed<S>>,
+        floor: Option<&AppFloor>,
         skip: Option<&AdmissionOverride>,
         version_skip: Option<&VersionOverride>,
     ) -> BundleResult<ReaderAdmission<S>> {
@@ -385,7 +387,7 @@ impl AuthenticReader {
             mid_payload,
         } = self;
         Ok(bundle
-            .admit(policy, installed, skip, version_skip)?
+            .admit(policy, installed, floor, skip, version_skip)?
             .map(|(bundle, admitted)| {
                 (
                     PayloadsReader {

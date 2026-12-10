@@ -2,13 +2,22 @@
 
 #![expect(clippy::disallowed_methods, reason = "tests choose overrides")]
 
+use rugix_admission::AdmissionOverride;
+use rugix_admission::AdmissionPolicy;
+use rugix_admission::AppChange;
+use rugix_admission::AppChangeOverrides;
+use rugix_admission::AppChangeRejected;
+use rugix_admission::AppFloor;
 use rugix_admission::BundlePolicy;
 use rugix_admission::BundleVersions;
+use rugix_admission::GenerationComponents;
+use rugix_admission::Locked;
 use rugix_admission::Minimum;
 use rugix_admission::MinimumSource;
 use rugix_admission::Scope;
 use rugix_admission::VersionOverride;
 use rugix_admission::VersionRejection;
+use rugix_admission::admit_app_change;
 use rugix_admission::check_versions;
 use rugix_admission::component_set::Version;
 
@@ -219,5 +228,127 @@ fn versions_are_compared_with_the_stricter_minimum() {
             None
         ),
         Ok(())
+    );
+}
+
+/// Verifies that activations are checked against the app's floor and the configured
+/// minimum, that activating the active generation again and deactivating are never
+/// refused for versions, that the override skips only the comparison, and that an
+/// activation needs the app's floor.
+#[test]
+fn app_changes_check_the_activated_generation() {
+    let policy = AdmissionPolicy::from_device_configuration(
+        false,
+        BundlePolicy::new().with_product("gateway"),
+    );
+    let generation = |number: u64, declared: &str, products: &[&str]| {
+        GenerationComponents::<()>::loaded(
+            "web",
+            number,
+            (),
+            Vec::new(),
+            parse(Some(declared), None, products, true).unwrap(),
+        )
+    };
+    let skip = AdmissionOverride::skip_compatibility_check();
+    let downgrade = VersionOverride::allow_downgrade();
+    let decide = |change: AppChange,
+                  target: Option<GenerationComponents<()>>,
+                  floor: Option<&AppFloor>,
+                  version: Option<&VersionOverride>| {
+        let mut guard = ();
+        admit_app_change(
+            Locked::<(), ()>::without_components(&mut guard),
+            &policy,
+            "web",
+            change,
+            target,
+            floor,
+            AppChangeOverrides {
+                compatibility: Some(&skip),
+                version,
+            },
+        )
+        .map(|decision| match decision {
+            Ok(_) => Ok(()),
+            Err(AppChangeRejected::Version(rejection)) => Err(rejection),
+            Err(AppChangeRejected::Incompatible(_)) => panic!("the check is skipped"),
+        })
+    };
+    let floor = AppFloor::loaded("web", Some(version("2.0")), Some(1));
+
+    assert_eq!(
+        decide(
+            AppChange::Activate(2),
+            Some(generation(2, "2.1", &[])),
+            Some(&floor),
+            None
+        )
+        .unwrap(),
+        Ok(())
+    );
+    assert!(matches!(
+        decide(
+            AppChange::Activate(3),
+            Some(generation(3, "1.9", &[])),
+            Some(&floor),
+            None
+        )
+        .unwrap(),
+        Err(rejection) if matches!(*rejection, VersionRejection::BelowMinimum { .. })
+    ));
+    assert_eq!(
+        decide(
+            AppChange::Activate(3),
+            Some(generation(3, "1.9", &[])),
+            Some(&floor),
+            Some(&downgrade)
+        )
+        .unwrap(),
+        Ok(())
+    );
+    assert!(matches!(
+        decide(
+            AppChange::Activate(3),
+            Some(generation(3, "2.1", &["panel"])),
+            Some(&floor),
+            Some(&downgrade)
+        )
+        .unwrap(),
+        Err(rejection) if matches!(*rejection, VersionRejection::ProductMismatch { .. })
+    ));
+    // The active generation runs already, so activating it again is not refused.
+    assert_eq!(
+        decide(
+            AppChange::Activate(1),
+            Some(generation(1, "1.0", &[])),
+            Some(&floor),
+            None
+        )
+        .unwrap(),
+        Ok(())
+    );
+    assert_eq!(
+        decide(AppChange::Deactivate, None, None, None).unwrap(),
+        Ok(())
+    );
+    assert!(
+        decide(
+            AppChange::Activate(2),
+            Some(generation(2, "2.1", &[])),
+            None,
+            None
+        )
+        .is_err()
+    );
+    let other = AppFloor::loaded("db", None, None);
+    assert!(
+        decide(
+            AppChange::Activate(2),
+            Some(generation(2, "2.1", &[])),
+            Some(&other),
+            None
+        )
+        .is_err()
     );
 }

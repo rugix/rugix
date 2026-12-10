@@ -179,7 +179,8 @@ impl Authority {
     }
 
     /// Authorize managing apps beyond installing them, skipping the compatibility check
-    /// of lifecycle changes if `skip_compatibility_check` is set.
+    /// of lifecycle changes if `skip_compatibility_check` is set, and allowing versions
+    /// below the minimum if `allow_downgrade` is set.
     #[expect(
         clippy::disallowed_methods,
         reason = "authorization converts the overrides it permits"
@@ -187,18 +188,20 @@ impl Authority {
     pub fn authorize_app_lifecycle(
         &self,
         skip_compatibility_check: bool,
+        allow_downgrade: bool,
     ) -> AuthorizationResult<AppLifecycle> {
         if let Some(policy) = &self.daemon {
             require_app_lifecycle(policy)?;
-            if skip_compatibility_check && !policy.dangerously_insecure {
+            if (skip_compatibility_check || allow_downgrade) && !policy.dangerously_insecure {
                 bail!(
-                    "daemon compatibility overrides are disabled; set `dangerously-insecure = true` in /etc/rugix/daemon.toml to enable them"
+                    "daemon compatibility and downgrade overrides are disabled; set `dangerously-insecure = true` in /etc/rugix/daemon.toml to enable them"
                 );
             }
         }
         Ok(AppLifecycle {
             admission_override: skip_compatibility_check
                 .then(AdmissionOverride::skip_compatibility_check),
+            version_override: allow_downgrade.then(VersionOverride::allow_downgrade),
         })
     }
 
@@ -463,18 +466,25 @@ impl ConfigurationChange<'_> {
     }
 }
 
-/// Permission to manage apps, with the compatibility override the request may use.
+/// Permission to manage apps, with the compatibility and downgrade overrides the request
+/// may use.
 ///
 /// Created only by [`Authority::authorize_app_lifecycle`].
 #[derive(Debug)]
 pub struct AppLifecycle {
     admission_override: Option<AdmissionOverride>,
+    version_override: Option<VersionOverride>,
 }
 
 impl AppLifecycle {
     /// Override of the compatibility check, if the request skips it.
     pub fn admission_override(&self) -> Option<&AdmissionOverride> {
         self.admission_override.as_ref()
+    }
+
+    /// Override that allows versions below the minimum, if the request may use it.
+    pub fn version_override(&self) -> Option<&VersionOverride> {
+        self.version_override.as_ref()
     }
 
     /// Permission to set the configuration of any app.

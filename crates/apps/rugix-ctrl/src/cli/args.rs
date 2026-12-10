@@ -431,6 +431,13 @@ pub enum AppsCommand {
         /// Skip component compatibility checks.
         #[clap(long)]
         skip_compatibility_check: bool,
+        /// Activate a generation below the app's minimum version (insecure, do not use in
+        /// production).
+        ///
+        /// Skips only the comparison with the minimum version. The product check still
+        /// applies, and the app's floor is never lowered.
+        #[clap(long)]
+        insecure_allow_downgrade: bool,
     },
     /// Deactivate the current generation of an app.
     Deactivate {
@@ -457,6 +464,13 @@ pub enum AppsCommand {
         /// Skip component compatibility checks.
         #[clap(long)]
         skip_compatibility_check: bool,
+        /// Activate a generation below the app's minimum version (insecure, do not use in
+        /// production).
+        ///
+        /// Skips only the comparison with the minimum version. The product check still
+        /// applies, and the app's floor is never lowered.
+        #[clap(long)]
+        insecure_allow_downgrade: bool,
     },
     /// Remove an app entirely.
     Remove {

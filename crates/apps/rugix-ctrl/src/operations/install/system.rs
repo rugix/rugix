@@ -82,8 +82,8 @@ pub(crate) fn install_payloads(
             let apps = crate::apps::open_manager().whatever("unable to open app manager")?;
             crate::components::load_installed(&apps)
         },
-        authorized.admission_override(),
-        authorized.version_override(),
+        None,
+        authorized,
         BundleKind::System,
         events,
     )?;
@@ -920,7 +920,9 @@ mod tests {
                 &policy,
                 || panic!("installed components were loaded"),
                 None,
-                None,
+                &crate::trust::root_operator_for_tests()
+                    .authorize_install(&rugix_authorization::InstallRequest::default())
+                    .unwrap(),
                 super::BundleKind::System,
                 &mut IgnoreEvents,
             );

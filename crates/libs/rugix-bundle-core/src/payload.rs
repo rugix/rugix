@@ -37,6 +37,7 @@ use byte_calc::ByteLen;
 use byte_calc::NumBytes;
 use reportify::ResultExt;
 use reportify::bail;
+use rugix_admission::BundleVersions;
 use rugix_admission::Scope;
 use si_crypto_hashes::HashAlgorithm;
 use si_crypto_hashes::HashDigest;
@@ -493,6 +494,7 @@ impl<T> VerifiedPayload<T> {
 pub struct VerifiedBundle {
     hash: HashDigest,
     scope: Scope,
+    versions: BundleVersions,
 }
 
 impl VerifiedBundle {
@@ -502,6 +504,7 @@ impl VerifiedBundle {
         bundle: BundleId,
         hash: HashDigest,
         scope: Scope,
+        versions: BundleVersions,
         count: usize,
         payloads: &[VerifiedPayload<Authentic>],
     ) -> BundleResult<Self> {
@@ -513,12 +516,21 @@ impl VerifiedBundle {
                 bail!("verified payload {index} belongs to another payload");
             }
         }
-        Ok(Self { hash, scope })
+        Ok(Self {
+            hash,
+            scope,
+            versions,
+        })
     }
 
     /// Hash of the bundle header.
     pub fn hash(&self) -> HashDigest {
         self.hash
+    }
+
+    /// Version, floor, and products that the bundle's authenticated header declares.
+    pub fn versions(&self) -> &BundleVersions {
+        &self.versions
     }
 
     /// What installing the bundle changed.

@@ -7,13 +7,12 @@ use std::io::Write;
 use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
-use rugix_admission::AdmissionOverride;
 use rugix_admission::AdmissionPolicy;
 use rugix_admission::Admitted;
+use rugix_admission::AppFloor;
 use rugix_admission::Installed;
 use rugix_admission::Rejected;
 use rugix_admission::Scope;
-use rugix_admission::VersionOverride;
 use rugix_admission::VersionRejection;
 use rugix_admission::check_versions;
 use rugix_authorization::AuthorizedInstall;
@@ -230,7 +229,7 @@ enum TargetInstallOutput {
     Apps,
     System {
         target: Box<SystemTarget>,
-        bundle: VerifiedBundle,
+        bundle: Box<VerifiedBundle>,
         /// The update lock, held until the boot selection is complete.
         _update_lock: nix::fcntl::Flock<fs::File>,
     },
@@ -367,7 +366,7 @@ fn install_bundle(
                 )?;
                 Ok(TargetInstallOutput::System {
                     target: Box::new(target),
-                    bundle,
+                    bundle: Box::new(bundle),
                     _update_lock: update_lock,
                 })
             }
@@ -594,19 +593,22 @@ fn with_verified_bundle<T>(
     )
 }
 
-/// Admit an authentic bundle for installation if the components after it are consistent
-/// with the `installed` ones, or if `skip` skips the check.
+/// Admit an authentic bundle for installation if its version and product are accepted,
+/// for an app bundle also given the app's `floor`, and if the components after it are
+/// consistent with the `installed` ones, with the overrides that `authorized` permits.
 ///
 /// The installed components are loaded only if the decision needs them.
 fn admit_bundle(
     reader: AuthenticReader,
     policy: &AdmissionPolicy,
     installed: impl FnOnce() -> CtrlResult<Installed<ComponentLocation>>,
-    skip: Option<&AdmissionOverride>,
-    version_skip: Option<&VersionOverride>,
+    floor: Option<&AppFloor>,
+    authorized: &AuthorizedInstall,
     kind: BundleKind,
     events: &mut dyn EventSink<BundleInstallEvent>,
 ) -> CtrlResult<AdmittedReader> {
+    let skip = authorized.admission_override();
+    let version_skip = authorized.version_override();
     let needs_installed = reader
         .bundle()
         .needs_installed(policy, skip)
@@ -625,12 +627,18 @@ fn admit_bundle(
             .versions()
             .whatever("unable to check the bundle's version")?;
         matches!(
-            check_versions(policy.bundles(), None, &scope, &versions, None),
+            check_versions(
+                policy.bundles(),
+                floor.and_then(AppFloor::floor),
+                &scope,
+                &versions,
+                None
+            ),
             Err(VersionRejection::BelowMinimum { .. })
         )
     };
     let admission = reader
-        .admit(policy, installed.as_ref(), skip, version_skip)
+        .admit(policy, installed.as_ref(), floor, skip, version_skip)
         .whatever("unable to check component compatibility")?;
     if skips_minimum && admission.is_ok() {
         warn!(scope = kind.scope(), "skipping version check");

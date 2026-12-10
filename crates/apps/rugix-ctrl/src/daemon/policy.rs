@@ -93,23 +93,31 @@ impl RequestPolicy {
                     .whatever("system reboot not permitted")?;
             }
             Request::ActivateApp(operation) => {
-                authorize_app_lifecycle(authority, operation.skip_compatibility_check)?;
+                authorize_app_lifecycle(
+                    authority,
+                    operation.skip_compatibility_check,
+                    operation.allow_downgrade,
+                )?;
             }
             Request::DeactivateApp(operation) => {
-                authorize_app_lifecycle(authority, operation.skip_compatibility_check)?;
+                authorize_app_lifecycle(authority, operation.skip_compatibility_check, false)?;
             }
             Request::RollbackApp(operation) => {
-                authorize_app_lifecycle(authority, operation.skip_compatibility_check)?;
+                authorize_app_lifecycle(
+                    authority,
+                    operation.skip_compatibility_check,
+                    operation.allow_downgrade,
+                )?;
             }
             Request::RemoveApp(operation) => {
-                authorize_app_lifecycle(authority, operation.skip_compatibility_check)?;
+                authorize_app_lifecycle(authority, operation.skip_compatibility_check, false)?;
             }
             Request::StartApp(_)
             | Request::StopApp(_)
             | Request::GarbageCollectApps(_)
             | Request::QueryAppConfiguration(_)
             | Request::QueryAppLogs(_)
-            | Request::SetAppConfiguration(_) => authorize_app_lifecycle(authority, false)?,
+            | Request::SetAppConfiguration(_) => authorize_app_lifecycle(authority, false, false)?,
             Request::QuerySystem(_)
             | Request::CheckComponents(_)
             | Request::ListApps(_)
@@ -123,9 +131,10 @@ impl RequestPolicy {
 fn authorize_app_lifecycle(
     authority: &Authority,
     skip_compatibility_check: bool,
+    allow_downgrade: bool,
 ) -> CtrlResult<()> {
     authority
-        .authorize_app_lifecycle(skip_compatibility_check)
+        .authorize_app_lifecycle(skip_compatibility_check, allow_downgrade)
         .whatever("app operation not permitted")?;
     Ok(())
 }
@@ -351,6 +360,7 @@ mod tests {
                 generation: Some(1),
                 configuration: None,
                 skip_compatibility_check: true,
+                allow_downgrade: false,
             })
         };
         let lifecycle = DaemonFeatureSettings {

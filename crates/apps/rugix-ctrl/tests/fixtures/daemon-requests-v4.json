@@ -161,7 +161,8 @@
       "configuration": {
         "port": 8080
       },
-      "skip_compatibility_check": true
+      "skip_compatibility_check": true,
+      "allow_downgrade": true
     }
   },
   {
@@ -187,7 +188,8 @@
     "operation": "rollback-app",
     "parameters": {
       "name": "example",
-      "skip_compatibility_check": false
+      "skip_compatibility_check": false,
+      "allow_downgrade": false
     }
   },
   {

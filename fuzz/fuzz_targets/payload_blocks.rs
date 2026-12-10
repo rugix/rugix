@@ -64,7 +64,7 @@ fuzz_target!(|data: &[u8]| {
         .authenticate(&TrustConfig::empty(), &overrides, &[])
         .expect("the bundle header is trusted by its hash");
     let (bundle, _) = bundle
-        .admit::<()>(&AdmissionPolicy::from_device_configuration(false, rugix_admission::BundlePolicy::new()), None, None, None)
+        .admit::<()>(&AdmissionPolicy::from_device_configuration(false, rugix_admission::BundlePolicy::new()), None, None, None, None)
         .expect("the bundle header is valid")
         .unwrap_or_else(|_| panic!("a bundle without components is admitted"));
     let Ok(mut verifier) = bundle.payload(0, payload_header) else {

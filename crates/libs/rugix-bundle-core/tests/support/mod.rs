@@ -190,7 +190,7 @@ pub fn admitted(bundle: rugix_bundle_core::AuthenticBundle) -> rugix_bundle_core
         rugix_admission::BundlePolicy::new(),
     );
     let (bundle, _) = bundle
-        .admit::<()>(&policy, None, None, None)
+        .admit::<()>(&policy, None, None, None, None)
         .unwrap()
         .unwrap_or_else(|_| panic!("the bundle is rejected"));
     bundle

@@ -11,6 +11,7 @@ disallowed-methods = [
     { path = "rugix_admission::AdmissionPolicy::from_device_configuration", reason = "the admission policy comes only from the device configuration, see `rugix-ctrl/src/trust.rs`" },
     { path = "rugix_admission::GenerationComponents::loaded", reason = "activations must be checked against everything a generation declares, see `rugix-ctrl/src/components/installed.rs`" },
     { path = "rugix_admission::Locked::loaded", reason = "app changes are decided against components loaded under the lock, see `rugix-ctrl/src/components/installed.rs`" },
+    { path = "rugix_admission::AppFloor::loaded", reason = "decisions on an app must consider its effective floor, see `rugix-ctrl/src/apps/manager/floors.rs`" },
     { path = "rugix_admission::Installed::loaded", reason = "admission must see every installed component, see `rugix-ctrl/src/components/installed.rs`" },
     { path = "rugix_admission::AdmissionOverride::skip_compatibility_check", reason = "skipping the compatibility check is an authorized decision, see `rugix-authorization`" },
     { path = "rugix_admission::VersionOverride::allow_downgrade", reason = "allowing a downgrade is an authorized decision, see `rugix-authorization`" },

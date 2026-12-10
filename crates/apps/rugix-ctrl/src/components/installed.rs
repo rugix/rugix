@@ -46,8 +46,11 @@ pub(crate) fn load_generation_components(
         .join(".rugix/components");
     let (root, components) =
         load_root_components(ComponentLocation::app(app.to_owned(), generation, root))?;
+    let versions = apps
+        .generation_versions(app, generation)
+        .whatever("unable to load the versions of the generation")?;
     Ok(GenerationComponents::loaded(
-        app, generation, root, components,
+        app, generation, root, components, versions,
     ))
 }
 

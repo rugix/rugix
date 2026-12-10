@@ -24,7 +24,10 @@ use crate::schema::apps::AppState;
 use crate::schema::apps::AppsConfig;
 use crate::schema::output::AppLogRecord;
 
+mod floors;
 mod gc;
+
+pub(crate) use floors::load_floor;
 mod generations;
 mod lifecycle;
 

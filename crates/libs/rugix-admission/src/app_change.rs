@@ -4,10 +4,18 @@ use reportify::bail;
 
 use crate::AdmissionResult;
 use crate::admission::AdmissionOverride;
+use crate::admission::AdmissionPolicy;
 use crate::admission::Installed;
+use crate::admission::Scope;
 use crate::inventory::ComponentSource;
 use crate::inventory::Entry;
 use crate::inventory::Inventory;
+use crate::versions::AppFloor;
+use crate::versions::BundleVersions;
+use crate::versions::VersionOverride;
+use crate::versions::VersionRejection;
+use crate::versions::app_floor;
+use crate::versions::check_versions;
 
 /// Change of the active generation of an app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,28 +26,37 @@ pub enum AppChange {
     Deactivate,
 }
 
-/// Components that a generation of an app declares, as the device's audited loader
-/// found them.
+/// Components and versions that a generation of an app declares, as the device's
+/// audited loader found them.
 #[derive(Debug)]
 pub struct GenerationComponents<S> {
     app: String,
     generation: u64,
     root: S,
     components: Vec<Entry<S>>,
+    versions: BundleVersions,
 }
 
 impl<S> GenerationComponents<S> {
-    /// Components that `generation` of `app` declares, loaded from `root`.
+    /// Components that `generation` of `app` declares, loaded from `root`, and the
+    /// versions recorded for it when it was installed.
     ///
     /// Rugix Ctrl creates this value only in its loader of installed components, which
     /// Clippy's `disallowed-methods` lint enforces, so that an activation is always
     /// checked against everything the generation declares.
-    pub fn loaded(app: &str, generation: u64, root: S, components: Vec<Entry<S>>) -> Self {
+    pub fn loaded(
+        app: &str,
+        generation: u64,
+        root: S,
+        components: Vec<Entry<S>>,
+        versions: BundleVersions,
+    ) -> Self {
         Self {
             app: app.to_owned(),
             generation,
             root,
             components,
+            versions,
         }
     }
 }
@@ -127,52 +144,97 @@ impl<G> AppChangeAdmitted<'_, G> {
     }
 }
 
-/// Admitted app change, or the inconsistent components after the change.
-pub type AppChangeDecision<'guard, G, S> = Result<AppChangeAdmitted<'guard, G>, Inventory<S>>;
+/// A rejected app change.
+#[derive(Debug)]
+pub enum AppChangeRejected<S> {
+    /// The activated generation's version or product is not accepted.
+    Version(Box<VersionRejection>),
+    /// The components after the change are inconsistent.
+    Incompatible(Inventory<S>),
+}
 
-/// Decide whether `change` of `app` may happen, with the lock and the installed
-/// components of `locked`.
+/// Admitted app change, or why it was rejected.
+pub type AppChangeDecision<'guard, G, S> =
+    Result<AppChangeAdmitted<'guard, G>, AppChangeRejected<S>>;
+
+/// Overrides of the checks of an app change.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AppChangeOverrides<'overrides> {
+    /// Skip the compatibility check.
+    pub compatibility: Option<&'overrides AdmissionOverride>,
+    /// Skip the comparison of the activated generation's version with the minimum.
+    pub version: Option<&'overrides VersionOverride>,
+}
+
+/// Decide whether `change` of `app` may happen under `policy`, with the lock and the
+/// installed components of `locked`.
 ///
-/// Activating a generation needs the components it declares, as `generation`, which must
-/// be those of the activated generation. The change is admitted if the components after
-/// it are consistent, or without a check if `skip` is given. Otherwise the inconsistent
-/// components after the change are returned.
+/// Activating a generation needs the components and versions it declares, as
+/// `generation`, which must be those of the activated generation, and the app's `floor`.
+/// Its product and version are checked first, see
+/// [`check_versions`](crate::check_versions), unless it is the generation that the app's
+/// state names as active. The change is then admitted if the components after it are
+/// consistent, or without that check if `overrides` skips it. Deactivating a generation
+/// is never refused for its version.
 pub fn admit_app_change<'guard, G, S: ComponentSource>(
     locked: Locked<'guard, G, S>,
+    policy: &AdmissionPolicy,
     app: &str,
     change: AppChange,
     generation: Option<GenerationComponents<S>>,
-    skip: Option<&AdmissionOverride>,
+    floor: Option<&AppFloor>,
+    overrides: AppChangeOverrides<'_>,
 ) -> AdmissionResult<AppChangeDecision<'guard, G, S>> {
+    let generation = match (change, generation) {
+        (AppChange::Activate(number), Some(generation)) => {
+            if generation.app != app || generation.generation != number {
+                bail!("the generation components belong to another generation");
+            }
+            let scope = Scope::App(app.to_owned());
+            let active = floor.and_then(AppFloor::active);
+            let floor = app_floor(&scope, floor)?;
+            // Activating the active generation again keeps the version that runs.
+            if active != Some(number)
+                && let Err(rejection) = check_versions(
+                    policy.bundles(),
+                    floor,
+                    &scope,
+                    &generation.versions,
+                    overrides.version,
+                )
+            {
+                return Ok(Err(AppChangeRejected::Version(Box::new(rejection))));
+            }
+            Some(generation)
+        }
+        (AppChange::Activate(_), None) => {
+            bail!("activating a generation needs the components it declares")
+        }
+        (AppChange::Deactivate, _) => None,
+    };
     let Locked { guard, installed } = locked;
     let admitted = AppChangeAdmitted {
         guard,
         app: app.to_owned(),
         change,
     };
-    if skip.is_some() {
+    if overrides.compatibility.is_some() {
         return Ok(Ok(admitted));
     }
     let Some(installed) = &installed else {
         bail!("the decision needs the installed components");
     };
-    let candidate = match (change, generation) {
-        (AppChange::Activate(number), Some(generation)) => {
-            if generation.app != app || generation.generation != number {
-                bail!("the generation components belong to another generation");
-            }
+    let candidate = match generation {
+        Some(generation) => {
             installed
                 .inventory()
                 .app_generation(app, generation.root, generation.components)
         }
-        (AppChange::Activate(_), None) => {
-            bail!("activating a generation needs the components it declares")
-        }
-        (AppChange::Deactivate, _) => installed.inventory().app_removal(app),
+        None => installed.inventory().app_removal(app),
     };
     Ok(if candidate.is_consistent() {
         Ok(admitted)
     } else {
-        Err(candidate)
+        Err(AppChangeRejected::Incompatible(candidate))
     })
 }
