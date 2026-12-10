@@ -149,6 +149,18 @@ bundles without a version are refused. System bundles must list the configured
 product, and app bundles that list products must include it.
 `--insecure-allow-downgrade` skips only the comparison with the minimum.
 
+The minimum of an app is the stricter of the configured one and the app's floor.
+An app bundle's floor is recorded once the activation of its generation commits,
+and activations and rollbacks are checked against it as well. The floor survives
+removing the app; a factory reset clears it.
+
+Accepted gap: an app's floor can be lost if its activation committed, its floor
+never durably reached the ledger file, for example because of a power loss or a
+write error, and the device then booted an older Rugix Ctrl, after a failed
+system trial or with `reboot --spare`, which rewrote the app's state without the
+floor. The configured minimum still applies. The older Rugix Ctrl enforces no
+minimums anyway.
+
 - System tests: `test_security_rollback.py` refuses incremental updates below the
   minimum, with a prerelease of the minimum, and without a version before their
   script runs, installs updates at or above it, and installs a refused version as
@@ -163,12 +175,27 @@ product, and app bundles that list products must include it.
   app's minimum, without a version, and for another product, leaving no
   generation behind, installs product-independent app bundles and app bundles
   for the product, and refuses product-independent app bundles once the device
-  requires products of apps.
+  requires products of apps. It records a floor only once an activation commits,
+  not for a generation that fails to activate, then refuses installing,
+  activating, and rolling back below it without changing the active generation,
+  lets root activate below it with `--insecure-allow-downgrade` without lowering
+  it, refuses a generation staged before the floor rose, keeps the floor after
+  `apps remove` until a factory reset, keeps a generation below a raised
+  configured minimum running and restores it after a failed update, and removes
+  generations below the floor with `apps gc`.
 - Unit tests: `crates/libs/rugix-admission/tests/versions.rs`, which checks every
-  scope against the product rules and the minimums, the version tests of
+  scope against the product rules and the minimums and activations against the
+  app's floor, the version tests of
   `crates/libs/rugix-bundle-core/tests/admission.rs` and of the header format,
   `bundle_policies_are_validated_on_load` in Rugix Ctrl, and Rugix Bundler's
-  `tests/versioning.rs`.
+  `tests/versioning.rs`. For floors, the app manager tests in Rugix Ctrl's
+  `src/apps/manager/tests.rs`: `floors_rise_with_committed_activations_and_survive_removal`,
+  `outgoing_floors_are_recorded_before_their_record_is_replaced`,
+  `floors_survive_state_records_of_older_releases`,
+  `failed_activations_do_not_raise_floors`,
+  `failed_link_publication_keeps_the_committed_activation`,
+  `recovery_restores_the_previous_generation_instead_of_a_refused_one`, and
+  `garbage_collection_removes_refused_generations`.
 
 ### Authorization
 

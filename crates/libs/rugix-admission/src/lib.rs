@@ -8,7 +8,10 @@
 //! app. If a minimum applies, bundles without a version are refused. If the device
 //! configures a product, system bundles must list it, and app bundles that list
 //! products must include it. [`check_versions`] decides this, and an explicit
-//! [`VersionOverride`] skips only the comparison with the minimum.
+//! [`VersionOverride`] skips only the comparison with the minimum. [`admit`] checks
+//! installations, and [`admit_app_change`] checks activations and rollbacks against the
+//! versions recorded for the activated generation, except when the generation is
+//! already active.
 //!
 //! Components describe the software on a device: the capabilities it provides, the
 //! resources it claims, and the capabilities it requires or conflicts with. An update is
@@ -37,6 +40,9 @@
 //!   under the app manager's activation lock where required, and the components of an app
 //!   generation to admission. Rugix Ctrl's `src/components/mod.rs` loads them from the
 //!   component directories and the active app generations.
+//! - [`AppFloor::loaded`] in Rugix Ctrl's `src/apps/manager/floors.rs`, which hands the
+//!   effective floor of an app to admission: the higher of the floor recorded on the
+//!   device and the floor that the record of its active generation carries.
 //!
 //! The workspace lints make the ban an error, and `scripts/check_trusted_calls.py`
 //! checks that no other code silences it.

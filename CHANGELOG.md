@@ -32,6 +32,25 @@
   versions, floors, or products, and refuses to load a `[bundle-policy]` with unknown
   or invalid settings.
 
+- App bundles can declare a version floor for their app. Once the activation of their
+  generation commits, Rugix Ctrl records the floor and refuses installing, activating,
+  and rolling back to versions of the app below it. The floor survives removing the
+  app, and a factory reset clears it. Rugix Ctrl records the version, floor, and
+  products of each generation from its authenticated bundle, checks them again on
+  activation, so that a generation installed with `--no-activate` before a floor rose
+  is refused, and continues an interrupted switch at boot only to an accepted
+  generation. Restoring the previous generation after a failed activation, starting
+  and stopping, and activating the active generation again are not checked, so a
+  generation below a minimum that a system update raised keeps running.
+  `rugix-ctrl apps activate` and `rugix-ctrl apps rollback` take
+  `--insecure-allow-downgrade`, which never lowers a floor. `rugix-ctrl apps gc`
+  removes generations below the minimum, and `rugix-ctrl apps info` shows the
+  versions of each generation.
+
+- An app activation now commits when its state is replaced. A failure to update the
+  `current` link of the app afterwards no longer rolls the activation back; the next
+  state change or recovery repairs the link.
+
 ### Block Indices
 
 - This is a breaking change: every payload needs a block encoding, so that devices

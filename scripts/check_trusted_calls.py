@@ -34,6 +34,7 @@ BANNED = (
     "rugix_admission::AdmissionOverride::skip_compatibility_check",
     "rugix_admission::VersionOverride::allow_downgrade",
     "rugix_admission::Installed::loaded",
+    "rugix_admission::AppFloor::loaded",
     "rugix_admission::GenerationComponents::loaded",
     "rugix_admission::Locked::loaded",
     "rugix_authorization::Authority::root_operator",
