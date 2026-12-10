@@ -201,7 +201,7 @@ fn test_verification_accepts_rotated_roots_in_either_order() {
             .map(|root| CmsVerifier::new(root).unwrap())
             .collect();
         assert_eq!(
-            CmsVerifier::verify_with_any_root(&signature, &verifiers)
+            CmsVerifier::verify_with_any_root(&signature, &verifiers, SystemTime::now())
                 .unwrap()
                 .content,
             b"root rotation"
@@ -215,7 +215,7 @@ fn test_openssl_id_data_without_signed_attributes() {
     let signature = pki.openssl_sign(b"no signed attributes", &["-noattr"]);
     let result = CmsVerifier::new(&pki.root_cert_pem)
         .unwrap()
-        .verify(&signature)
+        .verify(&signature, SystemTime::now())
         .unwrap();
     assert_eq!(result.content, b"no signed attributes");
 }
@@ -226,7 +226,7 @@ fn test_subject_key_identifier_signer_id() {
     let signature = pki.openssl_sign(b"subject key identifier", &["-keyid"]);
     let result = CmsVerifier::new(&pki.root_cert_pem)
         .unwrap()
-        .verify(&signature)
+        .verify(&signature, SystemTime::now())
         .unwrap();
     assert_eq!(result.content, b"subject key identifier");
 }
@@ -260,7 +260,10 @@ fn test_subject_key_identifier_matches_every_certificate_of_the_key() {
         &["-keyid", "-certfile", other_signer.to_str().unwrap()],
     );
     for root in [&pki.root_cert_pem, &pki.other_root_cert_pem] {
-        let result = CmsVerifier::new(root).unwrap().verify(&signature).unwrap();
+        let result = CmsVerifier::new(root)
+            .unwrap()
+            .verify(&signature, SystemTime::now())
+            .unwrap();
         assert_eq!(result.content, b"rotated signer");
     }
 }
@@ -282,7 +285,7 @@ fn test_later_signer_info_is_tried_after_an_invalid_one() {
 
     let result = CmsVerifier::new(&pki.root_cert_pem)
         .unwrap()
-        .verify(&content_info.to_der().unwrap())
+        .verify(&content_info.to_der().unwrap(), SystemTime::now())
         .unwrap();
     assert_eq!(result.content, b"multiple signer infos");
 }
@@ -297,18 +300,23 @@ fn test_sign_and_verify() {
     let signature = signer.sign(data).expect("failed to sign");
 
     let verifier = CmsVerifier::new(&pki.root_cert_pem).expect("failed to create verifier");
-    let result = verifier.verify(&signature).expect("failed to verify");
+    let result = verifier
+        .verify(&signature, SystemTime::now())
+        .expect("failed to verify");
     assert_eq!(result.content, data);
+    // The signer reads no clock, so only an explicit signing time is included.
+    assert!(result.signing_time.is_none());
 
-    let signing_time = result.signing_time.expect("signing time should be present");
-    let elapsed = SystemTime::now()
-        .duration_since(signing_time)
-        .expect("signing time should be in the past");
-    assert!(
-        elapsed < Duration::from_secs(60),
-        "signing time should be recent, got {:?} ago",
-        elapsed
-    );
+    let signing_time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+    let signature = CmsSignerBuilder::new(&pki.signer_cert_pem, &pki.signer_key_pem)
+        .unwrap()
+        .with_signing_time(signing_time)
+        .build()
+        .unwrap()
+        .sign(data)
+        .unwrap();
+    let result = verifier.verify(&signature, SystemTime::now()).unwrap();
+    assert_eq!(result.signing_time, Some(signing_time));
 }
 
 #[test]
@@ -322,7 +330,7 @@ fn test_verify_wrong_root() {
 
     let verifier = CmsVerifier::new(&pki.other_root_cert_pem)
         .expect("failed to create verifier with wrong root");
-    let result = verifier.verify(&signature);
+    let result = verifier.verify(&signature, SystemTime::now());
     assert!(result.is_err(), "verification should fail with wrong root");
 }
 
@@ -337,10 +345,10 @@ fn test_verify_content() {
 
     let verifier = CmsVerifier::new(&pki.root_cert_pem).expect("failed to create verifier");
     verifier
-        .verify_content(&signature, data)
+        .verify_content(&signature, data, SystemTime::now())
         .expect("verify_content should succeed");
 
-    let result = verifier.verify_content(&signature, b"wrong data");
+    let result = verifier.verify_content(&signature, b"wrong data", SystemTime::now());
     assert!(
         result.is_err(),
         "verify_content should fail with wrong data"
@@ -429,7 +437,7 @@ fn test_openssl_interop_sign_with_openssl() {
     let signature = std::fs::read(&sig_path).expect("failed to read signature");
     let verifier = CmsVerifier::new(&pki.root_cert_pem).expect("failed to create verifier");
     let result = verifier
-        .verify(&signature)
+        .verify(&signature, SystemTime::now())
         .expect("failed to verify OpenSSL signature");
     assert_eq!(result.content, data, "content should match");
 }
@@ -446,7 +454,9 @@ fn test_signer_builder() {
     let signature = signer.sign(data).expect("failed to sign");
 
     let verifier = CmsVerifier::new(&pki.root_cert_pem).expect("failed to create verifier");
-    let result = verifier.verify(&signature).expect("failed to verify");
+    let result = verifier
+        .verify(&signature, SystemTime::now())
+        .expect("failed to verify");
     assert_eq!(result.content, data);
 }
 
@@ -468,7 +478,9 @@ fn test_custom_signing_time() {
         let signature = signer.sign(data).expect("failed to sign");
 
         let verifier = CmsVerifier::new(&pki.root_cert_pem).expect("failed to create verifier");
-        let result = verifier.verify(&signature).expect("failed to verify");
+        let result = verifier
+            .verify(&signature, SystemTime::now())
+            .expect("failed to verify");
         assert_eq!(result.content, data);
 
         let signing_time = result.signing_time.expect("signing time should be present");
@@ -497,7 +509,7 @@ fn test_large_data() {
 
     let verifier = CmsVerifier::new(&pki.root_cert_pem).expect("failed to create verifier");
     let result = verifier
-        .verify(&signature)
+        .verify(&signature, SystemTime::now())
         .expect("failed to verify large data");
     assert_eq!(result.content, data);
 }
@@ -513,7 +525,7 @@ fn test_empty_data() {
 
     let verifier = CmsVerifier::new(&pki.root_cert_pem).expect("failed to create verifier");
     let result = verifier
-        .verify(&signature)
+        .verify(&signature, SystemTime::now())
         .expect("failed to verify empty data");
     assert_eq!(result.content, data.as_slice());
 }
@@ -697,7 +709,9 @@ fn test_certificate_chain_with_intermediate() {
     let signature = signer.sign(data).expect("failed to sign");
 
     let verifier = CmsVerifier::new(&pki.root_cert_pem).expect("failed to create verifier");
-    let result = verifier.verify(&signature).expect("failed to verify");
+    let result = verifier
+        .verify(&signature, SystemTime::now())
+        .expect("failed to verify");
     assert_eq!(result.content, data);
     assert_eq!(
         result.certificate_chain.len(),
@@ -888,7 +902,7 @@ fn test_rsa_pss_sign_and_verify() {
     let signature = signer.sign(data).expect("failed to sign with RSA-PSS");
     let verifier = CmsVerifier::new(&pki.root_cert_pem).expect("failed to create verifier");
     let result = verifier
-        .verify(&signature)
+        .verify(&signature, SystemTime::now())
         .expect("failed to verify RSA-PSS signature");
     assert_eq!(result.content, data);
 }
@@ -911,7 +925,9 @@ fn test_rsa_pss_sha384() {
 
     let signature = signer.sign(data).expect("failed to sign");
     let verifier = CmsVerifier::new(&pki.root_cert_pem).expect("failed to create verifier");
-    let result = verifier.verify(&signature).expect("failed to verify");
+    let result = verifier
+        .verify(&signature, SystemTime::now())
+        .expect("failed to verify");
     assert_eq!(result.content, data);
 }
 
@@ -933,7 +949,9 @@ fn test_rsa_pss_sha512() {
 
     let signature = signer.sign(data).expect("failed to sign");
     let verifier = CmsVerifier::new(&pki.root_cert_pem).expect("failed to create verifier");
-    let result = verifier.verify(&signature).expect("failed to verify");
+    let result = verifier
+        .verify(&signature, SystemTime::now())
+        .expect("failed to verify");
     assert_eq!(result.content, data);
 }
 
@@ -951,7 +969,9 @@ fn test_rsa_pss_default() {
 
     let signature = signer.sign(data).expect("failed to sign");
     let verifier = CmsVerifier::new(&pki.root_cert_pem).expect("failed to create verifier");
-    let result = verifier.verify(&signature).expect("failed to verify");
+    let result = verifier
+        .verify(&signature, SystemTime::now())
+        .expect("failed to verify");
     assert_eq!(result.content, data);
 }
 
@@ -972,7 +992,9 @@ fn test_rsa_pkcs1v15_opt_in() {
 
     let signature = signer.sign(data).expect("failed to sign");
     let verifier = CmsVerifier::new(&pki.root_cert_pem).expect("failed to create verifier");
-    let result = verifier.verify(&signature).expect("failed to verify");
+    let result = verifier
+        .verify(&signature, SystemTime::now())
+        .expect("failed to verify");
     assert_eq!(result.content, data);
 }
 
@@ -1081,7 +1103,7 @@ fn test_ed25519_sign_and_verify() {
     let signature = signer.sign(data).expect("failed to sign with Ed25519");
     let verifier = CmsVerifier::new(&pki.root_cert_pem).expect("failed to create verifier");
     let result = verifier
-        .verify(&signature)
+        .verify(&signature, SystemTime::now())
         .expect("failed to verify Ed25519 signature");
     assert_eq!(result.content, data);
 }
@@ -1426,7 +1448,7 @@ fn test_ed25519_large_data() {
 
     let verifier = CmsVerifier::new(&pki.root_cert_pem).expect("failed to create verifier");
     let result = verifier
-        .verify(&signature)
+        .verify(&signature, SystemTime::now())
         .expect("failed to verify large Ed25519 signature");
     assert_eq!(result.content, data);
 }
@@ -1444,9 +1466,9 @@ fn inspect_cms_does_not_verify_signatures_or_include_intermediate_subjects() {
         .unwrap();
     let mut signature = signer.sign(b"inspection content").unwrap();
     let verifier = CmsVerifier::new(&pki.root_cert_pem).unwrap();
-    verifier.verify(&signature).unwrap();
+    verifier.verify(&signature, SystemTime::now()).unwrap();
     *signature.last_mut().unwrap() ^= 1;
-    assert!(verifier.verify(&signature).is_err());
+    assert!(verifier.verify(&signature, SystemTime::now()).is_err());
     let inspection = rugix_pki::inspect_cms(&signature).unwrap();
     assert_eq!(
         inspection.content.as_deref(),
@@ -1480,7 +1502,7 @@ fn test_openssl_rsa_cms_encodings() {
                 if pss {
                     let absent_nulls = omit_pss_hash_nulls(&signature);
                     verifier
-                        .verify_content(&absent_nulls, b"OpenSSL RSA CMS")
+                        .verify_content(&absent_nulls, b"OpenSSL RSA CMS", SystemTime::now())
                         .unwrap();
                     assert_eq!(
                         verify_cms_with_certificate(&absent_nulls, &pki.signer_cert_pem).unwrap(),
@@ -1493,15 +1515,19 @@ fn test_openssl_rsa_cms_encodings() {
                     b"OpenSSL RSA CMS"
                 );
                 assert!(verify_cms_with_certificate(&signature, &pki.root_cert_pem).is_err());
-                let result = verifier.verify(&signature);
+                let result = verifier.verify(&signature, SystemTime::now());
                 assert!(
                     result.is_ok(),
                     "{hash} pss={pss} noattr={noattr}: {result:?}"
                 );
                 verifier
-                    .verify_content(&signature, b"OpenSSL RSA CMS")
+                    .verify_content(&signature, b"OpenSSL RSA CMS", SystemTime::now())
                     .unwrap();
-                assert!(verifier.verify_content(&signature, b"tampered").is_err());
+                assert!(
+                    verifier
+                        .verify_content(&signature, b"tampered", SystemTime::now())
+                        .is_err()
+                );
             }
         }
     }
@@ -1563,7 +1589,10 @@ fn test_openssl_rsa_cms_rejections() {
                 sd.signer_infos.0 = [si].try_into().unwrap();
                 ci.content = Any::encode_from(&sd).unwrap();
                 let modified = ci.to_der().unwrap();
-                assert!(verifier.verify(&modified).is_err(), "mutation={mutation}");
+                assert!(
+                    verifier.verify(&modified, SystemTime::now()).is_err(),
+                    "mutation={mutation}"
+                );
                 assert!(
                     verify_cms_with_certificate(&modified, &pki.signer_cert_pem).is_err(),
                     "mutation={mutation}"
@@ -1593,7 +1622,7 @@ fn test_openssl_rsa_pss_unsupported_parameters() {
         let mut args = vec!["-keyopt", "rsa_padding_mode:pss"];
         args.extend(options);
         let signature = pki.openssl_sign(b"unsupported PSS", &args);
-        assert!(verifier.verify(&signature).is_err());
+        assert!(verifier.verify(&signature, SystemTime::now()).is_err());
         assert!(verify_cms_with_certificate(&signature, &pki.signer_cert_pem).is_err());
     }
 }

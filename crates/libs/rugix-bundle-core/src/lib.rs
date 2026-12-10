@@ -38,7 +38,9 @@
 //! production callers document why each exception is allowed:
 //!
 //! - [`TrustConfig::from_device_configuration`] in Rugix Ctrl's `src/trust.rs`, which
-//!   loads the trust configuration from `/etc/rugix/ctrl.toml`.
+//!   loads the trust configuration from `/etc/rugix/ctrl.toml` and reads the clock for
+//!   the time at which signer certificates must be valid. This crate does not read the
+//!   clock itself.
 //! - [`Overrides::trust_header_hash`], [`Overrides::replace_roots`], and
 //!   [`Overrides::skip_verification`] in Rugix Ctrl's
 //!   `src/operations/install/overrides.rs`, which converts the verification options of
@@ -63,6 +65,7 @@ pub use self::bundle::Authentication;
 pub use self::bundle::InspectedBundle;
 pub use self::bundle::OpenedBundle;
 pub use self::bundle::ParsedBundle;
+pub use self::bundle::Scope;
 pub use self::payload::Authentic;
 pub use self::payload::DeltaOutputVerifier;
 pub use self::payload::Inspected;

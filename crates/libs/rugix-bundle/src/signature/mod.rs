@@ -154,7 +154,7 @@ mod tests {
             .unwrap()
             .inspect()
             .bundle()
-            .check_signatures(policies)
+            .check_signatures(policies, std::time::SystemTime::now())
     }
 
     /// Verifies that a signature is recognized as signing only its own bundle, that it is

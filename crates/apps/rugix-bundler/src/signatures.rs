@@ -66,7 +66,8 @@ pub(crate) fn run(cmd: SignaturesCmd) -> BundleResult<()> {
             let cert_pem = std::fs::read(&cert).whatever("unable to read signer certificate")?;
             let key_pem = std::fs::read(&key).whatever("unable to read private key")?;
             let mut builder = rugix_pki::CmsSignerBuilder::new(&cert_pem, &key_pem)
-                .whatever("unable to create CMS signer")?;
+                .whatever("unable to create CMS signer")?
+                .with_signing_time(std::time::SystemTime::now());
             for cert in certs {
                 let cert_pem =
                     std::fs::read(&cert).whatever("unable to read intermediate certificate")?;
@@ -95,7 +96,10 @@ pub(crate) fn run(cmd: SignaturesCmd) -> BundleResult<()> {
                 File::open(&bundle).whatever("unable to open bundle")?,
             )?;
             let reader = BundleReader::start(source)?.inspect();
-            match reader.bundle().check_signatures(&policies) {
+            match reader
+                .bundle()
+                .check_signatures(&policies, std::time::SystemTime::now())
+            {
                 SignatureCheck::Verified { policy, signatures } => {
                     println!("Policy {policy} is satisfied by signatures {signatures:?}.");
                 }

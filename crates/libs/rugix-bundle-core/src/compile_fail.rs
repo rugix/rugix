@@ -34,7 +34,7 @@
 //! ```compile_fail,E0451
 //! use rugix_bundle_core::TrustConfig;
 //! fn forge() -> TrustConfig {
-//!     TrustConfig { signatures: todo!(), keys: Vec::new() }
+//!     TrustConfig { signatures: todo!(), keys: Vec::new(), verification_time: None }
 //! }
 //! ```
 //!

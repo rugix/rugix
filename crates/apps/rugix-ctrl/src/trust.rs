@@ -8,6 +8,7 @@
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
+use crate::components::admission::AdmissionPolicy;
 use reportify::ResultExt;
 use rugix_bundle::encryption::PreSharedKey;
 use rugix_bundle::encryption::load_pre_shared_key;
@@ -43,6 +44,17 @@ impl DeviceConfiguration {
     /// The configuration.
     pub(crate) fn config(&self) -> &Config {
         &self.config
+    }
+
+    /// Admission policy that the configuration declares.
+    pub(crate) fn admission_policy(&self) -> AdmissionPolicy {
+        AdmissionPolicy::from_device_configuration(
+            self.config
+                .compatibility
+                .as_ref()
+                .and_then(|compatibility| compatibility.require_bundle_components)
+                .unwrap_or(false),
+        )
     }
 
     /// Load the trust anchors that the configuration declares.
@@ -85,9 +97,12 @@ pub(crate) fn open_pinned_for_tests(
 fn trust_from_config(config: &Config) -> CtrlResult<TrustConfig> {
     let signatures = load_device_signatures(config.signatures.as_ref())
         .whatever("unable to load signature settings")?;
+    // The only clock read of bundle authentication: signer certificates must be valid
+    // now.
     Ok(TrustConfig::from_device_configuration(
         signatures,
         configured_keys(config),
+        std::time::SystemTime::now(),
     ))
 }
 

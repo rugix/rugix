@@ -120,6 +120,20 @@ hash.
   `preflight_rejects_delta_execute_payloads` in Rugix Ctrl.
 - Fuzz targets: `payload_blocks` and `bundle_reader`.
 
+### Admission
+
+Rugix Ctrl installs an update only if the installed components stay consistent,
+unless root explicitly skips the check. Version constraints between components
+refuse downgrades.
+
+- System tests: `test_security_admission.py` refuses an incompatible update and
+  a downgrade before they take effect, and installs them as root with
+  `--skip-compatibility-check`. `test_security_admission_apps.py` refuses an
+  app bundle that requires missing hardware and leaves the app uninstalled.
+- Unit tests cover scope derivation in `crates/libs/rugix-bundle-core/tests/scope.rs`
+  and component checks in Rugix Ctrl's `components` module. The installer tests
+  verify that undeclared system updates can be decided without loading components.
+
 ### Trust Boundary
 
 Clippy checks calls that widen device trust. Audited call sites document their

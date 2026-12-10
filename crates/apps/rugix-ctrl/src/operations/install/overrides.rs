@@ -5,6 +5,7 @@
 //! This is the only place that creates bundle verification overrides, so it is part of
 //! Rugix's audited critical path.
 
+use crate::components::admission::AdmissionOverride;
 use rugix_bundle_core::Overrides;
 
 use super::BundleInstallOptions;
@@ -26,4 +27,15 @@ pub(crate) fn verification_overrides(options: &BundleInstallOptions) -> Override
         overrides = overrides.skip_verification();
     }
     overrides
+}
+
+/// Override that skips the compatibility check, if the options request it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "converts the options of root or of an admitted daemon request"
+)]
+pub(crate) fn admission_override(options: &BundleInstallOptions) -> Option<AdmissionOverride> {
+    options
+        .skip_compatibility_check
+        .then(AdmissionOverride::skip_compatibility_check)
 }
