@@ -26,7 +26,7 @@
 //! header. It calls [`AuthenticBundle::finish`] to check one verified payload per index
 //! entry, in order, before preparing a boot group or marking an app generation complete.
 //!
-//! - [`format`] defines the bundle format, encoder, and stream framing.
+//! - [`mod@format`] defines the bundle format, encoder, and stream framing.
 //! - [`signatures`] defines signature policies and checks signatures against them.
 //! - [`encryption`] defines the encryption scheme, its keys, and key envelopes.
 //! - [`compression`] defines the block compression format.
