@@ -1,7 +1,8 @@
 //! Code outside this crate cannot create the values that grant trust.
 //!
 //! Each example below must fail to compile. The first example shows that the same
-//! imports compile, so that the failures come from the forgery they attempt.
+//! imports compile, so that the failures come from the forgery they attempt. Struct
+//! literals name every field, so that compilers report the private fields as E0451.
 //!
 //! ```
 //! use rugix_bundle_core::{AuthenticBundle, Overrides, ParsedBundle, TrustConfig};
@@ -14,8 +15,8 @@
 //!
 //! ```compile_fail,E0451
 //! use rugix_bundle_core::{AuthenticBundle, Authentication, InspectedBundle};
-//! fn forge(inspected: InspectedBundle) -> AuthenticBundle {
-//!     AuthenticBundle { opened: inspected.opened, authentication: Authentication::Skipped }
+//! fn forge(_inspected: InspectedBundle) -> AuthenticBundle {
+//!     AuthenticBundle { opened: todo!(), authentication: Authentication::Skipped }
 //! }
 //! ```
 //!
@@ -34,7 +35,7 @@
 //! use rugix_admission::Scope;
 //! use rugix_bundle_core::{AdmittedBundle, AuthenticBundle};
 //! fn forge(bundle: AuthenticBundle) -> AdmittedBundle {
-//!     AdmittedBundle { bundle, scope: Scope::System }
+//!     AdmittedBundle { bundle, scope: Scope::System, versions: todo!() }
 //! }
 //! ```
 //!
@@ -53,7 +54,7 @@
 //! ```compile_fail,E0451
 //! use rugix_bundle_core::TrustConfig;
 //! fn forge() -> TrustConfig {
-//!     TrustConfig { signatures: todo!(), keys: Vec::new() }
+//!     TrustConfig { signatures: todo!(), keys: Vec::new(), verification_time: None }
 //! }
 //! ```
 //!
@@ -82,7 +83,13 @@
 //! use std::marker::PhantomData;
 //! use rugix_bundle_core::{Authentic, VerifiedPayload};
 //! fn forge(hash: si_crypto_hashes::HashDigest) -> VerifiedPayload<Authentic> {
-//!     VerifiedPayload { trust: PhantomData, index: 0, hash, size: byte_calc::NumBytes::ZERO }
+//!     VerifiedPayload {
+//!         trust: PhantomData,
+//!         bundle: todo!(),
+//!         index: 0,
+//!         hash,
+//!         size: byte_calc::NumBytes::ZERO,
+//!     }
 //! }
 //! ```
 //!
@@ -147,6 +154,6 @@
 //! ```compile_fail,E0451
 //! use rugix_bundle_core::VerifiedBundle;
 //! fn forge(hash: si_crypto_hashes::HashDigest) -> VerifiedBundle {
-//!     VerifiedBundle { hash }
+//!     VerifiedBundle { hash, scope: todo!(), versions: todo!() }
 //! }
 //! ```
