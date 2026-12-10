@@ -16,5 +16,7 @@ error: `confined::other` uses `confined::source::open`, which `trusted-calls.tom
 LL |         crate::source::open()
    |         ^^^^^^^^^^^^^^^^^^^
 
-error: aborting due to 3 previous errors
+error: `trusted-calls.toml` allows confined items in `confined::absent`, which is not a module
+
+error: aborting due to 4 previous errors
 

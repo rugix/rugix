@@ -70,7 +70,11 @@ shell = "nix develop \"{{config_root}}\" --command bash -euo pipefail -c"
 description = "Check every use of a restricted function against `trusted-calls.toml` with the `trusted_calls` lint."
 depends = ["setup:nightly"]
 run = '''
-export TRUSTED_CALLS_REPORT_DIR="$PWD/target/trusted-calls"
+# A new run identifier makes the lint check every crate again, so that the aggregator
+# counts only reports of this check.
+export TRUSTED_CALLS_RUN="$(date +%s%N)-$$"
+export TRUSTED_CALLS_REPORT_DIR="$PWD/target/trusted-calls/$TRUSTED_CALLS_RUN"
+rm -rf "$PWD/target/trusted-calls"
 cargo dylint --lib trusted_calls --fail-on-no-libraries --workspace -- --lib --bins --all-features
 cd lints/trusted-calls
 cargo run --quiet --bin trusted-calls-report -- ../.. "$TRUSTED_CALLS_REPORT_DIR"

@@ -73,6 +73,14 @@ pub fn qualified() -> Thing {
 
 static POINTER: fn() -> u32 = grant;
 
+/// Only imports the function, which is reported, as is the re-export below.
+mod imported {
+    #[allow(unused_imports)]
+    use super::grant;
+}
+
+pub use grant as reexported;
+
 fn main() {
     let _ = (POINTER, renamed::call());
 }

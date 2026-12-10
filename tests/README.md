@@ -252,8 +252,9 @@ forbid `unsafe` code and do not read the clock and that only
 
 - Lint tests: the UI fixtures in `lints/trusted-calls/ui` and
   `lints/trusted-calls/examples` cover each form of use, such as calls,
-  function pointers, renamed imports, and macro expansions, and each failure,
-  such as unapproved uses, changed hashes, and unknown or missing entries.
+  function pointers, imports, and macro expansions, and each failure, such as
+  unapproved uses, changed hashes, and unknown or missing entries. Unit tests
+  check that reports of earlier checks do not count.
 - Unit tests: compile-fail doc tests in the core crates check that their proofs
   and the overrides of `rugix-authorization` cannot be created by hand.
 

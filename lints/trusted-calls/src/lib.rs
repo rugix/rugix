@@ -8,30 +8,36 @@
 //! - Every use of a restricted function, as a call, a function value, a method call, or
 //!   through a renamed import or a macro expansion, is inside an approved caller: the
 //!   function that encloses the use, with closures counting as their parent. Uses in
-//!   `const` and `static` initializers are never approved.
+//!   `const` and `static` initializers are never approved. No `use` item, including a
+//!   re-export, may import a restricted function; callers name it by its path.
 //! - Every approved caller in the crate exists, uses the function, and matches its hash.
-//!   The hash covers the caller's visibility, its signature, its body after macro
-//!   expansion as the compiler prints it, and the definition path of every path and
-//!   method that the body resolves, in order. Edits, including a changed macro or a
-//!   rebound import, therefore change the hash; formatting and comments do not.
+//!   The hash covers the caller's visibility, its signature, its source tokens, the
+//!   function after macro expansion as the compiler prints it, and the definition path of
+//!   every path and method that it resolves, in order. The printed expansion omits
+//!   literals that macros create rather than the source, such as the lines that `line!()`
+//!   and logging macros embed. Edits, including a changed macro of the crate or a rebound
+//!   import, therefore change the hash; formatting, comments, and the position of the
+//!   caller in its file do not.
 //! - An approved caller of a restricted function from another crate is itself restricted
 //!   and a trivial wrapper: its body is exactly one call of the function with its
 //!   parameters in order, without macros. The policy then pins the wrappers' callers,
 //!   which compute the arguments.
 //! - Every function that the crate marks with `trusted_calls::restricted` has a policy
 //!   entry, and every policy entry for the crate names a marked function.
-//! - Confined items are used only in the modules that the policy allows.
+//! - Confined items are used only in the modules that the policy allows, and those
+//!   modules exist.
 //! - If the crate can reach a restricted function, its sources use only the `cfg`
-//!   predicates that the policy allows, in the files it allows them in, so that no
-//!   configuration that ships differs from the one that the lint checked. The check reads
-//!   the crate's own source files; it assumes that macros from other crates emit no `cfg`
-//!   predicates around the code that they receive.
+//!   predicates that the policy allows, so that no configuration that ships differs from
+//!   the one that the lint checked. The check reads the crate's own source files; it
+//!   assumes that macros from other crates emit no `cfg` predicates around the code that
+//!   they receive.
 //! - Core crates forbid `unsafe` code, and every crate of a workspace uses the workspace
 //!   lints.
 //!
 //! If `TRUSTED_CALLS_REPORT_DIR` is set, each run writes the policy entries that it
-//! resolved to that directory. The `trusted-calls-report` binary then checks that the
-//! runs together resolved every entry of the policy.
+//! resolved to that directory, tagged with `TRUSTED_CALLS_RUN`, which identifies the
+//! check of the workspace. The `trusted-calls-report` binary then checks that the runs of
+//! this check linted every target and together resolved every entry of the policy.
 
 #![feature(rustc_private)]
 
@@ -46,6 +52,7 @@ pub mod policy;
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
+use std::collections::HashSet;
 use std::path::Path;
 
 use rustc_hir::Expr;
@@ -108,7 +115,7 @@ pub fn register_lints(sess: &rustc_session::Session, lint_store: &mut rustc_lint
             .lock()
             .insert(Symbol::intern(&path.to_string_lossy()));
     }
-    for var in [policy::POLICY_ENV, policy::REPORT_DIR_ENV] {
+    for var in [policy::POLICY_ENV, policy::REPORT_DIR_ENV, policy::RUN_ENV] {
         let value = std::env::var(var).ok().map(|value| Symbol::intern(&value));
         sess.env_depinfo.lock().insert((Symbol::intern(var), value));
     }
@@ -220,6 +227,16 @@ impl<'tcx> LateLintPass<'tcx> for TrustedCalls {
         };
         if let Res::Def(_, def_id) = path.res {
             let item = def_path(cx.tcx, def_id);
+            if state.approved.contains_key(&item) && is_use_item(cx.tcx, hir_id) {
+                error(
+                    cx.tcx,
+                    path.span,
+                    format!(
+                        "`use` imports the restricted function `{item}`; name it by its path \
+                         in its approved callers instead"
+                    ),
+                );
+            }
             check_confined(cx.tcx, state, &item, hir_id, path.span);
         }
     }
@@ -239,6 +256,17 @@ impl<'tcx> LateLintPass<'tcx> for TrustedCalls {
         check_cfgs(tcx, state, &krate);
         write_report(tcx, state, &krate);
     }
+}
+
+/// Whether `hir_id` is a `use` item.
+fn is_use_item(tcx: TyCtxt<'_>, hir_id: HirId) -> bool {
+    matches!(
+        tcx.hir_node(hir_id),
+        rustc_hir::Node::Item(rustc_hir::Item {
+            kind: rustc_hir::ItemKind::Use(..),
+            ..
+        })
+    )
 }
 
 /// Emit a hard error, which lint attributes cannot suppress.
@@ -458,36 +486,202 @@ pub fn caller_hash(tcx: TyCtxt<'_>, def_id: LocalDefId) -> String {
             tcx.fn_sig(def_id).skip_binder()
         ))
     );
+    let source = source_tokens(tcx, def_id);
     let body = tcx.hir_body_owned_by(def_id);
-    let printed = rustc_hir_pretty::id_to_string(&tcx, body.value.hir_id);
     let mut collector = PathCollector {
         tcx,
         typeck: tcx.typeck(def_id),
         paths: Vec::new(),
+        synthesized_literals: HashSet::new(),
     };
     for param in body.params {
         collector.visit_pat(param.pat);
     }
     collector.visit_expr(body.value);
+    let expanded = print_expanded(tcx, def_id, &collector.synthesized_literals);
     let input = format!(
-        "{visibility}\n{signature}\n{printed}\n{}",
+        "{visibility}\n{signature}\n{source}\n{expanded}\n{}",
         collector.paths.join("\n")
     );
     policy::sha256_hex(input.as_bytes())
 }
 
-/// Collects the definition paths that a body resolves, in order.
+/// The tokens of the source of `def_id`, without whitespace and comments.
+fn source_tokens(tcx: TyCtxt<'_>, def_id: LocalDefId) -> String {
+    let span = tcx
+        .hir_span_with_body(tcx.local_def_id_to_hir_id(def_id))
+        .source_callsite();
+    let source = tcx
+        .sess
+        .source_map()
+        .span_to_snippet(span)
+        .unwrap_or_default();
+    let mut tokens = Vec::new();
+    let mut offset = 0usize;
+    for token in rustc_lexer::tokenize(&source, rustc_lexer::FrontmatterAllowed::No) {
+        let len = token.len as usize;
+        match token.kind {
+            rustc_lexer::TokenKind::Whitespace
+            | rustc_lexer::TokenKind::LineComment { .. }
+            | rustc_lexer::TokenKind::BlockComment { .. } => {}
+            _ => tokens.push(&source[offset..offset + len]),
+        }
+        offset += len;
+    }
+    tokens.join(" ")
+}
+
+/// Brackets the literals that the printed code omits.
+const OMITTED_START: &str = "\u{0}";
+const OMITTED_END: &str = "\u{1}";
+
+/// Print the function `def_id` as the compiler sees it after macro expansion, without
+/// attributes and without `omitted` literals.
+fn print_expanded(tcx: TyCtxt<'_>, def_id: LocalDefId, omitted: &HashSet<HirId>) -> String {
+    let item_ids = [rustc_hir::ItemId {
+        owner_id: rustc_hir::OwnerId { def_id },
+    }];
+    let module = rustc_hir::Mod {
+        spans: rustc_hir::ModSpans {
+            inner_span: rustc_span::DUMMY_SP,
+            inject_use_span: rustc_span::DUMMY_SP,
+        },
+        item_ids: &item_ids,
+    };
+    let printed = rustc_hir_pretty::print_crate(
+        tcx.sess.source_map(),
+        &module,
+        FileName::Custom(String::new()),
+        String::new(),
+        &|_| &[],
+        &OmittingAnn { tcx, omitted },
+    );
+    let mut result = String::with_capacity(printed.len());
+    let mut rest = printed.as_str();
+    while let Some(start) = rest.find(OMITTED_START) {
+        result.push_str(&rest[..start]);
+        result.push_str("<omitted>");
+        rest = &rest[start..];
+        rest = rest
+            .find(OMITTED_END)
+            .map_or("", |end| &rest[end + OMITTED_END.len()..]);
+    }
+    result.push_str(rest);
+    result
+}
+
+/// Prints items through the compiler and brackets the omitted literals.
+struct OmittingAnn<'a, 'tcx> {
+    tcx: TyCtxt<'tcx>,
+    omitted: &'a HashSet<HirId>,
+}
+
+impl rustc_hir_pretty::PpAnn for OmittingAnn<'_, '_> {
+    fn nested(&self, state: &mut rustc_hir_pretty::State<'_>, nested: rustc_hir_pretty::Nested) {
+        use rustc_hir_pretty::Nested;
+        // The module lists the function as an item; associated functions print as such.
+        let nested = match nested {
+            Nested::Item(id) => match self.tcx.hir_node_by_def_id(id.owner_id.def_id) {
+                rustc_hir::Node::ImplItem(_) => Nested::ImplItem(rustc_hir::ImplItemId {
+                    owner_id: id.owner_id,
+                }),
+                rustc_hir::Node::TraitItem(_) => Nested::TraitItem(rustc_hir::TraitItemId {
+                    owner_id: id.owner_id,
+                }),
+                _ => Nested::Item(id),
+            },
+            nested => nested,
+        };
+        let cx: &dyn rustc_hir::intravisit::HirTyCtxt<'_> = &self.tcx;
+        rustc_hir_pretty::PpAnn::nested(&cx, state, nested);
+    }
+
+    fn pre(&self, state: &mut rustc_hir_pretty::State<'_>, node: rustc_hir_pretty::AnnNode<'_>) {
+        if let rustc_hir_pretty::AnnNode::Expr(expr) = node
+            && self.omitted.contains(&expr.hir_id)
+        {
+            state.word(OMITTED_START);
+        }
+    }
+
+    fn post(&self, state: &mut rustc_hir_pretty::State<'_>, node: rustc_hir_pretty::AnnNode<'_>) {
+        if let rustc_hir_pretty::AnnNode::Expr(expr) = node
+            && self.omitted.contains(&expr.hir_id)
+        {
+            state.word(OMITTED_END);
+        }
+    }
+}
+
+/// Whether a literal at `span` was created by a macro rather than written in the source.
+///
+/// Such literals may embed the location of a macro call, as `line!()` and `tracing`'s
+/// macros do, which would tie the hash to the position of the caller in its file. The
+/// hash covers the tokens that the caller passes to these macros through its source, and
+/// the code of dependencies is fixed by `Cargo.lock`. Literals written in a macro of the
+/// crate itself remain, so that changing them changes the hash.
+fn is_synthesized(tcx: TyCtxt<'_>, span: Span) -> bool {
+    if span.ctxt().is_root() {
+        // Built-in macros such as `line!()` give their literal the span of the call.
+        let snippet = tcx
+            .sess
+            .source_map()
+            .span_to_snippet(span)
+            .unwrap_or_default();
+        let mut tokens = rustc_lexer::tokenize(&snippet, rustc_lexer::FrontmatterAllowed::No)
+            .filter(|token| token.kind != rustc_lexer::TokenKind::Whitespace);
+        let is_literal = matches!(
+            (tokens.next().map(|token| token.kind), tokens.next()),
+            (
+                Some(rustc_lexer::TokenKind::Literal { .. } | rustc_lexer::TokenKind::Ident),
+                None
+            )
+        );
+        return !is_literal;
+    }
+    from_dependency_macro(tcx, span)
+}
+
+/// Whether `span` comes from a macro of a dependency, other than the standard library.
+fn from_dependency_macro(tcx: TyCtxt<'_>, span: Span) -> bool {
+    let mut ctxt = span.ctxt();
+    while !ctxt.is_root() {
+        let expansion = ctxt.outer_expn_data();
+        if let Some(def_id) = expansion.macro_def_id
+            && !def_id.is_local()
+            && !matches!(
+                tcx.crate_name(def_id.krate).as_str(),
+                "core" | "alloc" | "std" | "proc_macro"
+            )
+        {
+            return true;
+        }
+        ctxt = expansion.call_site.ctxt();
+    }
+    false
+}
+
+/// Collects the definition paths that a body and its nested items resolve, in order, and
+/// the literals that macros create, see [`is_synthesized`].
 struct PathCollector<'tcx> {
     tcx: TyCtxt<'tcx>,
     typeck: &'tcx TypeckResults<'tcx>,
     paths: Vec<String>,
+    synthesized_literals: HashSet<HirId>,
 }
 
 impl<'tcx> Visitor<'tcx> for PathCollector<'tcx> {
-    type NestedFilter = rustc_middle::hir::nested_filter::OnlyBodies;
+    type NestedFilter = rustc_middle::hir::nested_filter::All;
 
     fn maybe_tcx(&mut self) -> TyCtxt<'tcx> {
         self.tcx
+    }
+
+    fn visit_nested_body(&mut self, id: rustc_hir::BodyId) {
+        let outer = self.typeck;
+        self.typeck = self.tcx.typeck_body(id);
+        self.visit_body(self.tcx.hir_body(id));
+        self.typeck = outer;
     }
 
     fn visit_expr(&mut self, expr: &'tcx Expr<'tcx>) {
@@ -501,6 +695,9 @@ impl<'tcx> Visitor<'tcx> for PathCollector<'tcx> {
                 if let Some(def_id) = self.typeck.type_dependent_def_id(expr.hir_id) {
                     self.paths.push(def_path(self.tcx, def_id));
                 }
+            }
+            ExprKind::Lit(_) if is_synthesized(self.tcx, expr.span) => {
+                self.synthesized_literals.insert(expr.hir_id);
             }
             _ => {}
         }
@@ -583,14 +780,37 @@ fn check_confined(tcx: TyCtxt<'_>, state: &State, item: &str, hir_id: HirId, spa
     }
 }
 
-/// Record the confined items that resolve in this crate or its dependencies.
+/// Record the confined items that resolve in this crate or its dependencies, and the
+/// modules of confinements that resolve in this crate.
 fn resolve_confined(tcx: TyCtxt<'_>, state: &mut State, krate: &str) {
-    let items = state
+    let confinements = state
         .policy
         .policy
         .confined
         .iter()
         .filter(|confined| confined.crates.iter().any(|name| name == krate))
+        .cloned()
+        .collect::<Vec<_>>();
+    for module in confinements
+        .iter()
+        .flat_map(|confined| confined.modules.iter())
+        .filter(|module| policy::crate_of(module) == krate)
+    {
+        let is_module = resolve_def_path(tcx, module)
+            .is_some_and(|def_id| tcx.def_kind(def_id) == DefKind::Mod);
+        if is_module {
+            state.resolved.insert(EntryKey::ConfinedModule {
+                module: module.clone(),
+            });
+        } else {
+            tcx.dcx().err(format!(
+                "`trusted-calls.toml` allows confined items in `{module}`, which is not a \
+                 module"
+            ));
+        }
+    }
+    let items = confinements
+        .iter()
         .flat_map(|confined| confined.items.iter().cloned())
         .collect::<Vec<_>>();
     for item in items {
@@ -754,10 +974,12 @@ fn check_cfgs(tcx: TyCtxt<'_>, state: &mut State, krate: &str) {
                     .as_deref()
                     .is_some_and(|attributes| MARKER_ATTRIBUTES.contains(&attributes));
             let allowed = marker
-                && state.policy.policy.cfg.iter().any(|cfg| {
-                    policy::normalize_predicate(&cfg.predicate) == normalized
-                        && (cfg.files.is_empty() || cfg.files.contains(&relative))
-                });
+                && state
+                    .policy
+                    .policy
+                    .cfg
+                    .iter()
+                    .any(|cfg| policy::normalize_predicate(&cfg.predicate) == normalized);
             if allowed {
                 state.resolved.insert(EntryKey::Cfg {
                     predicate: normalized,
@@ -861,6 +1083,14 @@ fn write_report(tcx: TyCtxt<'_>, state: &State, krate: &str) {
     let Some(dir) = std::env::var_os(policy::REPORT_DIR_ENV) else {
         return;
     };
+    let Ok(run) = std::env::var(policy::RUN_ENV) else {
+        tcx.dcx().err(format!(
+            "`{}` must be set together with `{}`",
+            policy::RUN_ENV,
+            policy::REPORT_DIR_ENV
+        ));
+        return;
+    };
     let kind = if tcx
         .crate_types()
         .iter()
@@ -873,6 +1103,7 @@ fn write_report(tcx: TyCtxt<'_>, state: &State, krate: &str) {
     let report = Report {
         krate: krate.to_owned(),
         policy_hash: state.policy.hash.clone(),
+        run,
         resolved: state.resolved.clone(),
     };
     let dir = Path::new(&dir);

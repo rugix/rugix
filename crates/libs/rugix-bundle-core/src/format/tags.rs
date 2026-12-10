@@ -89,17 +89,16 @@ macro_rules! define_tags {
         )*
     }) => {
         // Compile time check that all tags are unique.
-        #[cfg(target_pointer_width = "64")]
         const _: () = {
-            #[doc(hidden)]
-            #[allow(non_camel_case_types)]
-            #[allow(clippy::enum_clike_unportable_variant)]
-            #[allow(clippy::upper_case_acronyms)]
-            #[allow(dead_code)]
-            enum Tags {
-                $(
-                    $name = $tag,
-                )*
+            let tags = [$($tag as u32),*];
+            let mut i = 0;
+            while i < tags.len() {
+                let mut j = i + 1;
+                while j < tags.len() {
+                    assert!(tags[i] != tags[j], "tags must be unique");
+                    j += 1;
+                }
+                i += 1;
             }
         };
 

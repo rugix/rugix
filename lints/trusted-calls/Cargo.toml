@@ -27,6 +27,10 @@ fixture_core = { path = "fixtures/core" }
 name = "wrappers"
 path = "examples/wrappers.rs"
 
+[[example]]
+name = "locations"
+path = "examples/locations.rs"
+
 [package.metadata.rust-analyzer]
 rustc_private = true
 

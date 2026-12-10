@@ -10,3 +10,11 @@ pub struct Grant(pub u32);
 pub fn grant(level: u32) -> Grant {
     Grant(level)
 }
+
+/// Expands to the line of its call, as the callsite metadata of logging macros do.
+#[macro_export]
+macro_rules! located {
+    () => {
+        line!()
+    };
+}

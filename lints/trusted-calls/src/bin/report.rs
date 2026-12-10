@@ -1,7 +1,8 @@
 //! Checks that the runs of the `trusted_calls` lint together resolved every entry of
 //! `trusted-calls.toml`, for every library and binary target of the workspace.
 //!
-//! Usage: `trusted-calls-report WORKSPACE_DIR REPORT_DIR`
+//! Usage: `trusted-calls-report WORKSPACE_DIR REPORT_DIR`, with `TRUSTED_CALLS_RUN` set
+//! to the value with which the lint ran.
 
 #[path = "../policy.rs"]
 #[allow(dead_code, reason = "the binary uses only part of the shared module")]
@@ -31,6 +32,8 @@ fn main() -> ExitCode {
 }
 
 fn run(workspace: &Path, reports: &Path) -> Result<(), Vec<String>> {
+    let run = std::env::var(policy::RUN_ENV)
+        .map_err(|_| vec![format!("`{}` is not set", policy::RUN_ENV)])?;
     let policy = policy::load_policy(&workspace.join(policy::POLICY_FILE)).map_err(|e| vec![e])?;
     let (targets, dependencies) = workspace_targets(workspace).map_err(|e| vec![e])?;
     let mut loaded = BTreeMap::new();
@@ -42,7 +45,7 @@ fn run(workspace: &Path, reports: &Path) -> Result<(), Vec<String>> {
             loaded.insert(target.clone(), report);
         }
     }
-    policy::check_reports(&policy, &targets, &loaded, &dependencies)
+    policy::check_reports(&policy, &run, &targets, &loaded, &dependencies)
 }
 
 /// The library and binary targets of the workspace's members, as `CRATE.KIND`, and the

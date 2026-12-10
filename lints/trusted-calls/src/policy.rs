@@ -22,6 +22,11 @@ pub const POLICY_ENV: &str = "TRUSTED_CALLS_POLICY";
 /// Environment variable naming the directory for the reports of the lint's runs.
 pub const REPORT_DIR_ENV: &str = "TRUSTED_CALLS_REPORT_DIR";
 
+/// Environment variable identifying one check of the workspace, which the reports
+/// carry. A new value checks every crate again, so that no report of an earlier check
+/// counts.
+pub const RUN_ENV: &str = "TRUSTED_CALLS_RUN";
+
 /// The call-site policy.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
@@ -83,7 +88,8 @@ pub struct Confined {
     pub items: Vec<String>,
     /// Crates to which the confinement applies.
     pub crates: Vec<String>,
-    /// Modules, with their submodules, that may use the items. Empty forbids them.
+    /// Modules, with their submodules, that may use the items. Empty forbids them. Each
+    /// module belongs to one of the crates.
     #[serde(default)]
     pub modules: Vec<String>,
     /// Why the items are confined.
@@ -91,15 +97,14 @@ pub struct Confined {
 }
 
 /// A `cfg` predicate that may appear in crates which can reach restricted functions.
+///
+/// Allow only predicates that hold in every configuration that ships, or that select
+/// code that never ships, so that the lint checks all code that ships.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct AllowedCfg {
     /// The predicate, compared without whitespace.
     pub predicate: String,
-    /// Files, relative to the workspace root, in which the predicate may appear. Empty
-    /// allows it in every file.
-    #[serde(default)]
-    pub files: Vec<String>,
     /// Why the predicate does not hide shipped code from the lint.
     pub reason: String,
 }
@@ -185,6 +190,18 @@ fn validate(policy: &Policy) -> Result<(), String> {
                 confined.items
             ));
         }
+        for module in &confined.modules {
+            if !confined
+                .crates
+                .iter()
+                .any(|krate| krate == crate_of(module))
+            {
+                return Err(format!(
+                    "module `{module}` of the confinement of {:?} is in none of its crates",
+                    confined.items
+                ));
+            }
+        }
     }
     for cfg in &policy.cfg {
         if cfg.reason.trim().is_empty() {
@@ -233,6 +250,8 @@ pub enum EntryKey {
     Caller { function: String, caller: String },
     /// A confined item that resolves.
     Confined { item: String },
+    /// A module of a confinement that resolves.
+    ConfinedModule { module: String },
     /// An allowed `cfg` predicate that a crate uses.
     Cfg { predicate: String },
 }
@@ -245,6 +264,7 @@ impl std::fmt::Display for EntryKey {
                 write!(f, "approval of `{caller}` for `{function}`")
             }
             EntryKey::Confined { item } => write!(f, "confined item `{item}`"),
+            EntryKey::ConfinedModule { module } => write!(f, "confinement module `{module}`"),
             EntryKey::Cfg { predicate } => write!(f, "allowed `cfg` predicate `{predicate}`"),
         }
     }
@@ -268,6 +288,11 @@ pub fn entry_keys(policy: &Policy) -> BTreeSet<EntryKey> {
         for item in &confined.items {
             keys.insert(EntryKey::Confined { item: item.clone() });
         }
+        for module in &confined.modules {
+            keys.insert(EntryKey::ConfinedModule {
+                module: module.clone(),
+            });
+        }
     }
     for cfg in &policy.cfg {
         keys.insert(EntryKey::Cfg {
@@ -284,6 +309,8 @@ pub struct Report {
     pub krate: String,
     /// Hash of the policy file that the run checked.
     pub policy_hash: String,
+    /// The check of the workspace that the run belongs to, see [`RUN_ENV`].
+    pub run: String,
     /// The policy entries that the run resolved.
     pub resolved: BTreeSet<EntryKey>,
 }
@@ -294,12 +321,13 @@ pub fn report_file_name(krate: &str) -> String {
 }
 
 /// Check the reports in `reports` against the policy, for the crate targets, as
-/// `CRATE.KIND`, that the run was supposed to check.
+/// `CRATE.KIND`, that the check `run` of the workspace was supposed to check.
 ///
-/// Fails, with every problem, if a target has no report or a report of another
-/// policy, or if a policy entry is resolved in no report or names an unknown crate.
+/// Fails, with every problem, if a target has no report of this check and policy, or
+/// if a policy entry is resolved in no report or names an unknown crate.
 pub fn check_reports(
     policy: &LoadedPolicy,
+    run: &str,
     targets: &BTreeSet<String>,
     reports: &BTreeMap<String, Report>,
     dependencies: &BTreeSet<String>,
@@ -313,6 +341,10 @@ pub fn check_reports(
     for target in targets {
         match reports.get(target) {
             None => problems.push(format!("the lint did not check crate `{target}`")),
+            Some(report) if report.run != run => problems.push(format!(
+                "the report of crate `{target}` belongs to an earlier check, so this check \
+                 did not lint it; run the check again with a new `{RUN_ENV}`"
+            )),
             Some(report) if report.policy_hash != policy.hash => problems.push(format!(
                 "the report of crate `{target}` belongs to another version of the policy"
             )),
@@ -396,6 +428,7 @@ callers = [{ function = "app::make", hash = "00", reason = "Makes things." }]
         Report {
             krate: krate.to_owned(),
             policy_hash: policy.hash.clone(),
+            run: RUN.to_owned(),
             resolved: resolved.iter().cloned().collect(),
         }
     }
@@ -426,6 +459,8 @@ callers = [{ function = "app::make", hash = "00", reason = "Makes things." }]
         ])
     }
 
+    const RUN: &str = "run-2";
+
     fn targets(names: &[&str]) -> BTreeSet<String> {
         names.iter().map(|name| format!("{name}.lib")).collect()
     }
@@ -438,6 +473,7 @@ callers = [{ function = "app::make", hash = "00", reason = "Makes things." }]
         assert!(
             check_reports(
                 &policy,
+                RUN,
                 &targets(&["app", "core"]),
                 &reports,
                 &BTreeSet::new()
@@ -454,6 +490,7 @@ callers = [{ function = "app::make", hash = "00", reason = "Makes things." }]
         let reports = all_resolved(&policy);
         let problems = check_reports(
             &policy,
+            RUN,
             &targets(&["app", "core", "tool"]),
             &reports,
             &BTreeSet::new(),
@@ -471,6 +508,7 @@ callers = [{ function = "app::make", hash = "00", reason = "Makes things." }]
         reports.get_mut("app.lib").unwrap().resolved.clear();
         let problems = check_reports(
             &policy,
+            RUN,
             &targets(&["app", "core"]),
             &reports,
             &BTreeSet::new(),
@@ -483,6 +521,7 @@ callers = [{ function = "app::make", hash = "00", reason = "Makes things." }]
         reports.get_mut("app.lib").unwrap().policy_hash = "other".to_owned();
         let problems = check_reports(
             &policy,
+            RUN,
             &targets(&["app", "core"]),
             &reports,
             &BTreeSet::new(),
@@ -493,13 +532,48 @@ callers = [{ function = "app::make", hash = "00", reason = "Makes things." }]
         ));
     }
 
+    /// Verifies that a report of an earlier check fails, even for the same policy, so
+    /// that a target that this check skipped cannot pass on an old report.
+    #[test]
+    fn reports_of_earlier_checks_fail() {
+        let policy = policy(POLICY);
+        let mut reports = all_resolved(&policy);
+        reports.get_mut("core.lib").unwrap().run = "run-1".to_owned();
+        let problems = check_reports(
+            &policy,
+            RUN,
+            &targets(&["app", "core"]),
+            &reports,
+            &BTreeSet::new(),
+        )
+        .unwrap_err();
+        assert!(
+            problems[0].starts_with("the report of crate `core.lib` belongs to an earlier check")
+        );
+    }
+
+    /// Verifies that confinement modules must resolve and belong to the confined crates.
+    #[test]
+    fn confinement_modules_are_entries() {
+        let text = "[[confined]]\nitems = [\"core::inspect\"]\ncrates = [\"app\"]\nmodules = [\"app::inspect\"]\nreason = \"Unverified.\"\n";
+        let policy = policy(text);
+        assert!(
+            entry_keys(&policy.policy).contains(&EntryKey::ConfinedModule {
+                module: "app::inspect".to_owned()
+            })
+        );
+        let elsewhere: Policy =
+            toml::from_str(&text.replace("app::inspect", "other::inspect")).unwrap();
+        assert!(validate(&elsewhere).is_err());
+    }
+
     /// Verifies that entries naming crates outside the workspace fail.
     #[test]
     fn unknown_crates_fail() {
         let policy = policy(POLICY);
         let reports = all_resolved(&policy);
-        let problems =
-            check_reports(&policy, &targets(&["app"]), &reports, &BTreeSet::new()).unwrap_err();
+        let problems = check_reports(&policy, RUN, &targets(&["app"]), &reports, &BTreeSet::new())
+            .unwrap_err();
         assert!(problems.contains(
             &"restricted function `core::Thing::new` names a crate that the workspace does not have"
                 .to_owned()

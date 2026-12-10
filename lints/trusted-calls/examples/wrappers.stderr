@@ -1,17 +1,17 @@
 error: `wrappers::direct` uses the restricted function `fixture_core::grant`, which `trusted-calls.toml` does not approve for it
-  --> $DIR/wrappers.rs:25:5
+  --> $DIR/wrappers.rs:24:5
    |
-LL |     grant(1)
-   |     ^^^^^
+LL |     fixture_core::grant(1)
+   |     ^^^^^^^^^^^^^^^^^^^
 
 error: `wrappers::computing` uses `fixture_core::grant` from another crate, so its body must be exactly one call of it with its parameters in order
-  --> $DIR/wrappers.rs:16:1
+  --> $DIR/wrappers.rs:15:1
    |
 LL | fn computing(level: u32) -> Grant {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 error: `wrappers::unrestricted` uses `fixture_core::grant` from another crate, so it must itself be restricted, with its callers approved in `trusted-calls.toml`
-  --> $DIR/wrappers.rs:20:1
+  --> $DIR/wrappers.rs:19:1
    |
 LL | fn unrestricted(level: u32) -> Grant {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

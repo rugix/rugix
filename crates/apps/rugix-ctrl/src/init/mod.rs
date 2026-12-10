@@ -87,14 +87,21 @@ pub fn main() -> CtrlResult<()> {
     info!("waiting for 30 seconds...");
     thread::sleep(Duration::from_secs(30));
     if reboots_after_failure(committed) {
-        // Returning makes the kernel panic, which reboots only with `panic=` on the
-        // kernel command line. Rebooting explicitly rolls a failed trial back.
-        info!("rebooting, so that the bootloader can roll back");
-        let permit = boot_operator()
-            .grant_system_reboot()
-            .whatever("reboot after failure not permitted")?;
-        crate::system::process::reboot(RebootReason::operator(&permit))?;
+        reboot_after_failure()?;
     }
+    Ok(())
+}
+
+/// Reboot after initialization failed, so that the bootloader rolls a failed trial back.
+///
+/// Returning from init makes the kernel panic, which reboots only with `panic=` on the
+/// kernel command line.
+fn reboot_after_failure() -> CtrlResult<()> {
+    info!("rebooting, so that the bootloader can roll back");
+    let permit = boot_operator()
+        .grant_system_reboot()
+        .whatever("reboot after failure not permitted")?;
+    crate::system::process::reboot(RebootReason::operator(&permit))?;
     Ok(())
 }
 

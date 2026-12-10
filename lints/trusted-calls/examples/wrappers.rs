@@ -5,24 +5,23 @@
 #![register_tool(trusted_calls)]
 
 use fixture_core::Grant;
-use fixture_core::grant;
 
 #[trusted_calls::restricted]
 fn wrapper(level: u32) -> Grant {
-    grant(level)
+    fixture_core::grant(level)
 }
 
 #[trusted_calls::restricted]
 fn computing(level: u32) -> Grant {
-    grant(level + 1)
+    fixture_core::grant(level + 1)
 }
 
 fn unrestricted(level: u32) -> Grant {
-    grant(level)
+    fixture_core::grant(level)
 }
 
 fn direct() -> Grant {
-    grant(1)
+    fixture_core::grant(1)
 }
 
 fn caller() -> Grant {

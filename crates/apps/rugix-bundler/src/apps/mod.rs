@@ -72,15 +72,13 @@ fn tar_append_file(archive: &mut tar::Builder<File>, path: &Path, name: &str) ->
         .whatever_with(|_| format!("unable to read metadata of {}", path.display()))?;
     let mut header = tar::Header::new_gnu();
     header.set_size(metadata.len());
+    header.set_mode(0o644);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let is_executable = metadata.permissions().mode() & 0o111 != 0;
-        header.set_mode(if is_executable { 0o755 } else { 0o644 });
-    }
-    #[cfg(not(unix))]
-    {
-        header.set_mode(0o644);
+        if metadata.permissions().mode() & 0o111 != 0 {
+            header.set_mode(0o755);
+        }
     }
     normalize_tar_header(&mut header);
     archive

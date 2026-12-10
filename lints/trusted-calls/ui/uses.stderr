@@ -16,6 +16,12 @@ error: `uses::pointer` uses the restricted function `uses::grant`, which `truste
 LL |     true.then(grant)
    |               ^^^^^
 
+error: `use` imports the restricted function `uses::grant`; name it by its path in its approved callers instead
+  --> $DIR/uses.rs:49:9
+   |
+LL |     use super::grant as other;
+   |         ^^^^^^^^^^^^
+
 error: `uses::renamed::call` uses the restricted function `uses::grant`, which `trusted-calls.toml` does not approve for it
   --> $DIR/uses.rs:52:9
    |
@@ -51,5 +57,17 @@ error: `uses::POINTER` uses the restricted function `uses::grant`, which `truste
 LL | static POINTER: fn() -> u32 = grant;
    |                               ^^^^^
 
-error: aborting due to 8 previous errors
+error: `use` imports the restricted function `uses::grant`; name it by its path in its approved callers instead
+  --> $DIR/uses.rs:79:9
+   |
+LL |     use super::grant;
+   |         ^^^^^^^^^^^^
+
+error: `use` imports the restricted function `uses::grant`; name it by its path in its approved callers instead
+  --> $DIR/uses.rs:82:9
+   |
+LL | pub use grant as reexported;
+   |         ^^^^^
+
+error: aborting due to 11 previous errors
 

@@ -12,7 +12,7 @@ error: `callers::unmarked` is restricted in `trusted-calls.toml`, but not marked
 LL | pub fn unmarked() {}
    | ^^^^^^^^^^^^^^^^^
 
-error: `callers::changed` changed since `trusted-calls.toml` approved it for `callers::grant`: review the change and update its hash to "fa971f51875a668de6590e52b1487930b62620761adb785f2b06ecc23d9a4026"
+error: `callers::changed` changed since `trusted-calls.toml` approved it for `callers::grant`: review the change and update its hash to "305810a55a159dafcaf630c6328c33a8ac73939ca757c01a8b86333faec4b0f7"
   --> $DIR/callers.rs:12:1
    |
 LL | pub fn changed() -> u32 {
