@@ -198,6 +198,7 @@ minimums anyway.
   `recovery_restores_the_previous_generation_instead_of_a_refused_one`,
   `recovery_completes_the_floors_of_unsynced_activations`,
   `recorded_floors_are_made_durable_before_they_are_relied_on`,
+  `outgoing_floors_are_promoted_only_from_durable_records`,
   `recovery_records_floors_before_it_repairs_links`,
   `floors_are_loaded_only_under_the_lock_of_their_manager`, and
   `garbage_collection_removes_refused_generations`. The `compile_fail` examples

@@ -51,7 +51,7 @@ impl AppManager {
         if let Some(floor) = outgoing
             && incoming.as_ref() != Some(&floor)
         {
-            self.raise_floor(app_name, &floor)
+            self.complete_floor(app_name)
                 .map_err(ReplaceFailure::NotReplaced)?;
         }
         let content = serde_json::to_string_pretty(state)
@@ -124,7 +124,9 @@ impl AppManager {
     /// durable.
     ///
     /// Completes an activation whose record [`Self::commit_active_state`] replaced but
-    /// could not make durable, which therefore did not record its floor.
+    /// could not make durable, which therefore did not record its floor. Before a record
+    /// with a floor is replaced by one without it, this records its floor, so that the
+    /// floor is promoted only from a record that survives a crash.
     pub(crate) fn complete_floor(&self, app_name: &str) -> AppsResult<()> {
         let path = self.state_path(app_name);
         let content = match fs::read(&path) {

@@ -2161,6 +2161,65 @@ fn recorded_floors_are_made_durable_before_they_are_relied_on() {
             .is_err()
     );
     manager.raise_floor("example", &floor).unwrap();
+    // A new floor is made durable after it is written as well, since an earlier write may
+    // have left its directory without a durable entry.
+    let mut synced = false;
+    manager
+        .raise_floor_with(
+            "example",
+            &version("3.0"),
+            |path, content| {
+                std::fs::write(path, content).unwrap();
+                Ok(())
+            },
+            |_| {
+                synced = true;
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert!(synced);
+}
+
+/// Verifies that the floor of a record is promoted to the ledger only once the record is
+/// durable, so that the floor of an activation whose record a crash would lose is never
+/// recorded.
+#[test]
+fn outgoing_floors_are_promoted_only_from_durable_records() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // Root bypasses the directory permissions used to inject this failure.
+    if nix::unistd::geteuid().is_root() {
+        return;
+    }
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = temporary_manager(&tempdir);
+    setup_versioned_generation(&manager, "example", 1, "#!/bin/sh\n", "2.0", Some("2.0"));
+    let metadata = manager.app_dir("example").join(".rugix");
+    std::fs::create_dir_all(&metadata).unwrap();
+    std::fs::write(
+        metadata.join("state.json"),
+        serde_json::to_string(&AppState::Active(
+            AppStateActive::new(1).with_version_floor(Some("2.0".into())),
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    // The record cannot be made durable, so neither the ledger nor the record changes.
+    std::fs::set_permissions(&metadata, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let result = manager.write_state("example", &AppState::Inactive);
+    std::fs::set_permissions(&metadata, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(result.is_err());
+    assert_eq!(manager.recorded_floor("example").unwrap(), None);
+    assert!(matches!(
+        manager.read_state("example").unwrap(),
+        AppState::Active(AppStateActive { generation: 1, .. })
+    ));
+    manager.write_state("example", &AppState::Inactive).unwrap();
+    assert_eq!(
+        manager.recorded_floor("example").unwrap(),
+        Some(version("2.0"))
+    );
 }
 
 /// Verifies that recovery records the floor of an active generation even if it cannot

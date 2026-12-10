@@ -63,8 +63,8 @@ impl AppManager {
         )
     }
 
-    /// Raise the recorded floor of `app` with `write`, or make a recorded floor at least
-    /// as high durable with `sync`.
+    /// Raise the recorded floor of `app` with `write` unless a recorded floor is at least
+    /// as high, then make the ledger durable with `sync`.
     pub(super) fn raise_floor_with(
         &self,
         app: &str,
@@ -73,14 +73,15 @@ impl AppManager {
         sync: impl FnOnce(&Path) -> AppsResult<()>,
     ) -> AppsResult<()> {
         let path = self.floor_path(app)?;
-        if self
+        if !self
             .recorded_floor(app)?
             .is_some_and(|recorded| recorded >= *floor)
         {
-            // An earlier write may have replaced the file without making it durable.
-            return sync(&path);
+            write(&path, floor.to_string().as_bytes())?;
         }
-        write(&path, floor.to_string().as_bytes())
+        // An earlier write may have replaced the file or created its directory without
+        // making them durable.
+        sync(&path)
     }
 
     /// Effective floor of `app`: the higher of its recorded floor and the floor that the
