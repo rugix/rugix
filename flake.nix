@@ -88,6 +88,9 @@
               pkgs.xz
               pkgs.openssl
               pkgs.stdenv.cc.cc.lib
+              # The `trusted_calls` lint's driver loads the toolchain's
+              # `librustc_driver`, which needs zlib.
+              pkgs.zlib
             ];
             packages =
               with pkgs;

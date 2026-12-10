@@ -80,6 +80,7 @@ cargo run --quiet --bin trusted-calls-report -- ../.. "$TRUSTED_CALLS_REPORT_DIR
 '''
 
 [tasks."check:trusted-calls-lint"]
+shell = "nix develop \"{{config_root}}\" --command bash -euo pipefail -c"
 description = "Format-check, lint, and test the `trusted_calls` lint with its fixtures."
 depends = ["setup:nightly"]
 dir = "lints/trusted-calls"
