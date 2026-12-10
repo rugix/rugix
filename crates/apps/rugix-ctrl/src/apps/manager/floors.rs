@@ -19,6 +19,7 @@ use reportify::ResultExt;
 use rugix_admission::AppFloor;
 use rugix_admission::component_set::Version;
 
+use super::AppLock;
 use super::AppManager;
 use super::validate_app_name;
 use crate::apps::AppsResult;
@@ -84,15 +85,28 @@ pub(crate) fn record_floor(state: &AppState) -> AppsResult<Option<Version>> {
         .transpose()
 }
 
-/// Floor of `app` for an admission decision.
+/// Floor of the app that `lock` protects for an admission decision.
 ///
 /// This is the only place that creates [`AppFloor`] values, so that decisions always
-/// consider the effective floor.
+/// consider the effective floor. The floor borrows `lock`: every change of the floor
+/// holds the app's lock, so the floor stays current while the lock is held.
 #[expect(
     clippy::disallowed_methods,
     reason = "the loader of app floors is their only source"
 )]
-pub(crate) fn load_floor(manager: &AppManager, app: &str) -> AppsResult<AppFloor> {
+pub(crate) fn load_floor<'lock>(
+    manager: &AppManager,
+    lock: &'lock AppLock,
+) -> AppsResult<AppFloor<'lock>> {
+    if !lock.protects(manager) {
+        reportify::bail!("the lock does not protect an app of this app manager");
+    }
+    let app = lock.app();
     let active = manager.current_generation(app)?;
-    Ok(AppFloor::loaded(app, manager.effective_floor(app)?, active))
+    Ok(AppFloor::loaded(
+        lock,
+        app,
+        manager.effective_floor(app)?,
+        active,
+    ))
 }

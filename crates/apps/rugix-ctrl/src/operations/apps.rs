@@ -26,6 +26,7 @@ use super::local::ExecutionContext;
 use crate::apps::logs::LogQuery;
 use crate::apps::manager::Activation;
 use crate::apps::manager::ActivationLock;
+use crate::apps::manager::AppLock;
 use crate::apps::manager::AppManager;
 use crate::apps::manager::load_floor;
 use crate::error::CtrlResult;
@@ -565,6 +566,7 @@ fn activate_app(
         .whatever("unable to lock app activation")?;
     let admitted = admit_app_change(
         manager,
+        &lock,
         &mut activation_lock,
         policy,
         &app,
@@ -618,6 +620,7 @@ fn deactivate_app(
     }
     let admitted = admit_app_change(
         manager,
+        &lock,
         &mut activation,
         policy,
         app,
@@ -660,6 +663,7 @@ fn rollback_app(
         .whatever("unable to determine rollback target generation")?;
     let admitted = admit_app_change(
         manager,
+        &lock,
         &mut activation,
         policy,
         app,
@@ -691,6 +695,7 @@ fn remove_app(
         .then(|| {
             admit_app_change(
                 manager,
+                &lock,
                 &mut activation,
                 policy,
                 app,
@@ -772,14 +777,16 @@ fn resolve_app_status(
     status.unwrap_or(crate::apps::orchestrators::AppStatus::Unknown)
 }
 
-/// Admit `change` of `app` under `policy` while `activation` is held, with the checks
-/// that `overrides` does not skip.
+/// Admit `change` of `app` under `policy` while `lock`, the app's lock, and
+/// `activation` are held, with the checks that `overrides` does not skip.
 ///
 /// The installed components are loaded only if the compatibility check runs. An
 /// activation always loads the generation's components and versions and the app's floor.
 /// `report` renders the inconsistent components after a rejected change and fails.
+#[expect(clippy::too_many_arguments, reason = "each input decides admission")]
 pub(crate) fn admit_app_change<'guard>(
     manager: &AppManager,
+    lock: &AppLock,
     activation: &'guard mut ActivationLock,
     policy: &AdmissionPolicy,
     app: &str,
@@ -792,31 +799,49 @@ pub(crate) fn admit_app_change<'guard>(
             Some(crate::components::load_generation_components(
                 manager, app, generation,
             )?),
-            Some(load_floor(manager, app).whatever("unable to load the app's floor")?),
+            Some(load_floor(manager, lock).whatever("unable to load the app's floor")?),
         ),
         AppChange::Deactivate => (None, None),
     };
-    let locked = if overrides.compatibility.is_some() {
-        warn!("skipping app compatibility check");
+    // The version override matters only if it admits a generation below its minimum.
+    let skips_minimum = overrides.version.is_some()
+        && match (change, &generation, &floor) {
+            (AppChange::Activate(number), Some(generation), Some(floor))
+                if floor.active() != Some(number) =>
+            {
+                matches!(
+                    rugix_admission::check_versions(
+                        policy.bundles(),
+                        floor.floor(),
+                        &rugix_admission::Scope::App(app.to_owned()),
+                        generation.versions(),
+                        None,
+                    ),
+                    Err(rugix_admission::VersionRejection::BelowMinimum { .. })
+                )
+            }
+            _ => false,
+        };
+    let skips_compatibility = overrides.compatibility.is_some();
+    let locked = if skips_compatibility {
         Locked::without_components(activation)
     } else {
         crate::components::load_installed_locked(manager, activation)?
     };
-    if overrides.version.is_some() && matches!(change, AppChange::Activate(_)) {
-        warn!("skipping app version check");
-    }
     match rugix_admission::admit_app_change(
-        locked,
-        policy,
-        app,
-        change,
-        generation,
-        floor.as_ref(),
-        overrides,
+        locked, policy, app, change, generation, floor, overrides,
     )
     .whatever("unable to check app compatibility")?
     {
-        Ok(admitted) => Ok(admitted),
+        Ok(admitted) => {
+            if skips_compatibility {
+                warn!("skipped app compatibility check");
+            }
+            if skips_minimum {
+                warn!("skipped app version check, activating a generation below its minimum");
+            }
+            Ok(admitted)
+        }
         Err(AppChangeRejected::Version(rejection)) => bail!("{rejection}"),
         Err(AppChangeRejected::Incompatible(candidate)) => {
             report(

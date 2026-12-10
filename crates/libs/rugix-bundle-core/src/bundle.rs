@@ -407,7 +407,7 @@ impl AuthenticBundle {
         self,
         policy: &AdmissionPolicy,
         installed: Option<&Installed<S>>,
-        floor: Option<&AppFloor>,
+        floor: Option<AppFloor<'_>>,
         skip: Option<&AdmissionOverride>,
         version_skip: Option<&VersionOverride>,
     ) -> BundleResult<AdmissionOutcome<S>> {

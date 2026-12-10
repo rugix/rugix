@@ -28,6 +28,10 @@ use crate::apps::files::GenerationFiles;
 use crate::apps::manifest;
 use crate::payload_db::PayloadState;
 use crate::schema::apps::AppGeneration;
+use crate::schema::apps::AppGenerationVersions;
+
+/// Path of the versions of a generation, relative to its directory.
+const GENERATION_VERSIONS_PATH: &str = ".rugix/versions.json";
 
 /// Generation that [`AppManager::create_generation`] created for an installation and that
 /// is not complete yet.
@@ -121,48 +125,38 @@ impl AppManager {
         Ok(max + 1)
     }
 
-    /// Metadata of `generation` of `app`, or `None` if it has none, as a generation whose
-    /// installation was interrupted.
-    pub(crate) fn generation_metadata(
-        &self,
-        app_name: &str,
-        generation: u64,
-    ) -> AppsResult<Option<AppGeneration>> {
-        let path = self
-            .generation_dir(app_name, generation)?
-            .join(".rugix/generation.json");
-        match fs::read_to_string(&path) {
-            Ok(content) => serde_json::from_str(&content)
-                .map(Some)
-                .whatever("unable to parse generation metadata"),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error).whatever("unable to read generation metadata"),
-        }
-    }
-
     /// Versions recorded for `generation` of `app` when it was installed.
     ///
     /// Generations installed by Rugix Ctrl releases without versions have none. Fails
-    /// if the recorded values are invalid.
+    /// if the recorded values cannot be read or are invalid.
     pub(crate) fn generation_versions(
         &self,
         app_name: &str,
         generation: u64,
     ) -> AppsResult<BundleVersions> {
-        let meta = self.generation_metadata(app_name, generation)?;
-        let meta = meta.as_ref();
-        let products = meta
-            .and_then(|meta| meta.products.as_ref())
-            .map(|products| {
-                products
-                    .iter()
-                    .map(|product| product.to_string())
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
+        let path = self
+            .generation_dir(app_name, generation)?
+            .join(GENERATION_VERSIONS_PATH);
+        let recorded = match fs::read_to_string(&path) {
+            Ok(content) => serde_json::from_str::<AppGenerationVersions>(&content)
+                .whatever("unable to parse the versions recorded for the generation")?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                AppGenerationVersions::new()
+            }
+            Err(error) => {
+                return Err(error)
+                    .whatever("unable to read the versions recorded for the generation");
+            }
+        };
+        let products = recorded
+            .products
+            .iter()
+            .flatten()
+            .map(|product| product.to_string())
+            .collect::<Vec<_>>();
         BundleVersions::parse(
-            meta.and_then(|meta| meta.version.as_deref()),
-            meta.and_then(|meta| meta.version_floor.as_deref()),
+            recorded.version.as_deref(),
+            recorded.version_floor.as_deref(),
             &products,
             true,
         )
@@ -249,23 +243,23 @@ impl AppManager {
         // Record the versions that the authenticated header declares, which later
         // activations of the generation are checked against.
         let versions = bundle.versions();
-        if !gen_dir.join(".rugix/generation.json").exists() {
-            self.write_generation_metadata(
-                &gen_dir,
-                &AppGeneration::new(pending.number, jiff::Timestamp::now().to_string()),
-            )?;
-        }
-        update_generation_metadata(&gen_dir, |generation| {
-            generation.version = versions.version().map(|version| version.to_string().into());
-            generation.version_floor = versions.floor().map(|floor| floor.to_string().into());
-            generation.products = (!versions.products().is_empty()).then(|| {
+        let recorded = AppGenerationVersions::new()
+            .with_version(versions.version().map(|version| version.to_string().into()))
+            .with_version_floor(versions.floor().map(|floor| floor.to_string().into()))
+            .with_products((!versions.products().is_empty()).then(|| {
                 versions
                     .products()
                     .iter()
                     .map(|product| product.as_str().into())
                     .collect()
-            });
-        })?;
+            }));
+        let content = serde_json::to_string_pretty(&recorded)
+            .whatever("unable to serialize the versions of the generation")?;
+        rugix_fs::durable::atomic_write(
+            &gen_dir.join(GENERATION_VERSIONS_PATH),
+            content.as_bytes(),
+        )
+        .whatever("unable to record the versions of the generation")?;
         finalize_generation_with(
             || {
                 rugix_fs::durable::sync_tree(&gen_dir)

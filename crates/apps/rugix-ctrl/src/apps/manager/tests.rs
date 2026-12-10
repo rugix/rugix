@@ -17,6 +17,7 @@ use super::AppManager;
 use super::finalize_generation_with;
 use crate::apps::files::GenerationFiles;
 use crate::schema::apps::AppGeneration;
+use crate::schema::apps::AppGenerationVersions;
 use crate::schema::apps::AppState;
 use crate::schema::apps::AppStateActive;
 use crate::schema::apps::AppStateError;
@@ -1851,14 +1852,14 @@ fn setup_versioned_generation(
 ) {
     setup_generation(manager, app, generation, script);
     let dir = manager.generation_dir(app, generation).unwrap();
-    manager
-        .write_generation_metadata(
-            &dir,
-            &AppGeneration::new(generation, "2026-07-13T00:00:00Z".to_owned())
-                .with_version(Some(version.into()))
-                .with_version_floor(floor.map(Into::into)),
-        )
-        .unwrap();
+    let versions = AppGenerationVersions::new()
+        .with_version(Some(version.into()))
+        .with_version_floor(floor.map(Into::into));
+    std::fs::write(
+        dir.join(".rugix/versions.json"),
+        serde_json::to_string(&versions).unwrap(),
+    )
+    .unwrap();
 }
 
 fn version(version: &str) -> rugix_admission::component_set::Version {
@@ -1974,6 +1975,36 @@ fn floors_survive_state_records_of_older_releases() {
     );
 }
 
+/// Verifies that the versions of a generation survive Rugix Ctrl releases without
+/// versions, which rewrite `generation.json` on activation.
+#[test]
+fn versions_survive_generation_metadata_of_older_releases() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = temporary_manager(&tempdir);
+    setup_generation(&manager, "example", 1, "#!/bin/sh\n");
+    let dir = manager.generation_dir("example", 1).unwrap();
+    let versions = AppGenerationVersions::new()
+        .with_version(Some("2.0".into()))
+        .with_version_floor(Some("1.5".into()))
+        .with_products(Some(vec!["gateway".into()].into()));
+    std::fs::write(
+        dir.join(".rugix/versions.json"),
+        serde_json::to_string(&versions).unwrap(),
+    )
+    .unwrap();
+    let lock = manager.lock_app("example").unwrap();
+    activate(&manager, &lock, 1).unwrap();
+    std::fs::write(
+        dir.join(".rugix/generation.json"),
+        r#"{"number": 1, "createdAt": "2026-07-13T00:00:00Z", "lastActivated": "2026-07-14T00:00:00Z"}"#,
+    )
+    .unwrap();
+    let recorded = manager.generation_versions("example", 1).unwrap();
+    assert_eq!(recorded.version(), Some(&version("2.0")));
+    assert_eq!(recorded.floor(), Some(&version("1.5")));
+    assert_eq!(recorded.products(), ["gateway".to_owned()]);
+}
+
 /// Verifies that a generation that fails to activate never records its floor, so that
 /// restoring the previous generation stays possible.
 #[test]
@@ -2027,6 +2058,72 @@ fn recovery_restores_the_previous_generation_instead_of_a_refused_one() {
             "{target}"
         );
     }
+}
+
+/// Verifies that recovery records the floor of an activation whose record was replaced
+/// but not made durable, in both outcomes of the crash that may follow: if the record
+/// survives, recovery records its floor; if the previous record returns, recovery
+/// continues the switch, whose commit records the floor.
+#[test]
+fn recovery_completes_the_floors_of_unsynced_activations() {
+    let policy = rugix_admission::BundlePolicy::new();
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = temporary_manager(&tempdir);
+    setup_versioned_generation(&manager, "example", 1, "#!/bin/sh\n", "1.0", None);
+    setup_versioned_generation(&manager, "example", 2, "#!/bin/sh\n", "2.0", Some("2.0"));
+    let lock = manager.lock_app("example").unwrap();
+    activate(&manager, &lock, 1).unwrap();
+    let state = manager.app_dir("example").join(".rugix/state.json");
+
+    // The record survived, but the floor was not recorded.
+    std::fs::write(
+        &state,
+        serde_json::to_string(&AppState::Active(
+            AppStateActive::new(2).with_version_floor(Some("2.0".into())),
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(manager.recorded_floor("example").unwrap(), None);
+    manager.recover_app(&lock, &policy).unwrap();
+    assert_eq!(
+        manager.recorded_floor("example").unwrap(),
+        Some(version("2.0"))
+    );
+
+    // The previous record returned after a crash.
+    std::fs::remove_file(tempdir.path().join("app-floors/example")).unwrap();
+    std::fs::write(
+        &state,
+        serde_json::to_string(&AppState::Switching(
+            AppStateSwitching::new().with_from(Some(1)).with_to(Some(2)),
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    manager.recover_app(&lock, &policy).unwrap();
+    assert!(matches!(
+        manager.read_state("example").unwrap(),
+        AppState::Active(AppStateActive { generation: 2, .. })
+    ));
+    assert_eq!(
+        manager.recorded_floor("example").unwrap(),
+        Some(version("2.0"))
+    );
+}
+
+/// Verifies that the floor of an app is loaded only with a lock of the same app
+/// manager.
+#[test]
+fn floors_are_loaded_only_under_the_lock_of_their_manager() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = temporary_manager(&tempdir);
+    let other_dir = tempfile::tempdir().unwrap();
+    let other = temporary_manager(&other_dir);
+    let lock = other.lock_app("example").unwrap();
+    assert!(super::load_floor(&manager, &lock).is_err());
+    let lock = manager.lock_app("example").unwrap();
+    assert_eq!(super::load_floor(&manager, &lock).unwrap().app(), "example");
 }
 
 /// Verifies that garbage collection removes generations below the floor or the

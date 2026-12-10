@@ -120,6 +120,36 @@ impl AppManager {
         Ok(())
     }
 
+    /// Record the floor that the state record of an app carries, once the record is
+    /// durable.
+    ///
+    /// Completes an activation whose record [`Self::commit_active_state`] replaced but
+    /// could not make durable, which therefore did not record its floor.
+    pub(crate) fn complete_floor(&self, app_name: &str) -> AppsResult<()> {
+        let path = self.state_path(app_name);
+        let content = match fs::read(&path) {
+            Ok(content) => content,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error).whatever("unable to read app state"),
+        };
+        let state: AppState =
+            serde_json::from_slice(&content).whatever("unable to parse app state")?;
+        let Some(floor) = record_floor(&state)? else {
+            return Ok(());
+        };
+        if self
+            .recorded_floor(app_name)?
+            .is_some_and(|recorded| recorded >= floor)
+        {
+            return Ok(());
+        }
+        // Rewriting the record makes it durable, so that the floor is recorded only for
+        // an activation that survives a crash.
+        rugix_fs::durable::atomic_write(&path, &content)
+            .whatever("unable to synchronize app state")?;
+        self.raise_floor(app_name, &floor)
+    }
+
     /// Reconcile the derived generation symlink with the durable lifecycle state.
     pub(crate) fn sync_current_generation(
         &self,

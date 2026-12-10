@@ -72,12 +72,12 @@ pub(crate) fn install_payloads(
         .lock_app(&app_name)
         .whatever("unable to lock app")?;
 
-    let floor = load_floor(app_manager, &app_name).whatever("unable to load the app's floor")?;
+    let floor = load_floor(app_manager, &lock).whatever("unable to load the app's floor")?;
     let mut bundle_reader = admit_bundle(
         bundle_reader,
         admission_policy,
         || crate::components::load_installed(app_manager),
-        Some(&floor),
+        Some(floor),
         authorized,
         BundleKind::App,
         events,
@@ -208,6 +208,7 @@ pub(crate) fn install_payloads(
         .whatever("unable to lock app activation")?;
     let admitted = crate::operations::apps::admit_app_change(
         app_manager,
+        &lock,
         &mut activation,
         admission_policy,
         &app_name,

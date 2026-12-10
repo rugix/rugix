@@ -68,13 +68,13 @@ fn decide(
     skip: Option<&AdmissionOverride>,
 ) -> Decision<Source> {
     let floor = match scope {
-        Scope::App(app) => Some(AppFloor::loaded(app, None, None)),
+        Scope::App(app) => Some(AppFloor::loaded(&(), app, None, None)),
         Scope::System | Scope::Incremental => None,
     };
     admit(
         policy,
         Some(installed),
-        floor.as_ref(),
+        floor,
         scope,
         &unversioned(),
         declared,
@@ -293,12 +293,12 @@ fn installed_components_are_needed_only_for_checks() {
     assert!(needs_installed(&policy(false), &app, false, None));
     assert!(!needs_installed(&policy(true), &app, false, None));
     let none = unversioned();
-    let floor = AppFloor::loaded("web", None, None);
+    let floor = AppFloor::loaded(&(), "web", None, None);
     assert!(
         admit::<Source>(
             &policy(false),
             None,
-            Some(&floor),
+            Some(floor),
             &app,
             &none,
             None,
@@ -359,7 +359,7 @@ fn app_changes_must_keep_requirements_satisfied() {
             "platform",
             AppChange::Activate(number),
             components,
-            Some(&AppFloor::loaded("platform", None, None)),
+            Some(AppFloor::loaded(&(), "platform", None, None)),
             AppChangeOverrides::default(),
         )
     }

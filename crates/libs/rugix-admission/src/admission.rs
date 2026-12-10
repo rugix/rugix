@@ -151,14 +151,14 @@ pub enum Rejected<S> {
 pub fn admit<S: ComponentSource>(
     policy: &AdmissionPolicy,
     installed: Option<&Installed<S>>,
-    floor: Option<&AppFloor>,
+    floor: Option<AppFloor<'_>>,
     scope: &Scope,
     versions: &BundleVersions,
     declared: Option<&[(String, Component)]>,
     skip: Option<&AdmissionOverride>,
     version_skip: Option<&VersionOverride>,
 ) -> AdmissionResult<Decision<S>> {
-    let floor = app_floor(scope, floor)?;
+    let floor = app_floor(scope, floor.as_ref())?;
     if let Err(rejection) = check_versions(&policy.bundles, floor, scope, versions, version_skip) {
         return Ok(Err(Rejected::Version(Box::new(rejection))));
     }

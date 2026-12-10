@@ -208,8 +208,11 @@ impl AppManager {
                     }
                 }
             }
+            // An activation whose record could not be made durable has not recorded its
+            // floor yet.
+            AppState::Active(..) => self.complete_floor(app_name)?,
             // Nothing to recover.
-            AppState::Inactive | AppState::Active(..) => {}
+            AppState::Inactive => {}
         }
         Ok(())
     }

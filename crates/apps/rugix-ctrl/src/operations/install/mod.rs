@@ -602,7 +602,7 @@ fn admit_bundle(
     reader: AuthenticReader,
     policy: &AdmissionPolicy,
     installed: impl FnOnce() -> CtrlResult<Installed<ComponentLocation>>,
-    floor: Option<&AppFloor>,
+    floor: Option<AppFloor<'_>>,
     authorized: &AuthorizedInstall,
     kind: BundleKind,
     events: &mut dyn EventSink<BundleInstallEvent>,
@@ -629,7 +629,7 @@ fn admit_bundle(
         matches!(
             check_versions(
                 policy.bundles(),
-                floor.and_then(AppFloor::floor),
+                floor.as_ref().and_then(AppFloor::floor),
                 &scope,
                 &versions,
                 None

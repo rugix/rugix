@@ -59,6 +59,11 @@ impl<S> GenerationComponents<S> {
             versions,
         }
     }
+
+    /// Versions recorded for the generation when it was installed.
+    pub fn versions(&self) -> &BundleVersions {
+        &self.versions
+    }
 }
 
 /// Exclusive hold of `guard`, the lock on changes of active generations, with the
@@ -182,7 +187,7 @@ pub fn admit_app_change<'guard, G, S: ComponentSource>(
     app: &str,
     change: AppChange,
     generation: Option<GenerationComponents<S>>,
-    floor: Option<&AppFloor>,
+    floor: Option<AppFloor<'_>>,
     overrides: AppChangeOverrides<'_>,
 ) -> AdmissionResult<AppChangeDecision<'guard, G, S>> {
     let generation = match (change, generation) {
@@ -191,8 +196,8 @@ pub fn admit_app_change<'guard, G, S: ComponentSource>(
                 bail!("the generation components belong to another generation");
             }
             let scope = Scope::App(app.to_owned());
-            let active = floor.and_then(AppFloor::active);
-            let floor = app_floor(&scope, floor)?;
+            let active = floor.as_ref().and_then(AppFloor::active);
+            let floor = app_floor(&scope, floor.as_ref())?;
             // Activating the active generation again keeps the version that runs.
             if active != Some(number)
                 && let Err(rejection) = check_versions(

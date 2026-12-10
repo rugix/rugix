@@ -215,7 +215,7 @@ pub(crate) mod testing {
         )?;
         let floor = match reader.bundle().scope()? {
             rugix_admission::Scope::App(app) => {
-                Some(rugix_admission::AppFloor::loaded(&app, None, None))
+                Some(rugix_admission::AppFloor::loaded(&(), &app, None, None))
             }
             _ => None,
         };
@@ -226,7 +226,7 @@ pub(crate) mod testing {
                     rugix_admission::BundlePolicy::new(),
                 ),
                 None,
-                floor.as_ref(),
+                floor,
                 Some(&AdmissionOverride::skip_compatibility_check()),
                 None,
             )?

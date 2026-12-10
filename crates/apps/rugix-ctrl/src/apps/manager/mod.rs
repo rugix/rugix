@@ -48,6 +48,8 @@ const APP_DIRECTORY_FORMAT_VERSION: u32 = 1;
 pub struct AppLock {
     /// Name of the locked app.
     app: String,
+    /// Directory of the apps whose manager took the lock.
+    apps_dir: PathBuf,
     /// Advisory lock on the app's lock file.
     _flock: nix::fcntl::Flock<fs::File>,
 }
@@ -74,6 +76,11 @@ impl AppLock {
     /// Name of the locked app.
     pub fn app(&self) -> &str {
         &self.app
+    }
+
+    /// Whether the lock protects an app of `manager`.
+    pub(crate) fn protects(&self, manager: &AppManager) -> bool {
+        self.apps_dir == manager.apps_dir
     }
 }
 
@@ -284,6 +291,7 @@ impl AppManager {
             .whatever("unable to acquire app lock")?;
         let lock = AppLock {
             app: app_name.to_owned(),
+            apps_dir: self.apps_dir.clone(),
             _flock: lock,
         };
         if self.app_dir(app_name).is_dir() {

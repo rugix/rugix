@@ -1,6 +1,7 @@
 //! Versions and products that bundles declare, for rollback protection.
 
 use std::collections::BTreeMap;
+use std::marker::PhantomData;
 
 use reportify::ResultExt;
 use reportify::bail;
@@ -145,25 +146,47 @@ impl BundlePolicy {
 ///
 /// The floor is the highest floor that a generation of the app declared whose
 /// activation committed. It survives removing the app.
-#[derive(Debug, Clone)]
-pub struct AppFloor {
+///
+/// A floor borrows the lock under which it was loaded, so that it cannot outlive that
+/// hold of the lock, and each decision consumes one, so that a floor loaded before a
+/// change of the app cannot be reused for a later decision.
+///
+/// ```compile_fail,E0597
+/// use rugix_admission::AppFloor;
+/// let floor = {
+///     let lock = ();
+///     AppFloor::loaded(&lock, "app", None, None)
+/// };
+/// drop(floor);
+/// ```
+#[derive(Debug)]
+pub struct AppFloor<'lock> {
     app: String,
     floor: Option<Version>,
     active: Option<u64>,
+    lock: PhantomData<&'lock ()>,
 }
 
-impl AppFloor {
-    /// Floor of `app` that the device's loader found, with the generation that the app's
-    /// state names as active, if any.
+impl<'lock> AppFloor<'lock> {
+    /// Floor of `app` that the device's loader found while holding `lock`, the lock
+    /// that serializes the changes of the app's floor, with the generation that the
+    /// app's state names as active, if any.
     ///
     /// Rugix Ctrl creates this value only in its loader of app floors, which Clippy's
     /// `disallowed-methods` lint enforces, so that decisions on an app always consider
     /// its floor.
-    pub fn loaded(app: &str, floor: Option<Version>, active: Option<u64>) -> Self {
+    pub fn loaded<L>(
+        lock: &'lock L,
+        app: &str,
+        floor: Option<Version>,
+        active: Option<u64>,
+    ) -> Self {
+        let _ = lock;
         Self {
             app: app.to_owned(),
             floor,
             active,
+            lock: PhantomData,
         }
     }
 
@@ -188,7 +211,7 @@ impl AppFloor {
 /// Fails if the scope is an app and `floor` is not its floor.
 pub(crate) fn app_floor<'floor>(
     scope: &Scope,
-    floor: Option<&'floor AppFloor>,
+    floor: Option<&'floor AppFloor<'_>>,
 ) -> AdmissionResult<Option<&'floor Version>> {
     match (scope, floor) {
         (Scope::App(app), Some(floor)) if floor.app == *app => Ok(floor.floor()),

@@ -254,7 +254,7 @@ fn app_changes_check_the_activated_generation() {
     let downgrade = VersionOverride::allow_downgrade();
     let decide = |change: AppChange,
                   target: Option<GenerationComponents<()>>,
-                  floor: Option<&AppFloor>,
+                  floor: Option<AppFloor<'static>>,
                   version: Option<&VersionOverride>| {
         let mut guard = ();
         admit_app_change(
@@ -275,13 +275,13 @@ fn app_changes_check_the_activated_generation() {
             Err(AppChangeRejected::Incompatible(_)) => panic!("the check is skipped"),
         })
     };
-    let floor = AppFloor::loaded("web", Some(version("2.0")), Some(1));
+    let floor = || AppFloor::loaded(&(), "web", Some(version("2.0")), Some(1));
 
     assert_eq!(
         decide(
             AppChange::Activate(2),
             Some(generation(2, "2.1", &[])),
-            Some(&floor),
+            Some(floor()),
             None
         )
         .unwrap(),
@@ -291,7 +291,7 @@ fn app_changes_check_the_activated_generation() {
         decide(
             AppChange::Activate(3),
             Some(generation(3, "1.9", &[])),
-            Some(&floor),
+            Some(floor()),
             None
         )
         .unwrap(),
@@ -301,7 +301,7 @@ fn app_changes_check_the_activated_generation() {
         decide(
             AppChange::Activate(3),
             Some(generation(3, "1.9", &[])),
-            Some(&floor),
+            Some(floor()),
             Some(&downgrade)
         )
         .unwrap(),
@@ -311,7 +311,7 @@ fn app_changes_check_the_activated_generation() {
         decide(
             AppChange::Activate(3),
             Some(generation(3, "2.1", &["panel"])),
-            Some(&floor),
+            Some(floor()),
             Some(&downgrade)
         )
         .unwrap(),
@@ -322,7 +322,7 @@ fn app_changes_check_the_activated_generation() {
         decide(
             AppChange::Activate(1),
             Some(generation(1, "1.0", &[])),
-            Some(&floor),
+            Some(floor()),
             None
         )
         .unwrap(),
@@ -341,12 +341,12 @@ fn app_changes_check_the_activated_generation() {
         )
         .is_err()
     );
-    let other = AppFloor::loaded("db", None, None);
+    let other = AppFloor::loaded(&(), "db", None, None);
     assert!(
         decide(
             AppChange::Activate(2),
             Some(generation(2, "2.1", &[])),
-            Some(&other),
+            Some(other),
             None
         )
         .is_err()

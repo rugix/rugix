@@ -108,7 +108,7 @@ pub(crate) fn admitted_for_tests(
 ) -> rugix_bundle::reader::AdmittedReader {
     let floor = match reader.bundle().scope().unwrap() {
         rugix_admission::Scope::App(app) => {
-            Some(rugix_admission::AppFloor::loaded(&app, None, None))
+            Some(rugix_admission::AppFloor::loaded(&(), &app, None, None))
         }
         _ => None,
     };
@@ -119,7 +119,7 @@ pub(crate) fn admitted_for_tests(
                 rugix_admission::BundlePolicy::new(),
             ),
             None,
-            floor.as_ref(),
+            floor,
             Some(&rugix_admission::AdmissionOverride::skip_compatibility_check()),
             None,
         )
@@ -158,7 +158,7 @@ pub(crate) fn app_change_for_tests<'guard>(
         app,
         change,
         generation,
-        Some(&rugix_admission::AppFloor::loaded(app, None, None)),
+        Some(rugix_admission::AppFloor::loaded(&(), app, None, None)),
         rugix_admission::AppChangeOverrides {
             compatibility: Some(&skip),
             version: None,

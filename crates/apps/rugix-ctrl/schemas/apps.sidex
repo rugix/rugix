@@ -146,11 +146,21 @@ record AppGeneration {
     /// Garbage collection keeps such a generation until it is activated or a newer
     /// generation is activated.
     staged?: bool,
-    /// Version that the generation's bundle declares in its authenticated header.
+}
+
+/// Versions that the authenticated header of a generation's bundle declares.
+///
+/// Stored in `.rugix/versions.json` of the generation, apart from its other metadata:
+/// Rugix Ctrl releases without versions rewrite `generation.json` on activation and
+/// would drop these fields from it. Written once, before the generation is marked
+/// complete. Generations installed by those releases have none.
+#[json(rename_all = "camelCase")]
+record AppGenerationVersions {
+    /// Version that the bundle declares.
     version?: string,
-    /// Version floor that the generation's bundle declares.
+    /// Version floor that the bundle declares.
     version_floor?: string,
-    /// Products that the generation's bundle is built for.
+    /// Products that the bundle is built for.
     products?: [string],
 }
 
