@@ -14,6 +14,7 @@ use rugix_bundle_core::encryption::BundleSealer;
 use rugix_bundle_core::encryption::Cipher;
 use rugix_bundle_core::encryption::ContentKey;
 use rugix_bundle_core::encryption::PreSharedKey;
+use rugix_bundle_core::encryption::SALT_SIZE;
 use rugix_bundle_core::encryption::SCHEME_V1;
 use rugix_bundle_core::format::BundleEncryption;
 use rugix_bundle_core::format::BundleHeader;
@@ -87,7 +88,9 @@ pub fn plain_header_raw() -> Vec<u8> {
 
 /// Encoded stored header of a bundle encrypted with `key`.
 pub fn sealed_header_raw(key: &ContentKey) -> Vec<u8> {
-    let salt = [0x5a; 32];
+    let salt: [u8; SALT_SIZE] = aws_lc_rs::rand::generate(&aws_lc_rs::rand::SystemRandom::new())
+        .expect("test bundles need a fresh salt")
+        .expose();
     let sealer = BundleSealer::new(key, Cipher::Aes256Gcm, &salt).unwrap();
     let sealed = SealedBundleHeader {
         hash_algorithm: HashAlgorithm::Sha256,
