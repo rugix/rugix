@@ -144,6 +144,7 @@ block-encoding = {{ chunker = "fixed-64", hash-algorithm = "sha256", deduplicate
 [[payloads]]
 filename = "script"
 delivery = {{ type = "execute", handler = ["sh", "-e"] }}
+block-encoding = {{ chunker = "fixed-64" }}
 
 [[payloads]]
 filename = "patch"
@@ -154,6 +155,7 @@ block-encoding = {{ chunker = "fixed-64" }}
 [[payloads]]
 filename = "archive"
 delivery = {{ type = "app-archive", app = "demo" }}
+block-encoding = {{ chunker = "fixed-64" }}
 "#)).unwrap();
         let path = root.join("bundle.rugixb");
         let header_hash = rugix_bundle::builder::pack(root, &path)

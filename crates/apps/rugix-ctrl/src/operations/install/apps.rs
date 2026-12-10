@@ -94,13 +94,6 @@ pub(crate) fn install_payloads(
         .next_payload()
         .whatever("unable to read payload")?
     {
-        let block_encoding = payload.header().block_encoding.as_ref();
-        if block_encoding.is_none() && !options.insecure_allow_missing_block_index {
-            bail!(
-                "payload {} does not have a block index, refusing to install",
-                payload.idx()
-            );
-        }
         let payload_entry = payload.entry();
         if let Some(format::PayloadDelivery::AppFile(type_app_file)) = payload_entry.delivery() {
             let payload_path = ValidatedRelativePath::new(type_app_file.path.clone())
@@ -128,22 +121,14 @@ pub(crate) fn install_payloads(
                 .as_file()
                 .try_clone()
                 .whatever("unable to clone temp file handle")?;
-            let block_provider = block_encoding.map(|block_encoding| {
-                let mut provider = BlockProvider::new(
-                    block_encoding.chunker.clone(),
-                    block_encoding.hash_algorithm,
-                );
-                provider.add_store(app_manager.store());
-                provider
-            });
+            let block_encoding = payload.block_encoding();
+            let mut block_provider = BlockProvider::new(
+                block_encoding.chunker.clone(),
+                block_encoding.hash_algorithm,
+            );
+            block_provider.add_store(app_manager.store());
             payload
-                .decode_into(
-                    temporary_file,
-                    block_provider
-                        .as_ref()
-                        .map(|provider| provider as &dyn StoredBlockProvider),
-                    &mut progress,
-                )
+                .decode_into(temporary_file, Some(&block_provider), &mut progress)
                 .whatever("unable to decode app archive payload")?;
             let archive_file = File::open(temporary_archive.path())
                 .whatever("unable to reopen archive for extraction")?;
@@ -244,18 +229,17 @@ fn install_app_file(
         .whatever("app-file path contains a symbolic link")?;
     let file_path = generation.dir.join(payload_path);
     let block_provider = app_file_block_provider(generation, payload_path, &payload)?;
-    let block_provider = block_provider
-        .as_ref()
-        .map(|provider| provider as &dyn StoredBlockProvider);
+    let block_provider = Some(&block_provider as &dyn StoredBlockProvider);
     let delta_encoding = payload.entry().delta_encoding.clone();
     let mut store_writer = if store {
         // Blocks of a delta payload encode the patch, not the file, so the file is
         // chunked like files that do not arrive as blocks.
-        let (chunker, hash_algorithm) = match &payload.header().block_encoding {
-            Some(encoding) if delta_encoding.is_none() => {
+        let (chunker, hash_algorithm) = match delta_encoding {
+            None => {
+                let encoding = payload.block_encoding();
                 (encoding.chunker.clone(), encoding.hash_algorithm)
             }
-            _ => (DEFAULT_CHUNKER, DEFAULT_HASH_ALGORITHM),
+            Some(_) => (DEFAULT_CHUNKER, DEFAULT_HASH_ALGORITHM),
         };
         Some(
             generation
@@ -366,15 +350,13 @@ fn install_app_file(
 /// Collect local block candidates for an `app-file` payload.
 ///
 /// Candidates come from indexed copies of the file in earlier generations and from
-/// the store. Returns `None` when the payload lacks a block encoding.
+/// the store.
 fn app_file_block_provider(
     generation: &NewGeneration<'_>,
     payload_path: &ValidatedRelativePath,
     payload: &PayloadReader<'_>,
-) -> CtrlResult<Option<BlockProvider>> {
-    let Some(block_encoding) = payload.header().block_encoding.as_ref() else {
-        return Ok(None);
-    };
+) -> CtrlResult<BlockProvider> {
+    let block_encoding = payload.block_encoding();
     let mut provider = BlockProvider::new(
         block_encoding.chunker.clone(),
         block_encoding.hash_algorithm,
@@ -403,7 +385,7 @@ fn app_file_block_provider(
         }
     }
     provider.add_store(generation.manager.store());
-    Ok(Some(provider))
+    Ok(provider)
 }
 
 /// Source file of a delta payload.

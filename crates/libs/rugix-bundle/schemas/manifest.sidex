@@ -34,6 +34,9 @@ record Payload {
     /// Filename of the payload file.
     filename: string,
     /// Block encoding.
+    ///
+    /// Required. Devices verify every block of a payload before they use it, so Rugix
+    /// Bundler refuses to build a payload without a block encoding.
     block_encoding?: BlockEncoding,
     /// Payload file has been delta encoded.
     /// 

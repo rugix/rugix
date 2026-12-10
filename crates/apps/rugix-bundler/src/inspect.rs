@@ -40,6 +40,10 @@ pub(crate) fn inspect(inspect_cmd: &InspectCmd) -> BundleResult<()> {
         };
         reader.unseal(&ContentKey::load(content_key)?)?;
     }
+    // Reading every payload header rejects payloads without a block encoding.
+    while let Some(payload) = reader.next_payload()? {
+        payload.skip()?;
+    }
     let header = reader.header()?;
     println!("Payloads:");
     for (idx, entry) in header.payload_index.iter().enumerate() {

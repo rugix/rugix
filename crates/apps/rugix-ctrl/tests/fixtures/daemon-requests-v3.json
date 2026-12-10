@@ -57,7 +57,6 @@
           101
         ],
         "insecure_skip_bundle_verification": false,
-        "insecure_allow_missing_block_index": false,
         "skip_compatibility_check": false,
         "app_configuration": {
           "port": 8080
@@ -77,7 +76,6 @@
         "bundle_hash": null,
         "root_cert": null,
         "insecure_skip_bundle_verification": false,
-        "insecure_allow_missing_block_index": false,
         "skip_compatibility_check": false,
         "app_configuration": null,
         "app_origin": null,

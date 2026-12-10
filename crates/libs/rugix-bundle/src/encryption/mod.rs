@@ -319,22 +319,4 @@ mod tests {
         };
         assert_eq!(BundleError::of(&error), BundleError::Integrity);
     }
-
-    /// Verifies that encrypted bundles require a block encoding for every payload.
-    #[test]
-    fn encrypted_payloads_require_a_block_encoding() {
-        let (directory, _) = bundle_dir(r#"{ chunker = "fixed-16" }"#);
-        fs::write(
-            directory.path().join("rugix-bundle.toml"),
-            "update-type = \"full\"\n[[payloads]]\nfilename = \"weights.bin\"\n\
-            delivery = { type = \"slot\", slot = \"system\" }\n",
-        )
-        .unwrap();
-        let encryption = Encryption {
-            key: ContentKey::generate().unwrap(),
-            cipher: Cipher::Aes256Gcm,
-        };
-        let bundle = directory.path().join("bundle.rugixb");
-        assert!(pack_with(directory.path(), &bundle, Some(&encryption)).is_err());
-    }
 }

@@ -166,12 +166,6 @@ pub enum UpdateCommand {
         /// flag allows the installation of update bundles without either of those.
         #[clap(long)]
         insecure_skip_bundle_verification: bool,
-        /// Allow payloads without a block index (insecure, do not use in production).
-        ///
-        /// By default, payloads without a block index are rejected during installation.
-        /// This flag allows installing update payloads that lack a block index.
-        #[clap(long)]
-        insecure_allow_missing_block_index: bool,
         /// Skip component compatibility checks.
         #[clap(long)]
         skip_compatibility_check: bool,
@@ -379,12 +373,6 @@ pub enum AppsCommand {
         /// flag allows the installation of app bundles without either of those.
         #[clap(long)]
         insecure_skip_bundle_verification: bool,
-        /// Allow payloads without a block index (insecure, do not use in production).
-        ///
-        /// By default, payloads without a block index are rejected during installation.
-        /// This flag allows installing app payloads that lack a block index.
-        #[clap(long)]
-        insecure_allow_missing_block_index: bool,
         /// Skip component compatibility checks.
         #[clap(long)]
         skip_compatibility_check: bool,

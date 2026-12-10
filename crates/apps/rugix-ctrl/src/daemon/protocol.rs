@@ -38,8 +38,9 @@ use crate::operations::system::RebootSystem;
 const MAGIC: [u8; 4] = *b"RGXD";
 /// Version of the protocol, which changes with any incompatible change.
 ///
-/// Version 2 delivers app log records as events.
-const VERSION: u16 = 2;
+/// Version 2 delivers app log records as events. Version 3 removes the option to install
+/// payloads without a block index.
+const VERSION: u16 = 3;
 
 /// An operation supported by the private daemon protocol.
 pub(crate) trait DaemonOperation: Operation {

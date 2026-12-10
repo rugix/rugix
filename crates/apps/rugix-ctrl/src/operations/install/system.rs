@@ -167,13 +167,6 @@ pub(crate) fn install_payloads(
         .next_payload()
         .whatever("unable to read payload")?
     {
-        let block_encoding = payload.header().block_encoding.as_ref();
-        if block_encoding.is_none() && !options.insecure_allow_missing_block_index {
-            bail!(
-                "payload {} does not have a block index, refusing to install",
-                payload.idx()
-            );
-        }
         let payload_entry = payload.entry();
         let destination = payload_destinations.get(payload.idx()).ok_or_else(|| {
             whatever!("payload {} is missing from the bundle index", payload.idx())
@@ -253,17 +246,13 @@ fn install_slot_payload<F: FnMut(&BundleProgress)>(
         payload.idx(),
         slot.name()
     );
-    let block_provider = payload
-        .header()
-        .block_encoding
-        .as_ref()
-        .map(|block_encoding| {
-            prepare_block_provider(system, slot, block_encoding, compute_missing_block_indices)
-        })
-        .transpose()?;
-    let provider = block_provider
-        .as_ref()
-        .map(|provider| provider as &dyn StoredBlockProvider);
+    let block_provider = prepare_block_provider(
+        system,
+        slot,
+        payload.block_encoding(),
+        compute_missing_block_indices,
+    )?;
+    let provider = Some(&block_provider as &dyn StoredBlockProvider);
     payload_db::erase(slot.name())?;
     let _write_guard = if let SlotKind::File { path } = slot.kind() {
         system
@@ -838,7 +827,7 @@ mod tests {
     }
 
     /// Build an execute bundle whose handler records startup and script output.
-    fn execute_bundle(block_encoding: bool) -> (TempDir, Vec<u8>, HashDigest) {
+    fn execute_bundle() -> (TempDir, Vec<u8>, HashDigest) {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
         fs::create_dir(root.join("payloads")).unwrap();
@@ -852,17 +841,13 @@ mod tests {
             b"printf started > \"$1\"\nexec /bin/sh -s -- \"$2\"\n",
         )
         .unwrap();
-        let encoding = if block_encoding {
-            "\n[payloads.block-encoding]\nchunker = \"fixed-64\"\n"
-        } else {
-            ""
-        };
         fs::write(
             root.join("rugix-bundle.toml"),
             format!(
                 "update-type = \"incremental\"\n\n[[payloads]]\nfilename = \"script.sh\"\n\
                  [payloads.delivery]\ntype = \"execute\"\n\
-                 handler = [\"/bin/sh\", {:?}, {:?}, {:?}]\n{encoding}",
+                 handler = [\"/bin/sh\", {:?}, {:?}, {:?}]\n\
+                 [payloads.block-encoding]\nchunker = \"fixed-64\"\n",
                 root.join("handler.sh"),
                 root.join("started"),
                 root.join("output"),
@@ -876,15 +861,10 @@ mod tests {
     }
 
     /// Install an authenticated incremental bundle without device or bootloader state.
-    fn install_execute_bundle(
-        bytes: &[u8],
-        hash: HashDigest,
-        allow_missing_index: bool,
-    ) -> CtrlResult<SystemRebootMode> {
+    fn install_execute_bundle(bytes: &[u8], hash: HashDigest) -> CtrlResult<SystemRebootMode> {
         let system = test_system("slots = {}\nboot-groups = {}", None);
         let options = BundleInstallOptions {
             bundle_hash: Some(hash),
-            insecure_allow_missing_block_index: allow_missing_index,
             ..BundleInstallOptions::default()
         };
         let reader = BundleReader::start(
@@ -903,32 +883,20 @@ mod tests {
         )
     }
 
-    /// Missing indices are rejected before the execute handler can start.
+    /// Verifies that an execute payload runs its handler with the verified payload.
     #[test]
-    fn execute_payload_requires_index_before_starting_handler() {
-        let (directory, bytes, hash) = execute_bundle(false);
-        let error = install_execute_bundle(&bytes, hash, false).unwrap_err();
-        assert!(error.to_string().contains("does not have a block index"));
-        assert!(!directory.path().join("started").exists());
-        assert!(!directory.path().join("output").exists());
-    }
-
-    /// Indexed payloads and the explicit missing-index override retain their behavior.
-    #[test]
-    fn execute_payload_runs_when_indexed_or_explicitly_allowed() {
-        for (indexed, allow_missing_index) in [(true, false), (true, true), (false, true)] {
-            let (directory, bytes, hash) = execute_bundle(indexed);
-            let result = install_execute_bundle(&bytes, hash, allow_missing_index).unwrap();
-            assert!(matches!(result, SystemRebootMode::No));
-            assert_eq!(
-                fs::read(directory.path().join("started")).unwrap(),
-                b"started"
-            );
-            assert_eq!(
-                fs::read(directory.path().join("output")).unwrap(),
-                b"genuine"
-            );
-        }
+    fn execute_payload_runs_its_handler() {
+        let (directory, bytes, hash) = execute_bundle();
+        let result = install_execute_bundle(&bytes, hash).unwrap();
+        assert!(matches!(result, SystemRebootMode::No));
+        assert_eq!(
+            fs::read(directory.path().join("started")).unwrap(),
+            b"started"
+        );
+        assert_eq!(
+            fs::read(directory.path().join("output")).unwrap(),
+            b"genuine"
+        );
     }
 
     fn slot_delivery(slot: &'static str) -> Option<SystemDelivery<'static>> {

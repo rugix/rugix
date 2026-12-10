@@ -106,10 +106,8 @@
 //! so rejected candidates can still use those incoming bytes. Stream corruption
 //! fails consumption because an earlier interval cannot be requested again.
 //!
-//! A payload without block encoding is copied sequentially and checked against its
-//! complete payload hash before target finalization. Per-block verification
-//! requires a block encoding; an installer can enforce that requirement before
-//! calling `decode_into`.
+//! Payloads without a block encoding are rejected: every byte that reaches a target
+//! must be verified first.
 //!
 //! # Progress, Bounds, and Failures
 //!
@@ -431,7 +429,7 @@ impl BundleReader {
                 if payload_header
                     .block_encoding
                     .as_ref()
-                    .is_none_or(|encoding| encoding.block_sizes.is_none())
+                    .is_some_and(|encoding| encoding.block_sizes.is_none())
                 {
                     bail!("encrypted payloads must use a block encoding with block sizes");
                 }
@@ -439,11 +437,21 @@ impl BundleReader {
             }
             None => decode_slice(&header_bytes)?,
         };
+        // Every block is verified before it is used, which requires a block encoding.
+        let format::PayloadHeader {
+            block_encoding: Some(block_encoding),
+        } = payload_header
+        else {
+            bail!(
+                "payload {this_payload} has no block encoding, which this version does not \
+                support; rebuild the bundle with `block-encoding` set for every payload"
+            );
+        };
         let remaining_data = skip_until_value(&mut self.cursor, tags::PAYLOAD_DATA)?;
         Ok(Some(PayloadReader {
             idx: this_payload,
             reader: self,
-            header: payload_header,
+            block_encoding,
             remaining_data,
         }))
     }
@@ -476,7 +484,7 @@ pub struct BundleProgress {
 pub struct PayloadReader<'r> {
     idx: usize,
     reader: &'r mut BundleReader,
-    header: format::PayloadHeader,
+    block_encoding: format::BlockEncoding,
     remaining_data: NumBytes,
 }
 
@@ -491,9 +499,9 @@ impl PayloadReader<'_> {
         self.idx
     }
 
-    /// Verified payload metadata describing its block encoding.
-    pub fn header(&self) -> &format::PayloadHeader {
-        &self.header
+    /// Verified block encoding of the payload.
+    pub fn block_encoding(&self) -> &format::BlockEncoding {
+        &self.block_encoding
     }
 
     /// Whether decoding the payload reads earlier blocks back from its target.
@@ -504,9 +512,7 @@ impl PayloadReader<'_> {
     ///
     /// Decompresses the block hashes of the payload, which decoding does again.
     pub fn reads_back_blocks(&self) -> BundleResult<bool> {
-        let Some(encoding) = &self.header.block_encoding else {
-            return Ok(false);
-        };
+        let encoding = &self.block_encoding;
         if !encoding.deduplicated {
             return Ok(false);
         }
@@ -539,88 +545,52 @@ impl PayloadReader<'_> {
         Ok(())
     }
 
-    fn read(&mut self, buf: &mut [u8]) -> BundleResult<usize> {
-        let max_chunk = buf
-            .byte_len()
-            .min(self.remaining_data)
-            .expect_usize("clamped to an in-memory buffer's own length, always fits into usize");
-        if max_chunk == 0 {
-            return Ok(0);
-        }
-        let read = self.reader.cursor.read(&mut buf[..max_chunk])?;
-        self.remaining_data -=
-            NumBytes::expect_from_usize(read, "bytes actually read always fit into u64");
-        Ok(read)
-    }
-
     /// Resolve decoded bytes, write them in order, and return verified payload metadata.
     ///
-    /// Block-encoded payloads are verified before each write. Local block candidates
+    /// Every block is verified before it is written. Local block candidates
     /// are read through `provider`; rejected candidates fall back to bundle bytes.
     /// Progress is reported after writes. The target is finalized after complete
     /// payload-hash verification and closing-framing validation, so that it sees the end
-    /// of a payload only if the payload is valid.
-    ///
-    /// Payloads without block encoding are streamed with whole-payload verification
-    /// before finalization. Any failure aborts consumption; earlier writes can remain.
+    /// of a payload only if the payload is valid. Any failure aborts consumption; earlier
+    /// writes can remain.
     pub fn decode_into<T: PayloadTarget, F: FnMut(&BundleProgress)>(
         mut self,
         mut target: T,
         provider: Option<&dyn StoredBlockProvider>,
         progress: &mut F,
     ) -> BundleResult<DecodedPayloadInfo> {
-        let mut buffer = vec![0; 8192];
         let mut payload_hasher = self.reader.hash_algorithm.hasher();
         let mut bytes_written = NumBytes::ZERO;
-        let block_index = if let Some(block_encoding) = self.header.block_encoding {
-            let decryption = self.reader.keys.as_ref().map(|keys| BlockDecryption {
-                keys,
-                payload: self.idx,
-            });
-            let mut fetcher = BlockFetcher::new(
-                &mut self.reader.cursor,
-                block_encoding,
-                self.remaining_data,
-                provider,
-                decryption,
-                self.reader.options,
-            )?;
-            while let Some(block) = fetcher.next(&mut target)? {
-                target.write_block(&VerifiedBlock {
-                    hash: &block.hash,
-                    data: &block.data,
-                    compressed: block
-                        .compressed
-                        .as_ref()
-                        .map(|(format, bytes)| CompressedBlock {
-                            format: *format,
-                            bytes,
-                        }),
-                })?;
-                payload_hasher.update(&block.data);
-                bytes_written += block.data.byte_len();
-                progress(&fetcher.progress());
-            }
-            self.remaining_data = NumBytes::ZERO;
-            Some(fetcher.finish()?)
-        } else {
-            // The next chunk is the whole payload.
-            self.reader
-                .cursor
-                .hint_sequential_bytes(self.remaining_data);
-            loop {
-                let read = self.read(&mut buffer)?;
-                if read == 0 {
-                    break;
-                }
-                target.write(&buffer[..read])?;
-                payload_hasher.update(&buffer[..read]);
-                bytes_written +=
-                    NumBytes::expect_from_usize(read, "bytes actually read always fit into u64");
-                progress(&self.reader.progress());
-            }
-            None
-        };
+        let decryption = self.reader.keys.as_ref().map(|keys| BlockDecryption {
+            keys,
+            payload: self.idx,
+        });
+        let mut fetcher = BlockFetcher::new(
+            &mut self.reader.cursor,
+            self.block_encoding,
+            self.remaining_data,
+            provider,
+            decryption,
+            self.reader.options,
+        )?;
+        while let Some(block) = fetcher.next(&mut target)? {
+            target.write_block(&VerifiedBlock {
+                hash: &block.hash,
+                data: &block.data,
+                compressed: block
+                    .compressed
+                    .as_ref()
+                    .map(|(format, bytes)| CompressedBlock {
+                        format: *format,
+                        bytes,
+                    }),
+            })?;
+            payload_hasher.update(&block.data);
+            bytes_written += block.data.byte_len();
+            progress(&fetcher.progress());
+        }
+        self.remaining_data = NumBytes::ZERO;
+        let block_index = fetcher.finish()?;
         if self.remaining_data != NumBytes::ZERO {
             bail!(
                 "payload contains {} trailing encoded bytes",
@@ -646,7 +616,7 @@ impl PayloadReader<'_> {
         Ok(DecodedPayloadInfo {
             hash: payload_hash,
             size: bytes_written,
-            block_index,
+            block_index: Some(block_index),
         })
     }
 }
@@ -657,7 +627,10 @@ pub struct DecodedPayloadInfo {
     pub hash: HashDigest,
     /// Total decoded bytes written to the target.
     pub size: NumBytes,
-    /// Verified block index of the decoded payload, when included in the bundle.
+    /// Verified block index of the decoded payload.
+    ///
+    /// Decoding always produces one. It is absent only for output that an installer
+    /// reconstructs itself, such as the output of a static delta.
     pub block_index: Option<crate::block_encoding::block_index::BlockIndex>,
 }
 
@@ -1181,6 +1154,47 @@ mod tests {
         assert!(validate_block_metadata_lengths(64, 32, Some(8)).is_ok());
         assert!(validate_block_metadata_lengths(63, 32, Some(8)).is_err());
         assert!(validate_block_metadata_lengths(64, 32, Some(7)).is_err());
+    }
+
+    /// Verifies that a payload without a block encoding is rejected before any of its
+    /// bytes can be decoded.
+    #[test]
+    fn payloads_without_block_encoding_are_rejected() {
+        let payload_header = format::PayloadHeader {
+            block_encoding: None,
+        };
+        let header_bytes = format::encode::to_vec(&payload_header, tags::PAYLOAD_HEADER);
+        let hash_algorithm = HashAlgorithm::Sha256;
+        let mut header = empty_header();
+        header.payload_index.push(format::PayloadEntry {
+            type_slot: None,
+            type_execute: None,
+            type_app_file: None,
+            type_app_archive: None,
+            header_hash: format::Bytes {
+                raw: hash_algorithm.hash(&header_bytes).as_bytes().to_vec(),
+            },
+            file_hash: format::Bytes {
+                raw: hash_algorithm.hash(b"payload").as_bytes().to_vec(),
+            },
+            delta_encoding: None,
+        });
+        let mut bytes = Vec::new();
+        write_segment_start(&mut bytes, tags::BUNDLE).unwrap();
+        bytes.extend(format::encode::to_vec(&header, tags::BUNDLE_HEADER));
+        write_segment_start(&mut bytes, tags::PAYLOADS).unwrap();
+        write_segment_start(&mut bytes, tags::PAYLOAD).unwrap();
+        bytes.extend(header_bytes);
+        crate::format::stlv::write_value(&mut bytes, tags::PAYLOAD_DATA, b"payload").unwrap();
+        write_segment_end(&mut bytes, tags::PAYLOAD).unwrap();
+        write_segment_end(&mut bytes, tags::PAYLOADS).unwrap();
+        write_segment_end(&mut bytes, tags::BUNDLE).unwrap();
+
+        let mut reader = BundleReader::start(stream(&bytes), None).unwrap();
+        let Err(error) = reader.next_payload() else {
+            panic!("a payload without block encoding must be rejected");
+        };
+        assert!(format!("{error:?}").contains("has no block encoding"));
     }
 
     #[test]
