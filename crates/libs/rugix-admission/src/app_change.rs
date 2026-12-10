@@ -66,11 +66,13 @@ impl<S> GenerationComponents<S> {
     }
 }
 
-/// Exclusive hold of `guard`, the lock on changes of active generations, with the
-/// installed components loaded while it is held.
+/// Exclusive hold of `guard`, the lock on changes of active generations, with what the
+/// device's loader found while holding it: the installed components and the floor of the
+/// app whose generation is activated.
 ///
-/// Each decision consumes one, so that every decision is made against components loaded
-/// under the lock, and at most one admitted change per hold of the lock is pending.
+/// Each decision consumes one, so that every decision is made against components and a
+/// floor loaded under the lock, and at most one admitted change per hold of the lock is
+/// pending.
 ///
 /// ```compile_fail,E0499
 /// use rugix_admission::Locked;
@@ -84,27 +86,41 @@ impl<S> GenerationComponents<S> {
 pub struct Locked<'guard, G, S> {
     guard: &'guard mut G,
     installed: Option<Installed<S>>,
+    floor: Option<AppFloor<'guard>>,
 }
 
 impl<'guard, G, S> Locked<'guard, G, S> {
-    /// Hold `guard` with the components that the device's loader found while holding it.
+    /// Hold `guard` with what the device's loader found while holding it: the installed
+    /// components, unless an override skips the compatibility check, and, for an
+    /// activation, the floor of the app.
     ///
     /// Rugix Ctrl creates this value only in its loader of installed components, which
     /// Clippy's `disallowed-methods` lint enforces.
-    pub fn loaded(guard: &'guard mut G, inventory: Inventory<S>) -> Self {
+    pub fn loaded(
+        guard: &'guard mut G,
+        inventory: Option<Inventory<S>>,
+        floor: Option<AppFloor<'guard>>,
+    ) -> Self {
         Self {
             guard,
-            installed: Some(Installed { inventory }),
+            installed: inventory.map(|inventory| Installed { inventory }),
+            floor,
         }
     }
 
-    /// Hold `guard` without the installed components, for changes whose check an
-    /// override skips.
+    /// Hold `guard` without the installed components or a floor, for deactivations whose
+    /// compatibility check an override skips.
     pub fn without_components(guard: &'guard mut G) -> Self {
         Self {
             guard,
             installed: None,
+            floor: None,
         }
+    }
+
+    /// Floor of the app that the loader found, if any.
+    pub fn floor(&self) -> Option<&AppFloor<'guard>> {
+        self.floor.as_ref()
     }
 }
 
@@ -171,11 +187,11 @@ pub struct AppChangeOverrides<'overrides> {
     pub version: Option<&'overrides VersionOverride>,
 }
 
-/// Decide whether `change` of `app` may happen under `policy`, with the lock and the
-/// installed components of `locked`.
+/// Decide whether `change` of `app` may happen under `policy`, with the lock, the
+/// installed components, and the app's floor of `locked`.
 ///
 /// Activating a generation needs the components and versions it declares, as
-/// `generation`, which must be those of the activated generation, and the app's `floor`.
+/// `generation`, which must be those of the activated generation, and the app's floor.
 /// Its product and version are checked first, see
 /// [`check_versions`](crate::check_versions), unless it is the generation that the app's
 /// state names as active. The change is then admitted if the components after it are
@@ -187,9 +203,13 @@ pub fn admit_app_change<'guard, G, S: ComponentSource>(
     app: &str,
     change: AppChange,
     generation: Option<GenerationComponents<S>>,
-    floor: Option<AppFloor<'_>>,
     overrides: AppChangeOverrides<'_>,
 ) -> AdmissionResult<AppChangeDecision<'guard, G, S>> {
+    let Locked {
+        guard,
+        installed,
+        floor,
+    } = locked;
     let generation = match (change, generation) {
         (AppChange::Activate(number), Some(generation)) => {
             if generation.app != app || generation.generation != number {
@@ -217,7 +237,6 @@ pub fn admit_app_change<'guard, G, S: ComponentSource>(
         }
         (AppChange::Deactivate, _) => None,
     };
-    let Locked { guard, installed } = locked;
     let admitted = AppChangeAdmitted {
         guard,
         app: app.to_owned(),

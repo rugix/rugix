@@ -258,12 +258,11 @@ fn app_changes_check_the_activated_generation() {
                   version: Option<&VersionOverride>| {
         let mut guard = ();
         admit_app_change(
-            Locked::<(), ()>::without_components(&mut guard),
+            Locked::<(), ()>::loaded(&mut guard, None, floor),
             &policy,
             "web",
             change,
             target,
-            floor,
             AppChangeOverrides {
                 compatibility: Some(&skip),
                 version,

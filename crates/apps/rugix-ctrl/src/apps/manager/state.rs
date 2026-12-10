@@ -137,16 +137,15 @@ impl AppManager {
         let Some(floor) = record_floor(&state)? else {
             return Ok(());
         };
-        if self
+        if !self
             .recorded_floor(app_name)?
             .is_some_and(|recorded| recorded >= floor)
         {
-            return Ok(());
+            // Rewriting the record makes it durable, so that the floor is recorded only
+            // for an activation that survives a crash.
+            rugix_fs::durable::atomic_write(&path, &content)
+                .whatever("unable to synchronize app state")?;
         }
-        // Rewriting the record makes it durable, so that the floor is recorded only for
-        // an activation that survives a crash.
-        rugix_fs::durable::atomic_write(&path, &content)
-            .whatever("unable to synchronize app state")?;
         self.raise_floor(app_name, &floor)
     }
 

@@ -5,6 +5,7 @@
 //! admission, so it is part of Rugix's audited critical path.
 
 use reportify::ResultExt;
+use rugix_admission::AppChange;
 use rugix_admission::GenerationComponents;
 use rugix_admission::Installed;
 use rugix_admission::Locked;
@@ -13,7 +14,9 @@ use super::ComponentLocation;
 use super::InstalledComponents;
 use super::load_root_components;
 use crate::apps::manager::ActivationLock;
+use crate::apps::manager::AppLock;
 use crate::apps::manager::AppManager;
+use crate::apps::manager::load_floor;
 use crate::error::CtrlResult;
 
 /// Load the installed components from the component directories and the active
@@ -54,21 +57,33 @@ pub(crate) fn load_generation_components(
     ))
 }
 
-/// Load the installed components while `activation` is held, for deciding on a change of
-/// an app's active generation.
+/// Hold `activation` with what a decision on `change` of the app that `lock` protects
+/// needs, loaded while it is held: the installed components, unless `skip_components`,
+/// and, for an activation, the app's floor.
 #[expect(
     clippy::disallowed_methods,
     reason = "the loader of installed components is their only source"
 )]
-pub(crate) fn load_installed_locked<'guard>(
+pub(crate) fn load_locked<'guard>(
     apps: &AppManager,
+    lock: &'guard AppLock,
     activation: &'guard mut ActivationLock,
+    change: AppChange,
+    skip_components: bool,
 ) -> CtrlResult<Locked<'guard, ActivationLock, ComponentLocation>> {
     if !activation.protects(apps) {
         reportify::bail!("the activation lock does not protect the apps it loads");
     }
-    Ok(Locked::loaded(
-        activation,
-        InstalledComponents::load(apps)?.inventory(),
-    ))
+    let floor = match change {
+        AppChange::Activate(_) => {
+            Some(load_floor(apps, lock).whatever("unable to load the app's floor")?)
+        }
+        AppChange::Deactivate => None,
+    };
+    let inventory = if skip_components {
+        None
+    } else {
+        Some(InstalledComponents::load(apps)?.inventory())
+    };
+    Ok(Locked::loaded(activation, inventory, floor))
 }

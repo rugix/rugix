@@ -49,7 +49,7 @@ mod installed;
 
 pub(crate) use installed::load_generation_components;
 pub(crate) use installed::load_installed;
-pub(crate) use installed::load_installed_locked;
+pub(crate) use installed::load_locked;
 
 const SYSTEM_COMPONENTS_DIR: &str = "/usr/lib/rugix/components";
 const LOCAL_COMPONENTS_DIR: &str = "/etc/rugix/components";

@@ -328,7 +328,11 @@ fn installed_components_are_needed_only_for_checks() {
 #[test]
 fn app_changes_must_keep_requirements_satisfied() {
     fn locked(guard: &mut ()) -> Locked<'_, (), Source> {
-        Locked::loaded(guard, installed().inventory().clone())
+        Locked::loaded(
+            guard,
+            Some(installed().inventory().clone()),
+            Some(AppFloor::loaded(&(), "platform", None, None)),
+        )
     }
     fn generation(number: u64) -> GenerationComponents<Source> {
         let file = b"id = \"system\"\n".as_slice();
@@ -359,7 +363,6 @@ fn app_changes_must_keep_requirements_satisfied() {
             "platform",
             AppChange::Activate(number),
             components,
-            Some(AppFloor::loaded(&(), "platform", None, None)),
             AppChangeOverrides::default(),
         )
     }
@@ -375,7 +378,6 @@ fn app_changes_must_keep_requirements_satisfied() {
         &policy(false),
         "other",
         AppChange::Deactivate,
-        None,
         None,
         AppChangeOverrides::default(),
     )
@@ -398,7 +400,6 @@ fn app_changes_must_keep_requirements_satisfied() {
             "web",
             AppChange::Deactivate,
             None,
-            None,
             overrides
         )
         .unwrap()
@@ -411,7 +412,6 @@ fn app_changes_must_keep_requirements_satisfied() {
             &policy(false),
             "web",
             AppChange::Deactivate,
-            None,
             None,
             AppChangeOverrides::default()
         )

@@ -8,7 +8,6 @@ use rugix_admission::AppChange;
 use rugix_admission::AppChangeAdmitted;
 use rugix_admission::AppChangeOverrides;
 use rugix_admission::AppChangeRejected;
-use rugix_admission::Locked;
 use rugix_authorization::AppLifecycle;
 use rugix_bundle::manifest::AppExport;
 use rugix_bundle::manifest::app_exports::ManifestExport;
@@ -28,7 +27,6 @@ use crate::apps::manager::Activation;
 use crate::apps::manager::ActivationLock;
 use crate::apps::manager::AppLock;
 use crate::apps::manager::AppManager;
-use crate::apps::manager::load_floor;
 use crate::error::CtrlResult;
 use crate::schema::apps::AppConfiguration;
 use crate::schema::apps::AppState;
@@ -786,7 +784,7 @@ fn resolve_app_status(
 #[expect(clippy::too_many_arguments, reason = "each input decides admission")]
 pub(crate) fn admit_app_change<'guard>(
     manager: &AppManager,
-    lock: &AppLock,
+    lock: &'guard AppLock,
     activation: &'guard mut ActivationLock,
     policy: &AdmissionPolicy,
     app: &str,
@@ -794,18 +792,18 @@ pub(crate) fn admit_app_change<'guard>(
     overrides: AppChangeOverrides<'_>,
     report: impl FnOnce(ComponentsCheckOutput) -> CtrlResult<()>,
 ) -> CtrlResult<AppChangeAdmitted<'guard, ActivationLock>> {
-    let (generation, floor) = match change {
-        AppChange::Activate(generation) => (
-            Some(crate::components::load_generation_components(
-                manager, app, generation,
-            )?),
-            Some(load_floor(manager, lock).whatever("unable to load the app's floor")?),
-        ),
-        AppChange::Deactivate => (None, None),
+    let generation = match change {
+        AppChange::Activate(generation) => Some(crate::components::load_generation_components(
+            manager, app, generation,
+        )?),
+        AppChange::Deactivate => None,
     };
+    let skips_compatibility = overrides.compatibility.is_some();
+    let locked =
+        crate::components::load_locked(manager, lock, activation, change, skips_compatibility)?;
     // The version override matters only if it admits a generation below its minimum.
     let skips_minimum = overrides.version.is_some()
-        && match (change, &generation, &floor) {
+        && match (change, &generation, locked.floor()) {
             (AppChange::Activate(number), Some(generation), Some(floor))
                 if floor.active() != Some(number) =>
             {
@@ -822,16 +820,8 @@ pub(crate) fn admit_app_change<'guard>(
             }
             _ => false,
         };
-    let skips_compatibility = overrides.compatibility.is_some();
-    let locked = if skips_compatibility {
-        Locked::without_components(activation)
-    } else {
-        crate::components::load_installed_locked(manager, activation)?
-    };
-    match rugix_admission::admit_app_change(
-        locked, policy, app, change, generation, floor, overrides,
-    )
-    .whatever("unable to check app compatibility")?
+    match rugix_admission::admit_app_change(locked, policy, app, change, generation, overrides)
+        .whatever("unable to check app compatibility")?
     {
         Ok(admitted) => {
             if skips_compatibility {

@@ -192,10 +192,17 @@ minimums anyway.
   `src/apps/manager/tests.rs`: `floors_rise_with_committed_activations_and_survive_removal`,
   `outgoing_floors_are_recorded_before_their_record_is_replaced`,
   `floors_survive_state_records_of_older_releases`,
+  `versions_survive_generation_metadata_of_older_releases`,
   `failed_activations_do_not_raise_floors`,
   `failed_link_publication_keeps_the_committed_activation`,
-  `recovery_restores_the_previous_generation_instead_of_a_refused_one`, and
-  `garbage_collection_removes_refused_generations`.
+  `recovery_restores_the_previous_generation_instead_of_a_refused_one`,
+  `recovery_completes_the_floors_of_unsynced_activations`,
+  `recorded_floors_are_made_durable_before_they_are_relied_on`,
+  `recovery_records_floors_before_it_repairs_links`,
+  `floors_are_loaded_only_under_the_lock_of_their_manager`, and
+  `garbage_collection_removes_refused_generations`. The `compile_fail` examples
+  of `AppFloor` and `Locked` check that a floor cannot outlive the lock it was
+  loaded under and that each decision takes its own.
 
 ### Authorization
 

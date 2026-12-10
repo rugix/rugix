@@ -73,6 +73,11 @@ impl AppManager {
     pub fn recover_app(&self, lock: &AppLock, policy: &BundlePolicy) -> AppsResult<()> {
         let app_name = lock.app();
         let state = self.read_state(app_name)?;
+        // An activation whose record could not be made durable has not recorded its
+        // floor yet. This does not depend on the `current` link.
+        if let AppState::Active(..) = state {
+            self.complete_floor(app_name)?;
+        }
         self.sync_current_generation(app_name, &state)?;
         match state {
             AppState::Switching(AppStateSwitching {
@@ -208,11 +213,8 @@ impl AppManager {
                     }
                 }
             }
-            // An activation whose record could not be made durable has not recorded its
-            // floor yet.
-            AppState::Active(..) => self.complete_floor(app_name)?,
-            // Nothing to recover.
-            AppState::Inactive => {}
+            // Nothing else to recover.
+            AppState::Inactive | AppState::Active(..) => {}
         }
         Ok(())
     }

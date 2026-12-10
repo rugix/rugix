@@ -13,6 +13,7 @@
 //! device accepts, so it is part of Rugix's audited critical path.
 
 use std::fs;
+use std::path::Path;
 use std::path::PathBuf;
 
 use reportify::ResultExt;
@@ -46,18 +47,40 @@ impl AppManager {
         }
     }
 
-    /// Raise the recorded floor of `app` to `floor`, keeping a higher recorded floor.
+    /// Durably raise the recorded floor of `app` to `floor`, keeping a higher recorded
+    /// floor.
     ///
     /// The caller holds the lock of `app`, which serializes the writes of its ledger.
     pub(crate) fn raise_floor(&self, app: &str, floor: &Version) -> AppsResult<()> {
+        self.raise_floor_with(
+            app,
+            floor,
+            |path, content| {
+                rugix_fs::durable::atomic_write(path, content)
+                    .whatever("unable to record app floor")
+            },
+            sync_ledger,
+        )
+    }
+
+    /// Raise the recorded floor of `app` with `write`, or make a recorded floor at least
+    /// as high durable with `sync`.
+    pub(super) fn raise_floor_with(
+        &self,
+        app: &str,
+        floor: &Version,
+        write: impl FnOnce(&Path, &[u8]) -> AppsResult<()>,
+        sync: impl FnOnce(&Path) -> AppsResult<()>,
+    ) -> AppsResult<()> {
+        let path = self.floor_path(app)?;
         if self
             .recorded_floor(app)?
             .is_some_and(|recorded| recorded >= *floor)
         {
-            return Ok(());
+            // An earlier write may have replaced the file without making it durable.
+            return sync(&path);
         }
-        rugix_fs::durable::atomic_write(&self.floor_path(app)?, floor.to_string().as_bytes())
-            .whatever("unable to record app floor")
+        write(&path, floor.to_string().as_bytes())
     }
 
     /// Effective floor of `app`: the higher of its recorded floor and the floor that the
@@ -67,6 +90,17 @@ impl AppManager {
         let active = record_floor(&self.read_state(app)?)?;
         Ok(recorded.max(active))
     }
+}
+
+/// Make the ledger file at `path` and its directory entries durable.
+fn sync_ledger(path: &Path) -> AppsResult<()> {
+    let ledger = path.parent().expect("ledger files are in a directory");
+    for path in [path, ledger, ledger.parent().unwrap_or(Path::new("/"))] {
+        fs::File::open(path)
+            .and_then(|file| file.sync_all())
+            .whatever("unable to synchronize recorded app floor")?;
+    }
+    Ok(())
 }
 
 /// Floor that an app state record carries, which only the records naming an active

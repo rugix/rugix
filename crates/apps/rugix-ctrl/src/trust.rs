@@ -153,12 +153,15 @@ pub(crate) fn app_change_for_tests<'guard>(
     };
     let skip = rugix_admission::AdmissionOverride::skip_compatibility_check();
     rugix_admission::admit_app_change::<_, ()>(
-        rugix_admission::Locked::without_components(activation),
+        rugix_admission::Locked::loaded(
+            activation,
+            None,
+            Some(rugix_admission::AppFloor::loaded(&(), app, None, None)),
+        ),
         &AdmissionPolicy::from_device_configuration(false, rugix_admission::BundlePolicy::new()),
         app,
         change,
         generation,
-        Some(rugix_admission::AppFloor::loaded(&(), app, None, None)),
         rugix_admission::AppChangeOverrides {
             compatibility: Some(&skip),
             version: None,

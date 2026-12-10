@@ -2112,6 +2112,87 @@ fn recovery_completes_the_floors_of_unsynced_activations() {
     );
 }
 
+/// Verifies that a recorded floor that a failed write left behind is made durable
+/// before it is relied on, so that a sync failure after the ledger's rename cannot lose
+/// the floor.
+#[test]
+fn recorded_floors_are_made_durable_before_they_are_relied_on() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = temporary_manager(&tempdir);
+    let floor = version("2.0");
+    // The ledger is replaced, but its directory cannot be synchronized.
+    assert!(
+        manager
+            .raise_floor_with(
+                "example",
+                &floor,
+                |path, content| {
+                    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    std::fs::write(path, content).unwrap();
+                    Err(reportify::whatever!("unable to synchronize directory"))
+                },
+                |_| unreachable!("nothing is recorded yet"),
+            )
+            .is_err()
+    );
+    // The retry finds the floor and makes it durable instead of trusting it.
+    let mut synced = None;
+    manager
+        .raise_floor_with(
+            "example",
+            &floor,
+            |_, _| unreachable!("the floor is recorded already"),
+            |path| {
+                synced = Some(path.to_owned());
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(synced, Some(tempdir.path().join("app-floors/example")));
+    // A failure to make it durable fails the raise.
+    assert!(
+        manager
+            .raise_floor_with(
+                "example",
+                &floor,
+                |_, _| unreachable!("the floor is recorded already"),
+                |_| Err(reportify::whatever!("unable to synchronize file")),
+            )
+            .is_err()
+    );
+    manager.raise_floor("example", &floor).unwrap();
+}
+
+/// Verifies that recovery records the floor of an active generation even if it cannot
+/// repair the `current` link.
+#[test]
+fn recovery_records_floors_before_it_repairs_links() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let manager = temporary_manager(&tempdir);
+    setup_versioned_generation(&manager, "example", 1, "#!/bin/sh\n", "2.0", Some("2.0"));
+    let lock = manager.lock_app("example").unwrap();
+    let app_dir = manager.app_dir("example");
+    std::fs::write(
+        app_dir.join(".rugix/state.json"),
+        serde_json::to_string(&AppState::Active(
+            AppStateActive::new(1).with_version_floor(Some("2.0".into())),
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    // A regular file in place of the link cannot be repaired.
+    std::fs::write(app_dir.join("current"), "").unwrap();
+    assert!(
+        manager
+            .recover_app(&lock, &rugix_admission::BundlePolicy::new())
+            .is_err()
+    );
+    assert_eq!(
+        manager.recorded_floor("example").unwrap(),
+        Some(version("2.0"))
+    );
+}
+
 /// Verifies that the floor of an app is loaded only with a lock of the same app
 /// manager.
 #[test]
