@@ -71,7 +71,7 @@ pub(crate) fn install_payloads(
         .lock_app(&app_name)
         .whatever("unable to lock app")?;
 
-    admit_bundle(
+    let versions = admit_bundle(
         bundle_reader.bundle(),
         admission_policy,
         || crate::components::InstalledComponents::load(app_manager),
@@ -180,7 +180,7 @@ pub(crate) fn install_payloads(
             .with_staged(options.skip_app_activation.then_some(true)),
         )
         .whatever("unable to write generation metadata")?;
-    AppManager::finalize_generation(&generation_dir)
+    AppManager::finalize_generation(&generation_dir, &versions)
         .whatever("unable to finalize app generation")?;
     if options.skip_app_activation {
         info!(app = %app_name, generation, "installed app generation without activating it");
@@ -207,11 +207,15 @@ pub(crate) fn install_payloads(
     // workload. The generation is finalized first, so a rejected document leaves a
     // complete generation that `apps activate --config` can take over without
     // downloading the bundle again.
-    let target = app_manager
-        .prepare_configuration(&lock, generation, options.app_configuration.as_ref())
-        .whatever("unable to prepare app configuration")?;
     app_manager
-        .activate_deployment(&lock, target)
+        .activate_generation(
+            &lock,
+            generation,
+            options.app_configuration.as_ref(),
+            admission_policy.bundles(),
+            super::version_override(options.allow_downgrade).as_ref(),
+            |_| {}, // Admission already reported the version override for this bundle.
+        )
         .whatever("unable to activate app generation")?;
 
     Ok(())

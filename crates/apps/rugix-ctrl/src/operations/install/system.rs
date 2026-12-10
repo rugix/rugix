@@ -879,7 +879,9 @@ mod tests {
         install_payloads(
             &system,
             &Config::default(),
-            &crate::trust::DeviceConfiguration::for_tests(Config::default()).admission_policy(),
+            &crate::trust::DeviceConfiguration::for_tests(Config::default())
+                .admission_policy()
+                .unwrap(),
             reader,
             None,
             &options,
@@ -904,7 +906,9 @@ mod tests {
                 "[compatibility]\nrequire-bundle-components = {required}\n"
             ))
             .unwrap();
-            let policy = crate::trust::DeviceConfiguration::for_tests(config).admission_policy();
+            let policy = crate::trust::DeviceConfiguration::for_tests(config)
+                .admission_policy()
+                .unwrap();
             let result = super::super::admit_bundle(
                 reader.bundle(),
                 &policy,
@@ -1115,6 +1119,8 @@ mod tests {
             hash_algorithm: si_crypto_hashes::HashAlgorithm::Sha256,
             components: None,
             payload_index: vec![entry(delta_encoding)],
+            version: None,
+            products: Vec::new(),
         };
         assert!(super::preflight_system_payloads(&header(None), &system, None).is_ok());
         let delta = format::DeltaEncoding {

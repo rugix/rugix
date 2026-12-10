@@ -12,6 +12,10 @@ record SystemInfoOutput {
     boot?: BootInfoOutput,
     /// Information about the state management mechanism.
     state: StateInfoOutput,
+    /// Product that system bundles must list, if configured.
+    product?: string,
+    /// Minimum version of full and incremental system updates, if configured.
+    minimum_system_version?: string,
 }
 
 /// Information about the state management mechanism.
@@ -105,6 +109,8 @@ record AppInfoOutput {
     /// Exports of the active generation that this Rugix Ctrl can fully interpret, in
     /// the order of its manifest, if a generation is active.
     exports?: [AppExportOutput],
+    /// Minimum version of the app's generations, if any applies.
+    minimum_version?: string,
 }
 
 /// Service of an app's workload offered for access from outside the device.
@@ -151,6 +157,16 @@ record GenerationInfoOutput {
     origin?: AppOrigin,
     /// Whether the generation was installed with `apps install --no-activate`.
     staged: bool,
+    /// Version that the generation's bundle declares, if any.
+    version?: string,
+    /// Products that the generation's bundle is built for, if any.
+    products?: [string],
+    /// Why the device refuses to activate the generation, if it does, for example
+    /// because its version is below the minimum.
+    ///
+    /// The active generation keeps running even if it is refused. Install a newer
+    /// version to replace it.
+    refused?: string,
 }
 
 /// Log record of an app's workload, as printed by `apps logs --json`, one per line.

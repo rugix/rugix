@@ -1,17 +1,30 @@
 //! Device component policy and explicit compatibility override.
 
+use super::versions::BundlePolicy;
+
 /// Device policy for admitting updates.
 #[derive(Debug)]
 pub struct AdmissionPolicy {
     require_bundle_components: bool,
+    bundles: BundlePolicy,
 }
 
 impl AdmissionPolicy {
-    /// Policy from the device configuration.
-    pub fn from_device_configuration(require_bundle_components: bool) -> Self {
+    /// Policy from the device configuration, with the versions and products that it
+    /// accepts.
+    pub fn from_device_configuration(
+        require_bundle_components: bool,
+        bundles: BundlePolicy,
+    ) -> Self {
         Self {
             require_bundle_components,
+            bundles,
         }
+    }
+
+    /// Versions and products that the policy accepts.
+    pub fn bundles(&self) -> &BundlePolicy {
+        &self.bundles
     }
 
     /// Whether bundles must declare their components.

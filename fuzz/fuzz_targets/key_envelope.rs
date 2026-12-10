@@ -35,6 +35,8 @@ static HEADER: LazyLock<Vec<u8>> = LazyLock::new(|| {
             hash_algorithm: HashAlgorithm::Sha256,
             components: None,
             payload_index: Vec::new(),
+            version: None,
+            products: Vec::new(),
         },
         tags::BUNDLE_HEADER,
     )

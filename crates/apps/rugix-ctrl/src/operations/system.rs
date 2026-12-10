@@ -29,12 +29,20 @@ impl Operation for QuerySystem {
 
     fn execute(
         self,
-        _context: &ExecutionContext<'_>,
+        context: &ExecutionContext<'_>,
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
     ) -> CtrlResult<Self::Output> {
         let system = System::initialize()?;
-        query_system(&system)
+        let policy = context.admission_policy()?;
+        let bundles = policy.bundles();
+        Ok(query_system(&system)?
+            .with_product(bundles.product().map(Into::into))
+            .with_minimum_system_version(
+                bundles
+                    .minimum_system_version()
+                    .map(|version| version.to_string().into()),
+            ))
     }
 }
 

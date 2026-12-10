@@ -16,6 +16,7 @@ use rugix_bundle::signature::load_device_signatures;
 use rugix_bundle_core::TrustConfig;
 use tracing::warn;
 
+use crate::config::bundle_policy;
 use crate::config::load_ctrl_config;
 use crate::error::CtrlResult;
 use crate::schema::config::Config;
@@ -46,15 +47,17 @@ impl DeviceConfiguration {
         &self.config
     }
 
-    /// Admission policy that the configuration declares.
-    pub(crate) fn admission_policy(&self) -> AdmissionPolicy {
-        AdmissionPolicy::from_device_configuration(
+    /// Admission policy that the configuration declares, including the versions and
+    /// products of the bundles that the device accepts.
+    pub(crate) fn admission_policy(&self) -> CtrlResult<AdmissionPolicy> {
+        Ok(AdmissionPolicy::from_device_configuration(
             self.config
                 .compatibility
                 .as_ref()
                 .and_then(|compatibility| compatibility.require_bundle_components)
                 .unwrap_or(false),
-        )
+            bundle_policy(&self.config)?,
+        ))
     }
 
     /// Load the trust anchors that the configuration declares.

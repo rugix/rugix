@@ -77,11 +77,26 @@ pub fn pack_with(
     dst: &Path,
     encryption: Option<&Encryption>,
 ) -> BundleResult<HashDigest> {
-    let manifest = toml::from_str::<BundleManifest>(
+    pack_manifest(path, read_manifest(path)?, dst, encryption)
+}
+
+/// Read the bundle manifest `rugix-bundle.toml` of the bundle directory `path`.
+pub fn read_manifest(path: &Path) -> BundleResult<BundleManifest> {
+    toml::from_str::<BundleManifest>(
         &std::fs::read_to_string(path.join("rugix-bundle.toml"))
             .whatever("unable to read bundle manifest")?,
     )
-    .whatever("unable to parse bundle manifest")?;
+    .whatever("unable to parse bundle manifest")
+}
+
+/// Pack a bundle like [`pack_with`], with `manifest` instead of the bundle directory's
+/// manifest.
+pub fn pack_manifest(
+    path: &Path,
+    manifest: BundleManifest,
+    dst: &Path,
+    encryption: Option<&Encryption>,
+) -> BundleResult<HashDigest> {
     manifest::validate_manifest(&manifest)?;
     let hash_algorithm = manifest.hash_algorithm.map_or(
         si_crypto_hashes::HashAlgorithm::Sha512_256,
@@ -95,6 +110,8 @@ pub fn pack_with(
         hash_algorithm,
         components: load_bundle_components(path)?,
         payload_index: Vec::new(),
+        version: manifest.version.as_deref().map(str::to_owned),
+        products: manifest::manifest_products(&manifest),
     };
     let sealing = encryption.map(BundleSealing::new).transpose()?;
     let mut prepared_payloads = Vec::new();

@@ -134,6 +134,31 @@ refuse downgrades.
   and component checks in Rugix Ctrl's `components` module. The installer tests
   verify that undeclared system updates can be decided without loading components.
 
+### Rollback Protection
+
+Rugix Ctrl checks versions and products in the authenticated bundle header.
+Set `product` in `/etc/rugix/ctrl.toml` to require that product in system
+bundles and in app bundles that declare a product list. Set `minimum-system`
+and `minimum-apps` under `[versions]` to set the system minimum and per-app
+minimums. Rugix Ctrl checks each app generation's recorded version and products
+against the current policy when switching to it. `--insecure-allow-downgrade`
+skips the version comparison and still checks the product. Daemon clients need
+`dangerously-insecure` to use it.
+
+- `test_security_rollback.py` checks that refused incremental updates never run
+  their scripts and refused full updates preserve the spare partitions and boot
+  selection. It also checks that a running daemon reads a changed
+  policy and `system info` reports the configured product and minimum.
+- `test_security_rollback_apps.py` checks that refused app installs create no
+  generation and refused activations and rollbacks keep the active generation.
+  A policy change can make a staged generation ineligible. Garbage collection
+  follows its normal retention rules. `apps info` reports
+  the minimum and each generation's version, products, and reason for refusal,
+  if any. An app below a raised minimum keeps running and can be restored after
+  a failed update.
+- Rust tests cover version and product checks, bundle encoding, Bundler
+  options, configuration validation, and app recovery.
+
 ### Trust Boundary
 
 Clippy checks calls that widen device trust. Audited call sites document their

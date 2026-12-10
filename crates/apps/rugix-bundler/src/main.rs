@@ -16,6 +16,7 @@ mod inspect;
 mod signatures;
 mod simulation;
 mod unpack;
+mod versioning;
 
 fn main() -> BundleResult<()> {
     let args = Args::parse();
@@ -24,8 +25,11 @@ fn main() -> BundleResult<()> {
         .init();
     match args.cmd {
         Cmd::Bundle(create_cmd) => {
-            let hash = rugix_bundle::builder::pack_with(
+            let mut manifest = rugix_bundle::builder::read_manifest(&create_cmd.src)?;
+            create_cmd.versioning.apply(&mut manifest);
+            let hash = rugix_bundle::builder::pack_manifest(
                 &create_cmd.src,
+                manifest,
                 &create_cmd.dst,
                 encryption::encryption(&create_cmd.encryption)?.as_ref(),
             )?;
@@ -39,7 +43,7 @@ fn main() -> BundleResult<()> {
             println!("{hash}");
         }
         Cmd::Inspect(cmd) => inspect::inspect(&cmd)?,
-        Cmd::Apps(AppsCmd::Pack(pack_cmd)) => match pack_cmd {
+        Cmd::Apps(AppsCmd::Pack(pack_cmd)) => match *pack_cmd {
             AppsPackCmd::DockerCompose(cmd) => apps::pack_docker_compose(&cmd)?,
             AppsPackCmd::Binary(cmd) => apps::pack_binary(&cmd)?,
             AppsPackCmd::Generic(cmd) => apps::pack_generic(&cmd)?,

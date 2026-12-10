@@ -93,7 +93,7 @@ pub(crate) fn serve(settings: DaemonSettings) -> CtrlResult<()> {
         .whatever("unable to set daemon socket permissions")
         .field("socket", settings.socket_path.clone())?;
     let _socket_guard = SocketGuard::new(settings.socket_path.clone());
-    let device = Arc::new(DeviceConfiguration::load()?);
+    DeviceConfiguration::load()?;
     let policy = AdmissionPolicy::new(&settings);
     let daemon_info = settings.info();
     info!(socket = %settings.socket_path.display(), "Rugix Ctrl daemon listening");
@@ -121,13 +121,18 @@ pub(crate) fn serve(settings: DaemonSettings) -> CtrlResult<()> {
             continue;
         }
         let connection = ActiveConnection(active.clone());
-        let device = device.clone();
         let policy = policy.clone();
         let daemon_info = daemon_info.clone();
         let limits = ConnectionLimits::new(&settings);
         std::thread::spawn(move || {
             let _connection = connection;
-            if let Err(error) = handle_connection(socket, &device, &policy, &daemon_info, limits) {
+            if let Err(error) = handle_connection(
+                socket,
+                &DeviceConfiguration::load,
+                &policy,
+                &daemon_info,
+                limits,
+            ) {
                 warn!(error = ?error, "daemon connection failed");
             }
         });
@@ -136,7 +141,7 @@ pub(crate) fn serve(settings: DaemonSettings) -> CtrlResult<()> {
 
 fn handle_connection(
     mut socket: UnixStream,
-    device: &DeviceConfiguration,
+    load_device: &dyn Fn() -> CtrlResult<DeviceConfiguration>,
     policy: &AdmissionPolicy,
     daemon_info: &DaemonInfo,
     limits: ConnectionLimits,
@@ -192,7 +197,19 @@ fn handle_connection(
         operation,
         "admitted daemon request"
     );
-    dispatch(request, socket, device, daemon_info, limits)
+    let device = match load_device() {
+        Ok(device) => device,
+        Err(error) => {
+            write_error(
+                &mut socket,
+                max_control_frame_size,
+                ErrorKind::Operation,
+                "unable to load the Rugix Ctrl configuration".to_owned(),
+            )?;
+            return Err(error);
+        }
+    };
+    dispatch(request, socket, &device, daemon_info, limits)
 }
 
 /// Limits of one connection, taken from the daemon's settings.
@@ -830,13 +847,16 @@ mod tests {
             features: DaemonFeatureSettings::default(),
         };
         let policy = AdmissionPolicy::new(&settings);
-        let device = crate::trust::DeviceConfiguration::for_tests(Config::default());
 
         std::thread::scope(|scope| {
             let server = scope.spawn(|| {
                 handle_connection(
                     server,
-                    &device,
+                    &|| {
+                        Ok(crate::trust::DeviceConfiguration::for_tests(
+                            Config::default(),
+                        ))
+                    },
                     &policy,
                     &settings.info(),
                     ConnectionLimits::new(&settings),

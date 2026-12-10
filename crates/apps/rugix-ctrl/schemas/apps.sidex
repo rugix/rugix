@@ -133,6 +133,20 @@ record AppGeneration {
     staged?: bool,
 }
 
+/// Versions that the authenticated header of a generation's bundle declares.
+///
+/// Stored in `.rugix/versions.json` of the generation, apart from its other metadata:
+/// Rugix Ctrl releases without versions rewrite `generation.json` on activation and
+/// would drop these fields from it. Written once, before the generation is marked
+/// complete. Generations installed by those releases have none.
+#[json(rename_all = "camelCase")]
+record AppGenerationVersions {
+    /// Version that the bundle declares.
+    version?: string,
+    /// Products that the bundle is built for.
+    products?: [string],
+}
+
 /// Arbitrary JSON document describing where a generation came from.
 ///
 /// Rugix Ctrl stores it with the generation without interpreting it, so that the

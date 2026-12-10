@@ -8,6 +8,7 @@ use crate::components::admission::AdmissionPolicy;
 use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
+use rugix_bundle::manifest::versions::BundleVersions;
 use rugix_bundle::reader::AuthenticReader;
 use rugix_bundle::reader::BundleReader;
 use rugix_bundle::reader::BundleSource;
@@ -28,6 +29,7 @@ use tracing::warn;
 
 use self::overrides::admission_override;
 use self::overrides::verification_overrides;
+pub(crate) use self::overrides::version_override;
 use super::EventSink;
 use super::Operation;
 use super::local::ExecutionContext;
@@ -38,6 +40,7 @@ use crate::bundle::source::InstallSource;
 use crate::bundle::source::with_bundle_source;
 use crate::components::InstalledComponents;
 use crate::components::bundle_component_declarations;
+use crate::components::versions::check_versions;
 use crate::error::CtrlResult;
 use crate::schema::apps::AppConfiguration;
 use crate::schema::apps::AppOrigin;
@@ -151,6 +154,8 @@ pub enum BundleInstallEvent {
     },
     /// A component compatibility check was skipped.
     CompatibilityCheckSkipped { scope: String, reason: String },
+    /// The comparison of a version with its minimum was skipped.
+    VersionCheckSkipped { scope: String, reason: String },
     /// A component compatibility check failed.
     CompatibilityCheckFailed {
         /// Component compatibility report.
@@ -165,6 +170,9 @@ pub(crate) struct BundleInstallOptions {
     pub(crate) root_cert: Option<Vec<u8>>,
     pub(crate) insecure_skip_bundle_verification: bool,
     pub(crate) skip_compatibility_check: bool,
+    /// Allow a version below the minimum.
+    #[serde(default)]
+    pub(crate) allow_downgrade: bool,
     /// Device-specific configuration for the app installed by the bundle.
     pub(crate) app_configuration: Option<AppConfiguration>,
     /// Origin to record with the generation of the app installed by the bundle.
@@ -287,7 +295,7 @@ fn install_bundle(
         kind,
         |bundle_reader| match &target {
             ResolvedInstallTarget::Apps(manager) => {
-                let policy = context.admission_policy();
+                let policy = context.admission_policy()?;
                 apps::install_payloads(config, &policy, manager, bundle_reader, &options, events)?;
                 Ok(TargetInstallOutput::Apps)
             }
@@ -305,7 +313,7 @@ fn install_bundle(
                 let default_reboot = system::install_payloads(
                     &target.system,
                     config,
-                    &context.admission_policy(),
+                    &context.admission_policy()?,
                     bundle_reader,
                     target.boot_group(),
                     &options,
@@ -508,7 +516,7 @@ fn admit_bundle(
     options: &BundleInstallOptions,
     kind: BundleKind,
     events: &mut dyn EventSink<BundleInstallEvent>,
-) -> CtrlResult<()> {
+) -> CtrlResult<BundleVersions> {
     let scope = bundle
         .scope()
         .whatever("unable to check component compatibility")?;
@@ -522,13 +530,20 @@ fn admit_bundle(
         .then(load_installed)
         .transpose()
         .whatever("unable to load installed components")?;
+    let versions = BundleVersions::parse(header.version.as_deref(), &header.products)
+        .whatever::<crate::error::CtrlError>("invalid version or products in the bundle header")
+        .whatever("unable to check bundle admission")?;
     let declared = header
         .components
         .as_ref()
         .map(bundle_component_declarations)
         .transpose()
         .whatever::<crate::error::CtrlError>("invalid bundle component metadata")
-        .whatever("unable to check component compatibility")?;
+        .whatever("unable to check bundle admission")?;
+    let version_skip = version_override(options.allow_downgrade);
+    let version_skipped =
+        check_versions(policy.bundles(), &scope, &versions, version_skip.as_ref())
+            .map_err(|rejection| whatever!("{rejection}"))?;
     let skip_reason = if skip.is_some() {
         Some("explicit --skip-compatibility-check option")
     } else if !declares_components && policy.requires_bundle_components() {
@@ -545,10 +560,17 @@ fn admit_bundle(
     } else {
         Some("bundle component metadata is absent and not required by policy")
     };
+    if version_skipped {
+        warn!(scope = kind.scope(), "skipping version check");
+        events.emit(BundleInstallEvent::VersionCheckSkipped {
+            scope: kind.scope().to_owned(),
+            reason: "explicit --insecure-allow-downgrade option".to_owned(),
+        });
+    }
     if let Some(reason) = skip_reason {
         report_compatibility_skip(kind.scope(), reason, events);
     }
-    Ok(())
+    Ok(versions)
 }
 
 fn enforce_bundle_component_policy(

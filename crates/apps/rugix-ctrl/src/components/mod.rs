@@ -46,6 +46,7 @@ use crate::schema::output::UnsatisfiedRequirementProblemOutput;
 
 pub(crate) mod admission;
 mod format;
+pub(crate) mod versions;
 
 const SYSTEM_COMPONENTS_DIR: &str = "/usr/lib/rugix/components";
 const LOCAL_COMPONENTS_DIR: &str = "/etc/rugix/components";

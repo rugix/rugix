@@ -36,6 +36,9 @@
       "items": {
         "$ref": "#/$defs/rugix_ctrl.output.AppExportOutput"
       }
+    },
+    "minimumVersion": {
+      "type": "string"
     }
   },
   "required": [
@@ -407,6 +410,18 @@
         },
         "staged": {
           "type": "boolean"
+        },
+        "version": {
+          "type": "string"
+        },
+        "products": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "refused": {
+          "type": "string"
         }
       },
       "required": [
