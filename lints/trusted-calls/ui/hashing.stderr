@@ -1,8 +1,14 @@
 error: `hashing::pinned` changed since `trusted-calls.toml` approved it for `hashing::grant`: review the change and update its hash to "44fd1572880c699c8993a060a715d461346ad86ad13a65c932b31c13eb5a427a"
-  --> $DIR/hashing.rs:26:1
+  --> $DIR/hashing.rs:27:1
    |
 LL | pub fn pinned() -> u32 {
    | ^^^^^^^^^^^^^^^^^^^^^^
 
-error: aborting due to 1 previous error
+error: `hashing::included` changed since `trusted-calls.toml` approved it for `hashing::grant`: review the change and update its hash to "f3ffb2eda225353eb564cbe809b408caa667f5ce4d28e91df9c067b875805c1d"
+  --> $DIR/hashing.rs:32:1
+   |
+LL | pub fn included() -> u32 {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 2 previous errors
 

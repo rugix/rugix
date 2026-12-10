@@ -39,14 +39,17 @@ reason = "Fixture."
 [[restricted]]
 function = "hashing::grant"
 reason = "Fixture."
-callers = [{ function = "hashing::pinned", hash = "19da19d6142408861e9b52f22fc3b27db7e63cd17b2bd6646083940f65f95d9c", reason = "Fixture." }]
+callers = [
+    { function = "hashing::pinned", hash = "19da19d6142408861e9b52f22fc3b27db7e63cd17b2bd6646083940f65f95d9c", reason = "Fixture." },
+    { function = "hashing::included", hash = "1a9a988793295d111e791f061e80c8eacc698da76e95a88782baa92d31c684c8", reason = "Fixture." },
+]
 
 [[restricted]]
 function = "locations::grant"
 reason = "Fixture."
 callers = [
-    { function = "locations::first::located", hash = "42143391f659118a8cb8adbc6a54d783905b63469cbb87eec494732ec10e85d9", reason = "Fixture." },
-    { function = "locations::second::located", hash = "42143391f659118a8cb8adbc6a54d783905b63469cbb87eec494732ec10e85d9", reason = "Fixture." },
+    { function = "locations::first::located", hash = "260f184c3c3905a0d6cc0c2d4958797a3de634aed006e3fed58f42ea9038b055", reason = "Fixture." },
+    { function = "locations::second::located", hash = "260f184c3c3905a0d6cc0c2d4958797a3de634aed006e3fed58f42ea9038b055", reason = "Fixture." },
 ]
 
 [[restricted]]

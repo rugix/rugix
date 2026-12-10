@@ -69,5 +69,11 @@ error: `use` imports the restricted function `uses::grant`; name it by its path 
 LL | pub use grant as reexported;
    |         ^^^^^
 
-error: aborting due to 11 previous errors
+error: glob import brings the restricted function `uses::grant` into scope; import the items that you need instead
+  --> $DIR/uses.rs:86:13
+   |
+LL |     pub use super::*;
+   |             ^^^^^
+
+error: aborting due to 12 previous errors
 

@@ -81,6 +81,11 @@ mod imported {
 
 pub use grant as reexported;
 
+/// Re-exports everything, including the restricted function, which is reported.
+pub mod globbed {
+    pub use super::*;
+}
+
 fn main() {
     let _ = (POINTER, renamed::call());
 }

@@ -9,15 +9,18 @@
 //!   through a renamed import or a macro expansion, is inside an approved caller: the
 //!   function that encloses the use, with closures counting as their parent. Uses in
 //!   `const` and `static` initializers are never approved. No `use` item, including a
-//!   re-export, may import a restricted function; callers name it by its path.
+//!   re-export or a glob import, may import a restricted function; callers name it by its
+//!   path.
 //! - Every approved caller in the crate exists, uses the function, and matches its hash.
 //!   The hash covers the caller's visibility, its signature, its source tokens, the
 //!   function after macro expansion as the compiler prints it, and the definition path of
-//!   every path and method that it resolves, in order. The printed expansion omits
-//!   literals that macros create rather than the source, such as the lines that `line!()`
-//!   and logging macros embed. Edits, including a changed macro of the crate or a rebound
-//!   import, therefore change the hash; formatting, comments, and the position of the
-//!   caller in its file do not.
+//!   every path and method that it resolves, in order. The printed expansion normalizes
+//!   only the locations that macros record: the literals of `line!()`, `column!()`, and
+//!   `file!()`, and the line of the call in literals of dependencies' macros, such as the
+//!   callsite names of `tracing`. Edits, including a changed macro of the crate, a
+//!   changed included file, or a rebound import, therefore change the hash; formatting,
+//!   comments, and the position of the caller in its file do not. Updating a dependency
+//!   whose macro the caller uses may change the hash too.
 //! - An approved caller of a restricted function from another crate is itself restricted
 //!   and a trivial wrapper: its body is exactly one call of the function with its
 //!   parameters in order, without macros. The policy then pins the wrappers' callers,
@@ -52,7 +55,7 @@ pub mod policy;
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::Path;
 
 use rustc_hir::Expr;
@@ -227,15 +230,30 @@ impl<'tcx> LateLintPass<'tcx> for TrustedCalls {
         };
         if let Res::Def(_, def_id) = path.res {
             let item = def_path(cx.tcx, def_id);
-            if state.approved.contains_key(&item) && is_use_item(cx.tcx, hir_id) {
-                error(
+            match use_kind(cx.tcx, hir_id) {
+                Some(rustc_hir::UseKind::Glob) => {
+                    for function in glob_imports(cx.tcx, def_id, hir_id) {
+                        if state.approved.contains_key(&function) {
+                            error(
+                                cx.tcx,
+                                path.span,
+                                format!(
+                                    "glob import brings the restricted function `{function}` \
+                                     into scope; import the items that you need instead"
+                                ),
+                            );
+                        }
+                    }
+                }
+                Some(_) if state.approved.contains_key(&item) => error(
                     cx.tcx,
                     path.span,
                     format!(
                         "`use` imports the restricted function `{item}`; name it by its path \
                          in its approved callers instead"
                     ),
-                );
+                ),
+                _ => {}
             }
             check_confined(cx.tcx, state, &item, hir_id, path.span);
         }
@@ -258,15 +276,34 @@ impl<'tcx> LateLintPass<'tcx> for TrustedCalls {
     }
 }
 
-/// Whether `hir_id` is a `use` item.
-fn is_use_item(tcx: TyCtxt<'_>, hir_id: HirId) -> bool {
-    matches!(
-        tcx.hir_node(hir_id),
+/// The kind of import, if `hir_id` is a `use` item.
+fn use_kind(tcx: TyCtxt<'_>, hir_id: HirId) -> Option<rustc_hir::UseKind> {
+    match tcx.hir_node(hir_id) {
         rustc_hir::Node::Item(rustc_hir::Item {
-            kind: rustc_hir::ItemKind::Use(..),
+            kind: rustc_hir::ItemKind::Use(_, kind),
             ..
-        })
-    )
+        }) => Some(*kind),
+        _ => None,
+    }
+}
+
+/// Definition paths of the items that a glob import of `module` at `hir_id` brings into
+/// scope.
+fn glob_imports(tcx: TyCtxt<'_>, module: DefId, hir_id: HirId) -> Vec<String> {
+    if tcx.def_kind(module) != DefKind::Mod {
+        return Vec::new();
+    }
+    let children = match module.as_local() {
+        Some(local) => tcx.module_children_local(local),
+        None => tcx.module_children(module),
+    };
+    let importer = tcx.parent_module(hir_id).to_def_id();
+    children
+        .iter()
+        .filter(|child| child.vis.is_accessible_from(importer, tcx))
+        .filter_map(|child| child.res.opt_def_id())
+        .map(|def_id| def_path(tcx, def_id))
+        .collect()
 }
 
 /// Emit a hard error, which lint attributes cannot suppress.
@@ -492,13 +529,13 @@ pub fn caller_hash(tcx: TyCtxt<'_>, def_id: LocalDefId) -> String {
         tcx,
         typeck: tcx.typeck(def_id),
         paths: Vec::new(),
-        synthesized_literals: HashSet::new(),
+        locations: HashMap::new(),
     };
     for param in body.params {
         collector.visit_pat(param.pat);
     }
     collector.visit_expr(body.value);
-    let expanded = print_expanded(tcx, def_id, &collector.synthesized_literals);
+    let expanded = print_expanded(tcx, def_id, &collector.locations);
     let input = format!(
         "{visibility}\n{signature}\n{source}\n{expanded}\n{}",
         collector.paths.join("\n")
@@ -531,13 +568,29 @@ fn source_tokens(tcx: TyCtxt<'_>, def_id: LocalDefId) -> String {
     tokens.join(" ")
 }
 
-/// Brackets the literals that the printed code omits.
-const OMITTED_START: &str = "\u{0}";
-const OMITTED_END: &str = "\u{1}";
+/// Bracket a literal that records a location in the printed code: the start, then how
+/// to normalize it, then [`LOCATION_BODY`], the literal, and the end.
+const LOCATION_START: &str = "\u{0}";
+const LOCATION_BODY: &str = "\u{2}";
+const LOCATION_END: &str = "\u{1}";
+
+/// How the printed code normalizes a literal that records where a macro was called.
+#[derive(Debug, Clone, Copy)]
+enum Location {
+    /// A literal of `line!()`, `column!()`, or `file!()`, which records only the
+    /// location.
+    Whole,
+    /// A literal of a dependency's macro, in which the line of the call is replaced.
+    Line(usize),
+}
 
 /// Print the function `def_id` as the compiler sees it after macro expansion, without
-/// attributes and without `omitted` literals.
-fn print_expanded(tcx: TyCtxt<'_>, def_id: LocalDefId, omitted: &HashSet<HirId>) -> String {
+/// attributes, and with the `locations` normalized.
+fn print_expanded(
+    tcx: TyCtxt<'_>,
+    def_id: LocalDefId,
+    locations: &HashMap<HirId, Location>,
+) -> String {
     let item_ids = [rustc_hir::ItemId {
         owner_id: rustc_hir::OwnerId { def_id },
     }];
@@ -554,29 +607,57 @@ fn print_expanded(tcx: TyCtxt<'_>, def_id: LocalDefId, omitted: &HashSet<HirId>)
         FileName::Custom(String::new()),
         String::new(),
         &|_| &[],
-        &OmittingAnn { tcx, omitted },
+        &LocationAnn { tcx, locations },
     );
     let mut result = String::with_capacity(printed.len());
     let mut rest = printed.as_str();
-    while let Some(start) = rest.find(OMITTED_START) {
+    while let Some(start) = rest.find(LOCATION_START) {
         result.push_str(&rest[..start]);
-        result.push_str("<omitted>");
-        rest = &rest[start..];
-        rest = rest
-            .find(OMITTED_END)
-            .map_or("", |end| &rest[end + OMITTED_END.len()..]);
+        rest = &rest[start + LOCATION_START.len()..];
+        let end = rest.find(LOCATION_END).unwrap_or(rest.len());
+        let (header, literal) = rest[..end].split_once(LOCATION_BODY).unwrap_or(("", ""));
+        match header
+            .strip_prefix('L')
+            .and_then(|line| line.parse::<usize>().ok())
+        {
+            Some(line) => result.push_str(&replace_number(literal, line, "<line>")),
+            None => result.push_str("<location>"),
+        }
+        rest = rest.get(end + LOCATION_END.len()..).unwrap_or("");
     }
     result.push_str(rest);
     result
 }
 
-/// Prints items through the compiler and brackets the omitted literals.
-struct OmittingAnn<'a, 'tcx> {
-    tcx: TyCtxt<'tcx>,
-    omitted: &'a HashSet<HirId>,
+/// Replace the decimal runs in `text` that equal `number` with `replacement`.
+fn replace_number(text: &str, number: usize, replacement: &str) -> String {
+    let number = number.to_string();
+    let mut result = String::with_capacity(text.len());
+    let mut digits = String::new();
+    for c in text.chars().chain(std::iter::once(' ')) {
+        if c.is_ascii_digit() {
+            digits.push(c);
+            continue;
+        }
+        if digits == number {
+            result.push_str(replacement);
+        } else {
+            result.push_str(&digits);
+        }
+        digits.clear();
+        result.push(c);
+    }
+    result.pop();
+    result
 }
 
-impl rustc_hir_pretty::PpAnn for OmittingAnn<'_, '_> {
+/// Prints items through the compiler and brackets the literals that record locations.
+struct LocationAnn<'a, 'tcx> {
+    tcx: TyCtxt<'tcx>,
+    locations: &'a HashMap<HirId, Location>,
+}
+
+impl rustc_hir_pretty::PpAnn for LocationAnn<'_, '_> {
     fn nested(&self, state: &mut rustc_hir_pretty::State<'_>, nested: rustc_hir_pretty::Nested) {
         use rustc_hir_pretty::Nested;
         // The module lists the function as an item; associated functions print as such.
@@ -598,36 +679,38 @@ impl rustc_hir_pretty::PpAnn for OmittingAnn<'_, '_> {
 
     fn pre(&self, state: &mut rustc_hir_pretty::State<'_>, node: rustc_hir_pretty::AnnNode<'_>) {
         if let rustc_hir_pretty::AnnNode::Expr(expr) = node
-            && self.omitted.contains(&expr.hir_id)
+            && let Some(location) = self.locations.get(&expr.hir_id)
         {
-            state.word(OMITTED_START);
+            let header = match location {
+                Location::Whole => "W".to_owned(),
+                Location::Line(line) => format!("L{line}"),
+            };
+            state.word(format!("{LOCATION_START}{header}{LOCATION_BODY}"));
         }
     }
 
     fn post(&self, state: &mut rustc_hir_pretty::State<'_>, node: rustc_hir_pretty::AnnNode<'_>) {
         if let rustc_hir_pretty::AnnNode::Expr(expr) = node
-            && self.omitted.contains(&expr.hir_id)
+            && self.locations.contains_key(&expr.hir_id)
         {
-            state.word(OMITTED_END);
+            state.word(LOCATION_END);
         }
     }
 }
 
-/// Whether a literal at `span` was created by a macro rather than written in the source.
+/// The location that a literal at `span` records, if a macro created it to record where
+/// it was called.
 ///
-/// Such literals may embed the location of a macro call, as `line!()` and `tracing`'s
-/// macros do, which would tie the hash to the position of the caller in its file. The
-/// hash covers the tokens that the caller passes to these macros through its source, and
-/// the code of dependencies is fixed by `Cargo.lock`. Literals written in a macro of the
-/// crate itself remain, so that changing them changes the hash.
-fn is_synthesized(tcx: TyCtxt<'_>, span: Span) -> bool {
+/// Such literals would tie the hash to the position of the caller in its file. Only
+/// `line!()`, `column!()`, and `file!()` give their literal the span of the outermost
+/// macro call, whose context is the root, so a root literal whose source is not a literal
+/// records a location. In literals of macros of dependencies, such as the callsite names
+/// of `tracing`, only the line of the call is replaced. Other literals, including those
+/// of `include_str!()`, `env!()`, and `concat!()`, remain.
+fn location_of(tcx: TyCtxt<'_>, span: Span) -> Option<Location> {
+    let source_map = tcx.sess.source_map();
     if span.ctxt().is_root() {
-        // Built-in macros such as `line!()` give their literal the span of the call.
-        let snippet = tcx
-            .sess
-            .source_map()
-            .span_to_snippet(span)
-            .unwrap_or_default();
+        let snippet = source_map.span_to_snippet(span).unwrap_or_default();
         let mut tokens = rustc_lexer::tokenize(&snippet, rustc_lexer::FrontmatterAllowed::No)
             .filter(|token| token.kind != rustc_lexer::TokenKind::Whitespace);
         let is_literal = matches!(
@@ -637,9 +720,10 @@ fn is_synthesized(tcx: TyCtxt<'_>, span: Span) -> bool {
                 None
             )
         );
-        return !is_literal;
+        return (!is_literal).then_some(Location::Whole);
     }
     from_dependency_macro(tcx, span)
+        .then(|| Location::Line(source_map.lookup_char_pos(span.source_callsite().lo()).line))
 }
 
 /// Whether `span` comes from a macro of a dependency, other than the standard library.
@@ -662,12 +746,12 @@ fn from_dependency_macro(tcx: TyCtxt<'_>, span: Span) -> bool {
 }
 
 /// Collects the definition paths that a body and its nested items resolve, in order, and
-/// the literals that macros create, see [`is_synthesized`].
+/// the literals that record locations, see [`location_of`].
 struct PathCollector<'tcx> {
     tcx: TyCtxt<'tcx>,
     typeck: &'tcx TypeckResults<'tcx>,
     paths: Vec<String>,
-    synthesized_literals: HashSet<HirId>,
+    locations: HashMap<HirId, Location>,
 }
 
 impl<'tcx> Visitor<'tcx> for PathCollector<'tcx> {
@@ -696,8 +780,10 @@ impl<'tcx> Visitor<'tcx> for PathCollector<'tcx> {
                     self.paths.push(def_path(self.tcx, def_id));
                 }
             }
-            ExprKind::Lit(_) if is_synthesized(self.tcx, expr.span) => {
-                self.synthesized_literals.insert(expr.hir_id);
+            ExprKind::Lit(_) => {
+                if let Some(location) = location_of(self.tcx, expr.span) {
+                    self.locations.insert(expr.hir_id, location);
+                }
             }
             _ => {}
         }
@@ -1157,6 +1243,16 @@ mod tests {
         assert_eq!(strip_generics("a::B::<'a, T>::c"), "a::B::c");
         assert_eq!(strip_generics("a::B::<Vec<u8>>::c"), "a::B::c");
         assert_eq!(strip_generics("<a::B as c::D>::e"), "<a::B as c::D>::e");
+    }
+
+    /// Verifies that only whole numbers equal to the line are replaced.
+    #[test]
+    fn line_numbers_are_replaced() {
+        assert_eq!(
+            replace_number("event src/a10.rs:100", 100, "<line>"),
+            "event src/a10.rs:<line>"
+        );
+        assert_eq!(replace_number("1000 100", 100, "<line>"), "1000 <line>");
     }
 
     /// Verifies that member crates must use the workspace lints.
