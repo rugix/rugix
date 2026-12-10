@@ -26,7 +26,7 @@ use crate::PAYLOAD_HEADER_SIZE_LIMIT;
 use crate::atomic_output;
 use crate::block_encoding::BlockSealing;
 use crate::block_encoding::encode_payload_file;
-use crate::encryption::BundleKeys;
+use crate::encryption::BundleSealer;
 use crate::encryption::Cipher;
 use crate::encryption::ContentKey;
 use crate::encryption::KeyCommitment;
@@ -114,6 +114,19 @@ pub fn pack_with(
         if deduplicate && matches!(payload.delivery, manifest::DeliveryConfig::Execute(_)) {
             bail!(
                 "payload {:?} with execute delivery must not be deduplicated",
+                payload.filename
+            );
+        }
+        // Devices pass execute and archive payloads on as they are, which would pass on
+        // the patch instead of the content it produces.
+        if payload.delta_encoding.is_some()
+            && matches!(
+                payload.delivery,
+                manifest::DeliveryConfig::Execute(_) | manifest::DeliveryConfig::AppArchive(_)
+            )
+        {
+            bail!(
+                "payload {:?} with execute or app-archive delivery must not be delta-encoded",
                 payload.filename
             );
         }
@@ -214,7 +227,11 @@ pub fn pack_with(
                 .delta_encoding
                 .as_ref()
                 .map(|encoding| format::DeltaEncoding {
-                    format: encoding.format.clone(),
+                    format: match encoding.format {
+                        crate::manifest::DeltaEncodingFormat::Xdelta => {
+                            format::DeltaEncodingFormat::Xdelta
+                        }
+                    },
                     inputs: encoding
                         .inputs
                         .iter()
@@ -282,7 +299,7 @@ pub fn pack_with(
 
 /// Keys and parameters with which a bundle is encrypted.
 struct BundleSealing {
-    keys: BundleKeys,
+    keys: BundleSealer,
     cipher: Cipher,
     salt: [u8; SALT_SIZE],
     commitment: KeyCommitment,
@@ -291,10 +308,12 @@ struct BundleSealing {
 impl BundleSealing {
     /// Derive the keys of a new bundle with a random salt.
     fn new(encryption: &Encryption) -> BundleResult<Self> {
-        let mut salt = [0; SALT_SIZE];
-        aws_lc_rs::rand::fill(&mut salt).whatever("unable to generate encryption salt")?;
+        let salt: [u8; SALT_SIZE] =
+            aws_lc_rs::rand::generate(&aws_lc_rs::rand::SystemRandom::new())
+                .whatever("unable to generate encryption salt")?
+                .expose();
         Ok(Self {
-            keys: BundleKeys::derive(&encryption.key, encryption.cipher, &salt)?,
+            keys: BundleSealer::new(&encryption.key, encryption.cipher, &salt)?,
             cipher: encryption.cipher,
             salt,
             commitment: encryption.key.commitment(),
@@ -523,7 +542,9 @@ payloads = []
         let hash = pack(&bundle_dir, &bundle_path).unwrap();
         let bundle_file = std::fs::File::open(&bundle_path).unwrap();
         let bundle_source = BundleSource::from_seekable(bundle_file).unwrap();
-        let bundle_reader = BundleReader::start(bundle_source, Some(hash)).unwrap();
+        let bundle_reader = BundleReader::start(bundle_source)
+            .and_then(|reader| crate::testing::open_pinned(reader, hash))
+            .unwrap();
         let components = bundle_reader.header().unwrap().components.as_ref().unwrap();
 
         assert_eq!(components.files.len(), 2);
@@ -561,6 +582,36 @@ delta-encoding = { inputs = [], format = "xdelta", original-hash = "sha256:e3b0c
         }
     }
 
+    /// Verifies that execute and app-archive payloads, which devices pass on as they
+    /// are, cannot be delta-encoded.
+    #[test]
+    fn passed_on_payloads_must_not_be_delta_encoded() {
+        let tempdir = tempfile::tempdir().unwrap();
+        let bundle_dir = tempdir.path().join("bundle");
+        std::fs::create_dir_all(bundle_dir.join("payloads")).unwrap();
+        std::fs::write(bundle_dir.join("payloads/update.bin"), [0; 1024]).unwrap();
+        for delivery in [
+            r#"type = "execute", handler = ["true"]"#,
+            r#"type = "app-archive", app = "example""#,
+        ] {
+            std::fs::write(
+                bundle_dir.join("rugix-bundle.toml"),
+                format!(
+                    "update-type = \"full\"\n[[payloads]]\nfilename = \"update.bin\"\n\
+                     delivery = {{ {delivery} }}\n\
+                     block-encoding = {{ chunker = \"fixed-4\" }}\n\
+                     delta-encoding = {{ inputs = [], format = \"xdelta\", original-hash = \"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\" }}\n"
+                ),
+            )
+            .unwrap();
+            let error = pack(&bundle_dir, &tempdir.path().join("bundle.rugixb")).unwrap_err();
+            assert!(
+                format!("{error:?}").contains("must not be delta-encoded"),
+                "{error:?}"
+            );
+        }
+    }
+
     /// Verifies that decoding exposes the verified index of the installed payload data.
     #[test]
     fn decoded_payload_includes_its_block_index() {
@@ -592,7 +643,9 @@ chunker = "casync-64"
         let hash = pack(&bundle_dir, &bundle_path).unwrap();
         let source =
             BundleSource::from_seekable(std::fs::File::open(&bundle_path).unwrap()).unwrap();
-        let mut reader = BundleReader::start(source, Some(hash)).unwrap();
+        let mut reader = BundleReader::start(source)
+            .and_then(|reader| crate::testing::open_pinned(reader, hash))
+            .unwrap();
         let payload = reader.next_payload().unwrap().unwrap();
         let decoded_path = tempdir.path().join("decoded.img");
         let target = std::fs::OpenOptions::new()
@@ -603,7 +656,7 @@ chunker = "casync-64"
             .open(&decoded_path)
             .unwrap();
         let decoded = payload.decode_into(target, None, &mut |_| {}).unwrap();
-        let decoded_index = decoded.block_index.unwrap();
+        let decoded_index = decoded.block_index;
         let expected_index = compute_block_index(
             BlockIndexConfig {
                 hash_algorithm: si_crypto_hashes::HashAlgorithm::Sha512_256,

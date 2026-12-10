@@ -1,0 +1,214 @@
+//! Loading the device's trust anchors from `/etc/rugix/ctrl.toml`.
+//!
+//! This is the only place that creates a [`TrustConfig`]. It reads the signature
+//! settings, the root certificates they name, and the configured decryption keys of the
+//! root-owned device configuration. Changes here change what a device trusts, so this
+//! module is part of Rugix's audited critical path.
+
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
+
+use reportify::ResultExt;
+use rugix_bundle::encryption::PreSharedKey;
+use rugix_bundle::encryption::load_pre_shared_key;
+use rugix_bundle::signature::load_device_signatures;
+use rugix_bundle_core::TrustConfig;
+use tracing::warn;
+
+use crate::config::load_ctrl_config;
+use crate::error::CtrlResult;
+use crate::schema::config::Config;
+use crate::schema::config::DecryptionKeyConfig;
+
+/// Snapshot of `/etc/rugix/ctrl.toml`, from which every operation takes both its
+/// configuration and its trust anchors, so that it never mixes two versions of the file.
+pub(crate) struct DeviceConfiguration {
+    config: Config,
+}
+
+impl DeviceConfiguration {
+    /// Load the device configuration.
+    pub(crate) fn load() -> CtrlResult<Self> {
+        Ok(Self {
+            config: load_ctrl_config()?,
+        })
+    }
+
+    /// Device configuration of a test.
+    #[cfg(test)]
+    pub(crate) fn for_tests(config: Config) -> Self {
+        Self { config }
+    }
+
+    /// The configuration.
+    pub(crate) fn config(&self) -> &Config {
+        &self.config
+    }
+
+    /// Load the trust anchors that the configuration declares.
+    ///
+    /// The root certificates and keys are read for each call, so that a running daemon
+    /// picks up replaced files, as it did before, and keeps keys in memory only while
+    /// an operation uses them.
+    pub(crate) fn trust(&self) -> CtrlResult<TrustConfig> {
+        trust_from_config(&self.config)
+    }
+}
+
+/// Trust anchors of a configuration loaded in a test.
+#[cfg(test)]
+pub(crate) fn trust_for_tests(config: &Config) -> TrustConfig {
+    trust_from_config(config).expect("test configurations declare valid trust anchors")
+}
+
+/// Authenticate a bundle in a test by the hash of the header the test built.
+#[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tests trust the bundles they build"
+)]
+pub(crate) fn open_pinned_for_tests(
+    reader: rugix_bundle::reader::BundleReader,
+    hash: si_crypto_hashes::HashDigest,
+) -> rugix_bundle::BundleResult<rugix_bundle::reader::AuthenticReader> {
+    reader.authenticate(
+        &TrustConfig::empty(),
+        &rugix_bundle_core::Overrides::none().trust_header_hash(hash),
+        &[],
+    )
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the device configuration is the source of the device's trust anchors"
+)]
+fn trust_from_config(config: &Config) -> CtrlResult<TrustConfig> {
+    let signatures = load_device_signatures(config.signatures.as_ref())
+        .whatever("unable to load signature settings")?;
+    Ok(TrustConfig::from_device_configuration(
+        signatures,
+        configured_keys(config),
+    ))
+}
+
+/// Load the configured decryption keys, skipping keys that cannot be loaded.
+fn configured_keys(config: &Config) -> Vec<PreSharedKey> {
+    let keys = config
+        .encryption
+        .as_ref()
+        .and_then(|encryption| encryption.keys.as_deref())
+        .unwrap_or_default();
+    keys.iter()
+        .filter_map(|key| match key {
+            DecryptionKeyConfig::PreShared(key) => {
+                let path = Path::new(&key.path);
+                warn_if_accessible_by_others(path);
+                load_pre_shared_key(path)
+                    .inspect_err(|error| {
+                        warn!(path = %key.path, ?error, "skipping decryption key that cannot be loaded");
+                    })
+                    .ok()
+            }
+        })
+        .collect()
+}
+
+/// Warn if users other than the owner of a key file can access it.
+fn warn_if_accessible_by_others(path: &Path) {
+    if let Ok(metadata) = std::fs::metadata(path)
+        && metadata.mode() & 0o077 != 0
+    {
+        warn!(
+            ?path,
+            "decryption key is accessible by users other than its owner"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::fs::File;
+
+    use rugix_bundle::builder::Encryption;
+    use rugix_bundle::builder::pack_with;
+    use rugix_bundle::encryption::Cipher;
+    use rugix_bundle::encryption::ContentKey;
+    use rugix_bundle::encryption::PreSharedKey;
+    use rugix_bundle::encryption::envelope::add_key_envelope;
+    use rugix_bundle::format::KeyEnvelope;
+    use rugix_bundle::reader::BundleReader;
+    use rugix_bundle::reader::BundleSource;
+    use rugix_bundle_core::Overrides;
+
+    use super::trust_for_tests;
+    use crate::config::parse_ctrl_config;
+
+    /// Verifies that a configured pre-shared key decrypts an authentic encrypted bundle
+    /// with an envelope from the request or one embedded in the bundle, also next to an
+    /// invalid envelope, and that other keys and envelopes for other bundles do not.
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test trusts the bundle it builds"
+    )]
+    fn configured_keys_decrypt_bundles_with_matching_envelopes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        fs::create_dir_all(path("bundle/payloads")).unwrap();
+        fs::write(path("bundle/payloads/data"), [7; 8192]).unwrap();
+        fs::write(
+            path("bundle/rugix-bundle.toml"),
+            "update-type = \"full\"\n[[payloads]]\nfilename = \"data\"\n\
+             delivery = { type = \"execute\", handler = [\"true\"] }\n\
+             block-encoding = { chunker = \"fixed-4\" }\n",
+        )
+        .unwrap();
+        let key = ContentKey::generate().unwrap();
+        let encryption = Encryption {
+            key: key.clone(),
+            cipher: Cipher::Aes256Gcm,
+        };
+        let hash = pack_with(&path("bundle"), &path("bundle.rugixb"), Some(&encryption)).unwrap();
+        let psk = PreSharedKey::generate().unwrap();
+        fs::write(path("fleet.psk"), psk.to_pem().as_bytes()).unwrap();
+        let envelope = KeyEnvelope::new(&key, std::slice::from_ref(&psk))
+            .unwrap()
+            .encode();
+        add_key_envelope(&path("bundle.rugixb"), &envelope, &path("embedded.rugixb")).unwrap();
+        let other = KeyEnvelope::new(&ContentKey::generate().unwrap(), &[psk])
+            .unwrap()
+            .encode();
+
+        let config = parse_ctrl_config(&format!(
+            "[[encryption.keys]]\ntype = \"pre-shared\"\npath = {:?}\n",
+            path("fleet.psk")
+        ))
+        .unwrap();
+        let trust = trust_for_tests(&config);
+        let decrypts =
+            |trust: &rugix_bundle_core::TrustConfig, name: &str, envelopes: &[Vec<u8>]| {
+                BundleReader::start(
+                    BundleSource::from_seekable(File::open(path(name)).unwrap()).unwrap(),
+                )
+                .unwrap()
+                .authenticate(trust, &Overrides::none().trust_header_hash(hash), envelopes)
+                .is_ok()
+            };
+        for (bundle, envelopes, expected) in [
+            ("bundle.rugixb", vec![envelope.clone()], true),
+            (
+                "bundle.rugixb",
+                vec![b"invalid".to_vec(), envelope.clone()],
+                true,
+            ),
+            ("embedded.rugixb", vec![], true),
+            ("bundle.rugixb", vec![], false),
+            ("bundle.rugixb", vec![other], false),
+        ] {
+            assert_eq!(decrypts(&trust, bundle, &envelopes), expected, "{bundle}");
+        }
+        let without_keys = trust_for_tests(&Default::default());
+        assert!(!decrypts(&without_keys, "embedded.rugixb", &[envelope]));
+    }
+}

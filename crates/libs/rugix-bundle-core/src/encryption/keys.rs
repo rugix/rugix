@@ -1,11 +1,9 @@
 //! Content keys, pre-shared keys, and key commitments.
 //!
-//! Keys are stored as PEM files, labeled `RUGIX CONTENT KEY` or `RUGIX PRESHARED KEY`,
+//! Keys are encoded as PEM, labeled `RUGIX CONTENT KEY` or `RUGIX PRESHARED KEY`,
 //! so that one kind of key cannot be used as the other by mistake.
 
 use std::fmt;
-use std::io::Read;
-use std::path::Path;
 
 use aws_lc_rs::hkdf;
 use aws_lc_rs::hmac;
@@ -29,9 +27,6 @@ const PRE_SHARED_KEY_ID_LABEL: &[u8] = b"rugix-psk-id-v1";
 const CONTENT_KEY_PEM_LABEL: &str = "RUGIX CONTENT KEY";
 const PRE_SHARED_KEY_PEM_LABEL: &str = "RUGIX PRESHARED KEY";
 
-/// Upper bound for the size of a key file.
-const KEY_FILE_SIZE_LIMIT: u64 = 4096;
-
 /// Random key with which bundles are encrypted.
 #[derive(Clone)]
 pub struct ContentKey {
@@ -44,11 +39,6 @@ impl ContentKey {
         Ok(Self {
             bytes: random_key()?,
         })
-    }
-
-    /// Load a content key from a PEM file.
-    pub fn load(path: &Path) -> BundleResult<Self> {
-        Self::from_pem(&read_key_file(path)?)
     }
 
     /// Decode a PEM-encoded content key.
@@ -143,11 +133,6 @@ impl PreSharedKey {
         Ok(Self {
             bytes: random_key()?,
         })
-    }
-
-    /// Load a pre-shared key from a PEM file.
-    pub fn load(path: &Path) -> BundleResult<Self> {
-        Self::from_pem(&read_key_file(path)?)
     }
 
     /// Decode a PEM-encoded pre-shared key.
@@ -245,21 +230,6 @@ fn random_key() -> BundleResult<Zeroizing<[u8; KEY_SIZE]>> {
     let mut key = Zeroizing::new([0; KEY_SIZE]);
     aws_lc_rs::rand::fill(key.as_mut_slice()).whatever("unable to generate random key")?;
     Ok(key)
-}
-
-fn read_key_file(path: &Path) -> BundleResult<Zeroizing<Vec<u8>>> {
-    let file = std::fs::File::open(path)
-        .whatever("unable to open key file")
-        .field_debug("path", path)?;
-    let mut content = Zeroizing::new(Vec::new());
-    file.take(KEY_FILE_SIZE_LIMIT + 1)
-        .read_to_end(&mut content)
-        .whatever("unable to read key file")
-        .field_debug("path", path)?;
-    if content.len() as u64 > KEY_FILE_SIZE_LIMIT {
-        bail!("key file {path:?} is too large");
-    }
-    Ok(content)
 }
 
 fn decode_pem_key(pem: &[u8], expected_label: &str) -> BundleResult<Zeroizing<[u8; KEY_SIZE]>> {

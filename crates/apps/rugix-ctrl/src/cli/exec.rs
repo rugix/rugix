@@ -10,7 +10,6 @@ use rugix_cli::widgets::ProgressSpinner;
 use rugix_cli::widgets::Widget;
 use tracing::warn;
 
-use crate::config::load_ctrl_config;
 use crate::daemon::DaemonOperation;
 use crate::daemon::client::DaemonClient;
 use crate::error::CtrlResult;
@@ -25,6 +24,7 @@ use crate::schema::events::AppActivationResultEvent;
 use crate::schema::events::CompatibilityCheckSkippedEvent;
 use crate::schema::events::Event;
 use crate::schema::events::UpdateProgressEvent;
+use crate::trust::DeviceConfiguration;
 
 pub(crate) fn execute_operation<O>(operation: O, input: O::Input) -> CtrlResult<O::Output>
 where
@@ -46,8 +46,8 @@ where
     O::Input: Send + 'static,
 {
     if crate::daemon::is_privileged() {
-        let config = load_ctrl_config()?;
-        LocalExecutor::new(&config).execute(operation, input, events)
+        let device = DeviceConfiguration::load()?;
+        LocalExecutor::new(&device).execute(operation, input, events)
     } else {
         DaemonClient::new(crate::daemon::load_daemon_settings()?).execute(operation, input, events)
     }

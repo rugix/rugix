@@ -28,7 +28,7 @@ pub fn unpack(src: &Path, dst: &Path, content_key: Option<&Path>) -> BundleResul
     let source = BundleSource::from_seekable(
         File::open(src).whatever("unable to open bundle for unpacking")?,
     )?;
-    let mut reader = BundleReader::start(source, None)?;
+    let mut reader = BundleReader::start(source)?.inspect();
     unseal(&mut reader, content_key)?;
     let header = reader.header()?;
     let Some(manifest) = &header.manifest else {
@@ -103,7 +103,7 @@ pub(crate) fn extract(unpack_cmd: &ExtractCmd) -> BundleResult<()> {
     let source = BundleSource::from_seekable(
         File::open(&unpack_cmd.bundle).whatever("unable to open bundle")?,
     )?;
-    let mut reader = BundleReader::start(source, unpack_cmd.bundle_hash)?;
+    let mut reader = crate::inspect::open_bundle(source, unpack_cmd.bundle_hash)?;
     unseal(&mut reader, unpack_cmd.content_key.as_deref())?;
     let mut did_read = false;
     while let Some(payload_reader) = reader.next_payload()? {

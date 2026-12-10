@@ -11,10 +11,12 @@ use crate::bundle::source::VerificationDeadline;
 use crate::error::CtrlResult;
 use crate::http_source::Cancellation;
 use crate::schema::config::Config;
+use crate::trust::DeviceConfiguration;
+use rugix_bundle_core::TrustConfig;
 
 /// Dependencies available to host-side operation implementations.
 pub struct ExecutionContext<'a> {
-    config: &'a Config,
+    device: &'a DeviceConfiguration,
     app_manager: Option<&'a AppManager>,
     verification_deadline: VerificationDeadline,
     cancellation: Arc<Cancellation>,
@@ -23,7 +25,12 @@ pub struct ExecutionContext<'a> {
 impl ExecutionContext<'_> {
     /// Access the loaded Rugix Ctrl configuration.
     pub(crate) fn config(&self) -> &Config {
-        self.config
+        self.device.config()
+    }
+
+    /// Load the trust anchors of the loaded Rugix Ctrl configuration.
+    pub(crate) fn trust(&self) -> CtrlResult<TrustConfig> {
+        self.device.trust()
     }
 
     /// Deadline for verifying a bundle, which bundle installations observe.
@@ -64,10 +71,10 @@ pub struct LocalExecutor<'a> {
 
 impl<'a> LocalExecutor<'a> {
     /// Create a local executor using the loaded Rugix Ctrl configuration.
-    pub fn new(config: &'a Config) -> Self {
+    pub(crate) fn new(device: &'a DeviceConfiguration) -> Self {
         Self {
             context: ExecutionContext {
-                config,
+                device,
                 app_manager: None,
                 verification_deadline: VerificationDeadline::default(),
                 cancellation: Arc::default(),

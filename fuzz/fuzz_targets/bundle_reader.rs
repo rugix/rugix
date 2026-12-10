@@ -15,6 +15,8 @@ use rugix_bundle::encryption::ContentKey;
 use rugix_bundle::reader::BundleReader;
 use rugix_bundle::reader::BundleSource;
 use rugix_bundle::reader::PayloadTarget;
+use rugix_bundle_core::Inspected;
+use rugix_bundle_core::VerifiedBlock;
 
 /// Content key of the encrypted seed.
 static CONTENT_KEY: LazyLock<ContentKey> = LazyLock::new(|| {
@@ -24,17 +26,17 @@ static CONTENT_KEY: LazyLock<ContentKey> = LazyLock::new(|| {
 /// Payload target keeping the decoded payload in memory.
 struct Memory(Vec<u8>);
 
-impl PayloadTarget for &mut Memory {
-    fn write(&mut self, bytes: &[u8]) -> BundleResult<()> {
-        self.0.extend_from_slice(bytes);
+impl PayloadTarget<Inspected> for &mut Memory {
+    fn write_block(&mut self, block: &VerifiedBlock<'_, Inspected>) -> BundleResult<()> {
+        self.0.extend_from_slice(block.data());
         Ok(())
     }
 }
 
-/// Decode every payload of a bundle.
+/// Decode every payload of a bundle opened for inspection.
 fn read(source: BundleSource) -> BundleResult<Vec<Vec<u8>>> {
-    let mut reader = BundleReader::start(source, None)?;
-    if reader.is_sealed() {
+    let mut reader = BundleReader::start(source)?.inspect();
+    if reader.bundle().is_sealed() {
         reader.unseal(&CONTENT_KEY)?;
     }
     let mut payloads = Vec::new();

@@ -98,7 +98,7 @@ pub trait BootFlow: Debug + Send + Sync {
         Ok(())
     }
 
-    /// Called after installing an update to the given boot group.
+    /// Prepare the boot group after the installer verifies the complete bundle.
     #[allow(unused_variables)]
     fn post_install(&self, group: &BootGroup) -> BootFlowResult<()> {
         Ok(())

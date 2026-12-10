@@ -10,6 +10,8 @@ use std::path::Path;
 
 use reportify::ResultExt;
 use reportify::bail;
+use rugix_bundle_core::InspectedBundle;
+use rugix_bundle_core::ParsedBundle;
 
 use crate::BUNDLE_HEADER_SIZE_LIMIT;
 use crate::BundleError;
@@ -20,10 +22,7 @@ use crate::encryption::envelope::KEY_ENVELOPES_SIZE_LIMIT;
 use crate::encryption::envelope::validate_embedded;
 use crate::format::KeyEnvelopes;
 use crate::format::Signatures;
-use crate::format::StoredBundleHeader;
-use crate::format::decode::decode_slice;
 use crate::format::stlv::Read as StlvRead;
-use crate::format::stlv::SeekReader;
 use crate::format::stlv::write_segment_start;
 use crate::format::tags;
 use crate::format::{self};
@@ -33,6 +32,7 @@ use crate::reader::expect_start;
 use crate::reader::read_into_vec;
 use crate::reader::read_until_start;
 use crate::reader::skip_optional;
+use crate::seek_reader::SeekReader;
 use crate::signature::validate_signatures;
 
 /// Signatures and key envelopes of a bundle.
@@ -70,14 +70,22 @@ impl OptionalMetadata {
     }
 }
 
+/// Encoded signature and key envelope segments of a bundle.
+#[derive(Debug, Default)]
+pub(crate) struct EncodedMetadata {
+    pub(crate) signatures: Option<Vec<u8>>,
+    pub(crate) key_envelopes: Option<Vec<u8>>,
+}
+
 /// Read optional bundle metadata advancing the source to the payload section.
 ///
-/// Appends the unknown optional atoms to `unknown` if given, instead of skipping them.
+/// Returns the encoded segments, which the trusted core decodes. Appends the unknown
+/// optional atoms to `unknown` if given, instead of skipping them.
 pub(crate) fn read_optional_metadata(
     source: &mut dyn StlvRead,
     mut unknown: Option<&mut Vec<u8>>,
-) -> BundleResult<OptionalMetadata> {
-    let mut metadata = OptionalMetadata::default();
+) -> BundleResult<EncodedMetadata> {
+    let mut metadata = EncodedMetadata::default();
     loop {
         let head = expect_atom_head(source)?;
         match head.tag() {
@@ -88,9 +96,7 @@ pub(crate) fn read_optional_metadata(
                 }
                 let mut bytes = Vec::new();
                 read_into_vec(source, &mut bytes, head, SIGNATURES_SIZE_LIMIT)?;
-                let decoded = decode_slice(&bytes)?;
-                validate_signatures(&decoded)?;
-                metadata.signatures = Some(decoded);
+                metadata.signatures = Some(bytes);
             }
             tags::KEY_ENVELOPES if head.is_start() => {
                 if metadata.key_envelopes.is_some() {
@@ -98,9 +104,7 @@ pub(crate) fn read_optional_metadata(
                 }
                 let mut bytes = Vec::new();
                 read_into_vec(source, &mut bytes, head, KEY_ENVELOPES_SIZE_LIMIT)?;
-                let decoded = decode_slice(&bytes)?;
-                validate_embedded(&decoded)?;
-                metadata.key_envelopes = Some(decoded);
+                metadata.key_envelopes = Some(bytes);
             }
             _ => skip_optional(source, head, unknown.as_deref_mut())?,
         }
@@ -116,7 +120,7 @@ pub(crate) fn read_optional_metadata(
 pub(crate) fn rewrite_optional_metadata(
     bundle: &Path,
     out: &Path,
-    change: impl FnOnce(&StoredBundleHeader, &mut OptionalMetadata) -> BundleResult<()>,
+    change: impl FnOnce(&InspectedBundle, &mut OptionalMetadata) -> BundleResult<()>,
 ) -> BundleResult<()> {
     if paths_refer_to_same_file(bundle, out)? {
         bail!("input and output bundle must be different files");
@@ -138,9 +142,18 @@ pub(crate) fn rewrite_optional_metadata(
         start,
         BUNDLE_HEADER_SIZE_LIMIT,
     )?;
-    let header = StoredBundleHeader::decode(&header_bytes)?;
     let mut trailing_metadata = Vec::new();
-    let mut metadata = read_optional_metadata(&mut source, Some(&mut trailing_metadata))?;
+    let encoded = read_optional_metadata(&mut source, Some(&mut trailing_metadata))?;
+    let header = ParsedBundle::parse(
+        header_bytes,
+        encoded.signatures.as_deref(),
+        encoded.key_envelopes.as_deref(),
+    )?
+    .inspect();
+    let mut metadata = OptionalMetadata {
+        signatures: header.signatures().cloned(),
+        key_envelopes: header.embedded_key_envelopes().cloned(),
+    };
     change(&header, &mut metadata)?;
     let metadata = metadata.encode()?;
     atomic_output(out, |bundle_file| {
@@ -149,7 +162,7 @@ pub(crate) fn rewrite_optional_metadata(
             .write_all(&leading_metadata)
             .whatever("unable to write bundle metadata")?;
         bundle_file
-            .write_all(&header_bytes)
+            .write_all(header.header_raw())
             .whatever("unable to write bundle header")?;
         bundle_file
             .write_all(&metadata)

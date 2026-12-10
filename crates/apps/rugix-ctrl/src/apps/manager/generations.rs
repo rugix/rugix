@@ -85,11 +85,17 @@ impl AppManager {
         Ok(())
     }
 
+    /// Mark a generation of a test as complete without installing a bundle.
+    #[cfg(test)]
+    pub fn mark_complete(gen_dir: &Path) -> AppsResult<()> {
+        Self::write_complete_marker(gen_dir)
+    }
+
     /// Mark a generation as complete (all payloads have been fully written).
     ///
     /// The marker file is fsynced, and the parent directory is fsynced afterwards,
     /// so that the marker survives a crash.
-    pub fn mark_complete(gen_dir: &Path) -> AppsResult<()> {
+    fn write_complete_marker(gen_dir: &Path) -> AppsResult<()> {
         let rugix_dir = gen_dir.join(".rugix");
         fs::create_dir_all(&rugix_dir).whatever("unable to create .rugix directory")?;
         let marker_path = rugix_dir.join("complete");
@@ -111,7 +117,7 @@ impl AppManager {
                 rugix_fs::durable::sync_tree(gen_dir)
                     .whatever("unable to synchronize app generation")
             },
-            || Self::mark_complete(gen_dir),
+            || Self::write_complete_marker(gen_dir),
         )
     }
 
@@ -151,7 +157,7 @@ impl AppManager {
         }
     }
 
-    /// Save per-payload state (hashes, sizes) for a generation.
+    /// Save verified file hashes and sizes for use as future delta sources.
     pub fn save_payload_states(
         gen_dir: &Path,
         states: &HashMap<String, PayloadState>,

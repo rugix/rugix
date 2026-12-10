@@ -18,7 +18,6 @@ use si_crypto_hashes::HashDigest;
 
 use crate::BundleResult;
 use crate::format::stlv::Read as StlvRead;
-use crate::manifest::DeltaEncodingFormat;
 
 use self::decode::Decode;
 use self::decode::Decoder;
@@ -32,7 +31,7 @@ use self::stlv::write_value;
 
 mod macros;
 
-pub mod decode;
+pub(crate) mod decode;
 pub mod encode;
 pub mod stlv;
 pub mod tags;
@@ -91,12 +90,14 @@ impl BundleComponentFile {
 define_struct! {
     /// Entry in the payload index of a bundle.
     pub struct PayloadEntry {
-        // Read the delivery fields through `PayloadEntry::delivery`, which checks that
-        // exactly one of them is set.
-        pub(crate) type_slot[PAYLOAD_ENTRY_TYPE_SLOT]: Option<SlotPayloadType>,
-        pub(crate) type_execute[PAYLOAD_ENTRY_TYPE_EXECUTE]: Option<ExecutePayloadType>,
-        pub(crate) type_app_file[PAYLOAD_ENTRY_TYPE_APP_FILE]: Option<AppFilePayloadType>,
-        pub(crate) type_app_archive[PAYLOAD_ENTRY_TYPE_APP_ARCHIVE]: Option<AppArchivePayloadType>,
+        /// Slot delivery. Read deliveries through [`PayloadEntry::delivery`].
+        pub type_slot[PAYLOAD_ENTRY_TYPE_SLOT]: Option<SlotPayloadType>,
+        /// Handler delivery. Read deliveries through [`PayloadEntry::delivery`].
+        pub type_execute[PAYLOAD_ENTRY_TYPE_EXECUTE]: Option<ExecutePayloadType>,
+        /// App file delivery. Read deliveries through [`PayloadEntry::delivery`].
+        pub type_app_file[PAYLOAD_ENTRY_TYPE_APP_FILE]: Option<AppFilePayloadType>,
+        /// App archive delivery. Read deliveries through [`PayloadEntry::delivery`].
+        pub type_app_archive[PAYLOAD_ENTRY_TYPE_APP_ARCHIVE]: Option<AppArchivePayloadType>,
         /// Hash of the payload header.
         pub header_hash[PAYLOAD_ENTRY_HEADER_HASH]: Bytes,
         /// Hash of the payload file.
@@ -238,11 +239,28 @@ define_struct! {
 }
 
 define_struct! {
-    pub(crate) struct BlockIndex {
+    /// Encoded block index.
+    pub struct BlockIndex {
         pub chunker[BLOCK_INDEX_CHUNKER]: ChunkerAlgorithm,
         pub hash_algorithm[BLOCK_INDEX_HASH_ALGORITHM]: HashAlgorithm,
         pub block_hashes[BLOCK_INDEX_BLOCK_HASHES]: Bytes,
         pub block_sizes[BLOCK_INDEX_BLOCK_SIZES]: Bytes,
+    }
+}
+
+impl BlockIndex {
+    /// Decode exactly one standalone block-index file.
+    pub fn decode_file(bytes: &[u8]) -> BundleResult<Self> {
+        let mut decoder = Decoder::new(bytes, 32, NumBytes::new(bytes.len() as u64));
+        let atom = decoder.next_atom_head()?;
+        if !atom.is_start() || atom.tag() != tags::BLOCK_INDEX {
+            bail!("expected a block index, found {atom:?}");
+        }
+        let index = Self::decode(&mut decoder, atom)?;
+        if !decoder.into_inner().is_empty() {
+            bail!("block index is followed by trailing bytes");
+        }
+        Ok(index)
     }
 }
 
@@ -324,7 +342,7 @@ define_struct! {
 
 /// Bundle header as stored in a bundle, in the clear or sealed.
 #[derive(Debug, Clone)]
-pub enum StoredBundleHeader {
+pub(crate) enum StoredBundleHeader {
     /// Header of an unencrypted bundle.
     Plain(BundleHeader),
     /// Header of an encrypted bundle.
@@ -333,7 +351,7 @@ pub enum StoredBundleHeader {
 
 impl StoredBundleHeader {
     /// Decode an encoded bundle header segment.
-    pub fn decode(bytes: &[u8]) -> BundleResult<Self> {
+    pub(crate) fn decode(bytes: &[u8]) -> BundleResult<Self> {
         if segment_contains(bytes, tags::BUNDLE_HEADER_ENCRYPTION)? {
             decode_slice(bytes).map(Self::Sealed)
         } else {
@@ -342,7 +360,7 @@ impl StoredBundleHeader {
     }
 
     /// Hash algorithm of the bundle header hash.
-    pub fn hash_algorithm(&self) -> HashAlgorithm {
+    pub(crate) fn hash_algorithm(&self) -> HashAlgorithm {
         match self {
             Self::Plain(header) => header.hash_algorithm,
             Self::Sealed(header) => header.hash_algorithm,
@@ -408,6 +426,13 @@ impl Decode for HashAlgorithm {
             .parse::<Self>()
             .whatever("unknown hash algorithm")
     }
+}
+
+/// Encoding of a static delta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeltaEncodingFormat {
+    /// Xdelta.
+    Xdelta,
 }
 
 impl Encode for DeltaEncodingFormat {

@@ -343,23 +343,13 @@ impl Write for ObjectWriter {
     }
 }
 
-impl PayloadTarget for &mut ObjectWriter {
-    fn write(&mut self, bytes: &[u8]) -> BundleResult<()> {
-        self.write_all(bytes).whatever("unable to write to store")
-    }
-
-    fn write_block(&mut self, block: &VerifiedBlock<'_>) -> BundleResult<()> {
+impl<T> PayloadTarget<T> for &mut ObjectWriter {
+    fn write_block(&mut self, block: &VerifiedBlock<'_, T>) -> BundleResult<()> {
         self.track_failure(|writer| {
             if !writer.pending.is_empty() {
                 bail!("unable to write a block after an incomplete stream chunk");
             }
-            writer.add_chunk(
-                block.hash,
-                block.data,
-                block
-                    .compressed
-                    .map(|compressed| (compressed.format, compressed.bytes)),
-            )
+            writer.add_chunk(block.hash(), block.data(), block.compressed())
         })
         .whatever("unable to write block to store")
     }

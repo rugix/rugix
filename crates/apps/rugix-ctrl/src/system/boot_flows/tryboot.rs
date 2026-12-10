@@ -11,6 +11,7 @@ use super::BootFlow;
 use super::BootFlowResult;
 use super::rugix::RugixBootFlow;
 use super::rugix::Side;
+
 use crate::system::boot_groups::BootGroup;
 
 /// The autoboot configuration for system `A`.

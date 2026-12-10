@@ -12,11 +12,13 @@ use rugix_bundle::builder::Encryption;
 use rugix_bundle::encryption::Cipher;
 use rugix_bundle::encryption::ContentKey;
 use rugix_bundle::encryption::PreSharedKey;
-use rugix_bundle::encryption::PreSharedKeyId;
 use rugix_bundle::encryption::envelope::add_key_envelope;
+use rugix_bundle::encryption::envelope::inspect_key_envelope;
 use rugix_bundle::encryption::envelope::read_key_envelope_file;
+use rugix_bundle::encryption::load_content_key;
+use rugix_bundle::encryption::load_pre_shared_key;
 use rugix_bundle::format::KeyEnvelope;
-use rugix_bundle::reader::BundleReader;
+use rugix_bundle::reader::InspectionReader;
 use tempfile::TempDir;
 
 use crate::args::CipherArg;
@@ -35,7 +37,7 @@ pub(crate) fn run(cmd: &EncryptionCmd) -> BundleResult<()> {
             println!("{}", psk.id());
         }
         EncryptionCmd::PskId { psk } => {
-            println!("{}", PreSharedKey::load(psk)?.id());
+            println!("{}", load_pre_shared_key(psk)?.id());
         }
         EncryptionCmd::CreateEnvelope {
             content_key,
@@ -44,19 +46,20 @@ pub(crate) fn run(cmd: &EncryptionCmd) -> BundleResult<()> {
         } => {
             let psks = psks
                 .iter()
-                .map(|psk| PreSharedKey::load(psk))
+                .map(|psk| load_pre_shared_key(psk))
                 .collect::<BundleResult<Vec<_>>>()?;
-            let envelope = KeyEnvelope::new(&ContentKey::load(content_key)?, &psks)?;
+            let envelope = KeyEnvelope::new(&load_content_key(content_key)?, &psks)?;
             std::fs::write(out, envelope.encode()).whatever("unable to write key envelope")?;
         }
         EncryptionCmd::InspectEnvelope { envelope } => {
-            let envelope = KeyEnvelope::decode(&read_key_envelope_file(envelope)?)?;
-            println!("Content key commitment: {}", envelope.commitment()?);
+            let (commitment, recipients) =
+                inspect_key_envelope(&read_key_envelope_file(envelope)?)?;
+            println!("Content key commitment: {commitment}");
             println!("Pre-shared key recipients:");
-            for recipient in &envelope.psk_recipients {
-                match PreSharedKeyId::from_slice(&recipient.key_id.raw) {
-                    Ok(id) => println!("  {id}"),
-                    Err(_) => println!("  invalid identifier"),
+            for recipient in recipients {
+                match recipient {
+                    Some(id) => println!("  {id}"),
+                    None => println!("  invalid identifier"),
                 }
             }
         }
@@ -77,7 +80,7 @@ pub(crate) fn encryption(args: &EncryptArgs) -> BundleResult<Option<Encryption>>
         return Ok(None);
     };
     Ok(Some(Encryption {
-        key: ContentKey::load(content_key)?,
+        key: load_content_key(content_key)?,
         cipher: match args.cipher {
             Some(CipherArg::Aes256Gcm) | None => Cipher::Aes256Gcm,
             Some(CipherArg::ChaCha20Poly1305) => Cipher::ChaCha20Poly1305,
@@ -86,9 +89,12 @@ pub(crate) fn encryption(args: &EncryptArgs) -> BundleResult<Option<Encryption>>
 }
 
 /// Unseal an encrypted bundle with the content key in `content_key`.
-pub(crate) fn unseal(reader: &mut BundleReader, content_key: Option<&Path>) -> BundleResult<()> {
-    match (reader.is_sealed(), content_key) {
-        (true, Some(content_key)) => reader.unseal(&ContentKey::load(content_key)?),
+pub(crate) fn unseal(
+    reader: &mut InspectionReader,
+    content_key: Option<&Path>,
+) -> BundleResult<()> {
+    match (reader.bundle().is_sealed(), content_key) {
+        (true, Some(content_key)) => reader.unseal(&load_content_key(content_key)?),
         (true, None) => bail!("bundle is encrypted, provide its content key with --content-key"),
         (false, Some(_)) => bail!("bundle is not encrypted, but a content key was given"),
         (false, None) => Ok(()),

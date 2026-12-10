@@ -15,6 +15,13 @@
   Rugix Bakery and `rugix-bundler apps pack` already set a block encoding for every
   payload; rebuild other bundles that lack one.
 
+### Delta Payloads
+
+- Rugix Bundler refuses to build, and Rugix Ctrl refuses to install, execute and
+  app-archive payloads with a delta encoding. Rugix Ctrl previously handed their patch
+  to the update handler or extracted it as an archive, instead of the content the patch
+  produces.
+
 ### Encrypted Bundles
 
 - Bundles can be encrypted, so that their payloads stay confidential wherever the bundle

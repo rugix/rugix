@@ -59,6 +59,75 @@ least a 50% reduction and checks that the updated system boots. The comparison
 allows filesystem metadata to change between baked images without assuming a
 fixed number of changed blocks.
 
+## Security Properties
+
+The system tests check each security property of Rugix Ctrl end to end: the VM
+refuses a violation and keeps the state that the violation would change, as
+each test states, for example the boot selection, the spare partitions, the
+recorded slot state, or the installed apps. Checking that the system still boots
+what it booted before is not enough on its own, because a refused update could
+still have written the spare partitions. Unit tests and fuzz targets check the
+crates that enforce the property.
+
+### Authenticity
+
+Rugix Ctrl installs a bundle only if its header is authentic: its signatures
+satisfy the signature settings, it has the hash given with `--bundle-hash`, or
+root explicitly skips the check of an unencrypted bundle. Signer certificates
+must be valid at the time of installation.
+
+- System tests: `test_security_authenticity.py` refuses unsigned bundles,
+  signatures under an untrusted root, a modified header, a wrong bundle hash,
+  and signer certificates that are not yet or no longer valid, and checks that
+  the spare partitions and the boot selection stay unchanged. It installs
+  signed bundles, bundles with their hash, and, as root, bundles with an
+  explicitly skipped check. `test_update_bundle.py` also checks that refused
+  bundles do not select the spare group.
+- Unit tests: `crates/libs/rugix-bundle-core/tests/authenticity.rs`,
+  `crates/libs/rugix-pki/tests/security.rs` and `test_signatures.rs`, and
+  `signature_settings_decide_accepted_signatures` in Rugix Ctrl.
+- Fuzz targets: `bundle_metadata` and `cms_signature`.
+
+### Confidentiality
+
+Rugix Ctrl decrypts an encrypted bundle only after its header is authentic, and
+only with a configured key that unwraps its content key.
+
+- System tests: `test_security_confidentiality.py` refuses encrypted bundles
+  without an envelope for a device key, with an envelope for another key, and
+  without an authentic header, even if root skips the verification, and checks
+  that the spare partitions and the boot selection stay unchanged. It installs
+  them with an embedded or a separate envelope, and as a dynamic delta over
+  HTTP.
+- Unit tests: `crates/libs/rugix-bundle-core/tests/confidentiality.rs`.
+- Fuzz targets: `key_envelope` and `bundle_reader`.
+
+### Integrity
+
+Rugix Ctrl uses a payload block only once it matches its hash in the authentic
+header, and the output of a delta payload only once it matches its declared
+hash.
+
+- System tests: `test_security_integrity.py` refuses a bundle with a modified
+  payload block, over HTTP and from a file, without selecting the spare group,
+  and checks that the handler of a payload receives only the verified blocks
+  before a modified one. `test_security_integrity_delta.py` refuses a static
+  delta whose output does not match its declared hash, without selecting the
+  spare group or recording the state of the written slots, which could otherwise
+  become the source of later deltas.
+- Unit tests: `crates/libs/rugix-bundle-core/tests/integrity.rs`, and
+  `delta_app_files_are_installed_only_with_their_declared_output` and
+  `preflight_rejects_delta_execute_payloads` in Rugix Ctrl.
+- Fuzz targets: `payload_blocks` and `bundle_reader`.
+
+### Trust Boundary
+
+Clippy checks calls that widen device trust. Audited call sites document their
+exceptions with Clippy expectations. The
+[compile-fail tests](../crates/libs/rugix-bundle-core/src/compile_fail.rs) check
+decoder privacy, verification value construction, and rejection of inspected
+blocks where authentic blocks are required.
+
 ## Project Layout
 
 This directory is a Rugix Bakery project. `rugix-bakery.toml` declares the test

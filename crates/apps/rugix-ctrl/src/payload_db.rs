@@ -42,6 +42,17 @@ pub struct PayloadState {
     pub updated_at: Option<jiff::Timestamp>,
 }
 
+impl PayloadState {
+    /// State of an installed payload with its verified hash and size.
+    pub fn recorded(hash: HashDigest, size: NumBytes) -> Self {
+        Self {
+            hashes: [(hash.algorithm(), hash)].into_iter().collect(),
+            size: Some(size),
+            updated_at: Some(jiff::Timestamp::now()),
+        }
+    }
+}
+
 /// Stored block index.
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -349,8 +360,19 @@ pub fn get_stored_state(slot: &str) -> CtrlResult<Option<PayloadState>> {
 }
 
 /// Save the slot state.
-pub fn save_slot_state(slot: &str, state: &PayloadState) -> CtrlResult<()> {
-    let state_json = serde_json::to_string(state).whatever("unable to encode slot state")?;
+///
+/// The content hash and size, which select the slot as a delta source, are recorded only
+/// if the slot keeps its content.
+pub fn save_slot_state(slot: &str, state: PayloadState, keeps_content: bool) -> CtrlResult<()> {
+    let state = if keeps_content {
+        state
+    } else {
+        PayloadState {
+            updated_at: Some(jiff::Timestamp::now()),
+            ..PayloadState::default()
+        }
+    };
+    let state_json = serde_json::to_string(&state).whatever("unable to encode slot state")?;
     rugix_fs::durable::atomic_write(
         &db_dir().join(slot).join("state.json"),
         state_json.as_bytes(),

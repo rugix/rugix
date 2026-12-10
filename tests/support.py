@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
-from rugix_testkit import VMHandle
+from rugix_testkit import Bundler, RugixCtrl, VMHandle
 
 BASE_PAGE = "Rugix test system: base"
 """Marker on the web page of `customized-amd64`."""
@@ -28,10 +30,66 @@ def exists(vm: VMHandle, path: str) -> bool:
     return vm.run(["test", "-e", path], check=False, hide=True).ok
 
 
+TEST_ROOT_CONFIG = '[signatures]\nroots = ["/etc/rugix/root.crt"]\n'
+"""Rugix Ctrl configuration that verifies bundles with the test root certificate."""
+
+
+def write_ctrl_config(vm: VMHandle, config: str) -> None:
+    """Replace the Rugix Ctrl configuration of the VM with *config*."""
+    vm.run(["sh", "-c", f"printf '%s' '{config}' >/etc/rugix/ctrl.toml"], hide=True)
+
+
 def trust_test_root(vm: VMHandle) -> None:
     """Configure Rugix Ctrl to verify bundles with the test root certificate."""
-    config = '[signatures]\nroots = ["/etc/rugix/root.crt"]\n'
-    vm.run(["sh", "-c", f"printf '%s' '{config}' >/etc/rugix/ctrl.toml"], hide=True)
+    write_ctrl_config(vm, TEST_ROOT_CONFIG)
+
+
+def refused(vm: VMHandle, args: list[str], *, timeout: float = 600) -> str:
+    """Run a command that must fail on the VM and return its error output."""
+    result = vm.run(args, check=False, hide=True, timeout=timeout)
+    assert not result.ok, f"{result.command} succeeded:\n{result.stderr}"
+    return result.stderr
+
+
+def assert_boot_unchanged(vm: VMHandle, rugix: RugixCtrl) -> None:
+    """Reboot and check that the committed group `a` with the base system boots,
+    so that no refused update selected the spare group."""
+    vm.reboot()
+    rugix.assert_boot(default="a", active="a")
+    assert BASE_PAGE in web_page(vm)
+
+
+SPARE_PARTITIONS = """
+disk=$(lsblk -no PKNAME "$(findmnt -no SOURCE /run/rugix/mounts/data)")
+for part in /sys/block/"$disk"/"$disk"*; do
+    case "$(cat "$part/partition")" in
+        3 | 5) sha256sum "/dev/$(basename "$part")" ;;
+    esac
+done
+"""
+
+
+def spare_partitions(vm: VMHandle) -> str:
+    """Return the checksums of the partitions of the spare group `b`."""
+    checksums = vm.run(["sh", "-c", SPARE_PARTITIONS], hide=True, timeout=600).stdout
+    assert len(checksums.splitlines()) == 2, checksums
+    return checksums
+
+
+def bundle_hash(bundler: Bundler, bundle: Path) -> str:
+    """Return the header hash of *bundle*, which ``--bundle-hash`` takes."""
+    result = subprocess.run(
+        [bundler.executable, "hash", str(bundle)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return result.stdout.strip()
+
+
+def openssl(directory: Path, *args: str) -> None:
+    """Run OpenSSL on the host in *directory*."""
+    subprocess.run(["openssl", *args], cwd=directory, check=True, capture_output=True)
 
 
 def wait_until(

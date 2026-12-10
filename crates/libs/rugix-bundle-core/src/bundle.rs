@@ -1,0 +1,583 @@
+//! Parsing, authentication, and decryption of bundle metadata.
+//!
+//! [`ParsedBundle::parse`] decodes the stored header and the unsigned metadata that the
+//! caller located in a bundle. From there, two paths lead on:
+//!
+//! - [`ParsedBundle::authenticate`] checks the header against the device's trust
+//!   configuration and decrypts it, yielding an [`AuthenticBundle`]. This is the only way
+//!   to obtain payloads for installation.
+//! - [`ParsedBundle::inspect`] yields an [`InspectedBundle`] for tools that show or
+//!   unpack bundles without trusting them. Nothing converts it into an
+//!   [`AuthenticBundle`].
+
+use std::sync::Arc;
+
+use byte_calc::ByteLen;
+use byte_calc::NumBytes;
+use reportify::ResultExt;
+use reportify::bail;
+use reportify::whatever;
+use si_crypto_hashes::HashAlgorithm;
+use si_crypto_hashes::HashDigest;
+use tracing::info;
+use tracing::warn;
+
+use crate::BUNDLE_HEADER_SIZE_LIMIT;
+use crate::BundleError;
+use crate::BundleResult;
+use crate::SIGNATURES_SIZE_LIMIT;
+use crate::encryption::BundleKeys;
+use crate::encryption::ContentKey;
+use crate::encryption::KeyCommitment;
+use crate::encryption::check_encryption;
+use crate::encryption::envelope::KEY_ENVELOPES_SIZE_LIMIT;
+use crate::encryption::envelope::MAX_EMBEDDED_KEY_ENVELOPES;
+use crate::encryption::envelope::decode_embedded;
+use crate::encryption::envelope::resolve_content_key;
+use crate::encryption::envelope::validate_embedded;
+use crate::format::BundleEncryption;
+use crate::format::BundleHeader;
+use crate::format::KeyEnvelope;
+use crate::format::KeyEnvelopes;
+use crate::format::PayloadEntry;
+use crate::format::PayloadHeader;
+use crate::format::SealedPayloadHeader;
+use crate::format::Signatures;
+use crate::format::StoredBundleHeader;
+use crate::format::decode::decode_slice;
+use crate::payload::Authentic;
+use crate::payload::DeltaOutputVerifier;
+use crate::payload::Inspected;
+use crate::payload::PayloadVerifier;
+use crate::payload::Trust;
+use crate::payload::VerifiedPayload;
+use crate::signatures::SignatureCheck;
+use crate::signatures::SignaturePolicy;
+use crate::signatures::check_signatures;
+use crate::signatures::validate_signatures;
+use crate::trust::Overrides;
+use crate::trust::TrustConfig;
+
+/// Bundle metadata as stored, before authentication.
+#[derive(Clone)]
+pub struct ParsedBundle {
+    header_raw: Vec<u8>,
+    hash_algorithm: HashAlgorithm,
+    header: Option<BundleHeader>,
+    encryption: Option<(BundleEncryption, KeyCommitment)>,
+    signatures: Option<Signatures>,
+    envelopes: Option<KeyEnvelopes>,
+}
+
+impl ParsedBundle {
+    /// Decode the stored header `header_raw` and the encoded signature and key envelope
+    /// segments, if the bundle has them.
+    pub fn parse(
+        header_raw: Vec<u8>,
+        signatures: Option<&[u8]>,
+        key_envelopes: Option<&[u8]>,
+    ) -> BundleResult<Self> {
+        let limit = |what: &str, bytes: &[u8], limit: NumBytes| {
+            if bytes.byte_len() > limit {
+                return Err(BundleError::Limit.report(format!("{what} exceeds the {limit} limit")));
+            }
+            Ok(())
+        };
+        limit("bundle header", &header_raw, BUNDLE_HEADER_SIZE_LIMIT)?;
+        limit(
+            "signature section",
+            signatures.unwrap_or_default(),
+            SIGNATURES_SIZE_LIMIT,
+        )?;
+        limit(
+            "key envelope section",
+            key_envelopes.unwrap_or_default(),
+            KEY_ENVELOPES_SIZE_LIMIT,
+        )?;
+        let stored = StoredBundleHeader::decode(&header_raw)?;
+        let hash_algorithm = stored.hash_algorithm();
+        let (header, encryption) = match stored {
+            StoredBundleHeader::Plain(header) => (Some(header), None),
+            StoredBundleHeader::Sealed(header) => {
+                let commitment = check_encryption(&header.encryption)?;
+                (None, Some((header.encryption, commitment)))
+            }
+        };
+        let signatures = signatures
+            .map(|bytes| {
+                let signatures = decode_slice::<Signatures>(bytes)?;
+                validate_signatures(&signatures)?;
+                Ok::<_, reportify::Report<BundleError>>(signatures)
+            })
+            .transpose()?;
+        let envelopes = key_envelopes
+            .map(|bytes| {
+                let envelopes = decode_slice::<KeyEnvelopes>(bytes)?;
+                validate_embedded(&envelopes)?;
+                Ok::<_, reportify::Report<BundleError>>(envelopes)
+            })
+            .transpose()?;
+        Ok(Self {
+            header_raw,
+            hash_algorithm,
+            header,
+            encryption,
+            signatures,
+            envelopes,
+        })
+    }
+
+    /// Authenticate the header with `trust` and `overrides`, then decrypt it.
+    ///
+    /// The header is authentic if it has the hash trusted by `overrides`, or else if its
+    /// signatures satisfy one of the configured policies, or the replacement root of
+    /// `overrides`. Only unencrypted bundles can skip authentication with `overrides`.
+    /// An encrypted bundle is decrypted only once its header, with the key commitment
+    /// that selects the content key, is authentic. The content key is unwrapped from
+    /// `extra_envelopes` or the bundle's embedded envelopes with the configured keys.
+    pub fn authenticate(
+        self,
+        trust: &TrustConfig,
+        overrides: &Overrides,
+        extra_envelopes: &[Vec<u8>],
+    ) -> BundleResult<AuthenticBundle> {
+        if overrides.root_cert.is_some() {
+            trust.signatures.check_root_replacement()?;
+        }
+        let authentication = if let Some(expected) = overrides.header_hash {
+            if expected.algorithm().hash(&self.header_raw) != expected {
+                return Err(BundleError::Integrity.report("invalid header hash"));
+            }
+            Some(Authentication::TrustedHash)
+        } else if self.encryption.is_some() || !overrides.skip_verification {
+            match &overrides.root_cert {
+                Some(root) => self
+                    .verify_signatures(&trust.signatures.with_replaced_root(root)?)
+                    .map(|_| Authentication::ReplacementRoot),
+                None => self.verify_signatures(trust.signatures.policies()),
+            }
+        } else {
+            None
+        };
+        let authentication = match authentication {
+            Some(authentication) => authentication,
+            None if !overrides.skip_verification => bail!("bundle verification failed"),
+            None if self.encryption.is_some() => bail!(
+                "encrypted bundles require verified signatures or a bundle hash, refusing to \
+                decrypt the bundle"
+            ),
+            None => {
+                warn!("skipping bundle verification as explicitly requested");
+                Authentication::Skipped
+            }
+        };
+        let embedded = self
+            .envelopes
+            .as_ref()
+            .map(decode_embedded)
+            .unwrap_or_default();
+        let mut opened = OpenedHeader::from_parsed(self);
+        if let Some(commitment) = opened.commitment {
+            let content_key = resolve_device_key(trust, &commitment, embedded, extra_envelopes)?;
+            opened
+                .unseal(&content_key)
+                .whatever("unable to decrypt bundle")?;
+            info!(%commitment, "decrypted bundle header");
+        }
+        Ok(AuthenticBundle {
+            opened,
+            authentication,
+        })
+    }
+
+    /// Inspect the bundle without authenticating it.
+    pub fn inspect(mut self) -> InspectedBundle {
+        let envelopes = self.envelopes.take();
+        InspectedBundle {
+            signatures: self.signatures.take(),
+            decoded_envelopes: envelopes.as_ref().map(decode_embedded).unwrap_or_default(),
+            envelopes,
+            opened: OpenedHeader::from_parsed(self),
+        }
+    }
+
+    /// Check the signatures against `policies` and log the outcome.
+    fn verify_signatures(&self, policies: &[SignaturePolicy]) -> Option<Authentication> {
+        if policies.is_empty() {
+            warn!("no signature roots or policies configured");
+            return None;
+        }
+        info!(policy_count = policies.len(), "checking bundle signatures");
+        match check_signatures(&self.header_raw, self.signatures.as_ref(), policies) {
+            SignatureCheck::Verified { policy, signatures } => {
+                info!(policy, ?signatures, "bundle signatures satisfy policy");
+                Some(Authentication::Signatures { policy })
+            }
+            SignatureCheck::Rejected { unmatched } => {
+                for signer in &unmatched {
+                    for failure in &signer.failures {
+                        info!(
+                            policy = signer.policy,
+                            signer = signer.signer,
+                            signature = failure.signature,
+                            error = ?failure.error,
+                            "signature does not match signer"
+                        );
+                    }
+                }
+                warn!("bundle signatures satisfy no signature policy");
+                None
+            }
+            SignatureCheck::Unsigned => {
+                warn!("signature policies configured but no signatures found");
+                None
+            }
+        }
+    }
+}
+
+/// How the header of an [`AuthenticBundle`] was accepted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Authentication {
+    /// Signatures satisfy the configured policy with this index.
+    Signatures {
+        /// Index of the satisfied policy.
+        policy: usize,
+    },
+    /// A signature chains to the root that an explicit override put in place of the
+    /// configured roots.
+    ReplacementRoot,
+    /// The header has the hash trusted by an explicit override.
+    TrustedHash,
+    /// Authentication of an unencrypted bundle was skipped by an explicit override.
+    Skipped,
+}
+
+/// Bundle whose header has been authenticated and, if encrypted, decrypted.
+///
+/// Created only by [`ParsedBundle::authenticate`].
+pub struct AuthenticBundle {
+    opened: OpenedHeader,
+    authentication: Authentication,
+}
+
+impl AuthenticBundle {
+    /// The authenticated, decrypted bundle header.
+    pub fn header(&self) -> &BundleHeader {
+        self.opened.header()
+    }
+
+    /// Hash of the stored header, with the algorithm the bundle declares.
+    pub fn hash(&self) -> HashDigest {
+        self.opened.hash()
+    }
+
+    /// How the header was accepted.
+    pub fn authentication(&self) -> Authentication {
+        self.authentication
+    }
+
+    /// Check that `payloads` are the verified payloads of this bundle, one for each
+    /// payload and in order.
+    pub fn finish(&self, payloads: &[VerifiedPayload<Authentic>]) -> BundleResult<()> {
+        self.opened.check_payloads(payloads)
+    }
+}
+
+/// Bundle opened for inspection, without authentication.
+pub struct InspectedBundle {
+    opened: OpenedHeader,
+    signatures: Option<Signatures>,
+    envelopes: Option<KeyEnvelopes>,
+    decoded_envelopes: Vec<KeyEnvelope>,
+}
+
+impl InspectedBundle {
+    /// The bundle header, unless the bundle is encrypted and not unsealed.
+    pub fn header(&self) -> BundleResult<&BundleHeader> {
+        self.opened
+            .header
+            .as_ref()
+            .ok_or_else(|| whatever!("bundle is encrypted, its content key is required"))
+    }
+
+    /// Stored header bytes, whose hash is the bundle hash.
+    pub fn header_raw(&self) -> &[u8] {
+        &self.opened.header_raw
+    }
+
+    /// Hash of the stored header with `algorithm`.
+    pub fn header_hash(&self, algorithm: HashAlgorithm) -> HashDigest {
+        algorithm.hash(&self.opened.header_raw)
+    }
+
+    /// Hash algorithm the bundle declares.
+    pub fn hash_algorithm(&self) -> HashAlgorithm {
+        self.opened.hash_algorithm
+    }
+
+    /// Embedded signatures.
+    pub fn signatures(&self) -> Option<&Signatures> {
+        self.signatures.as_ref()
+    }
+
+    /// Check the embedded signatures against `policies`.
+    pub fn check_signatures(&self, policies: &[SignaturePolicy]) -> SignatureCheck {
+        check_signatures(&self.opened.header_raw, self.signatures.as_ref(), policies)
+    }
+
+    /// Encryption parameters of an encrypted bundle.
+    pub fn encryption(&self) -> Option<&BundleEncryption> {
+        self.opened.encryption.as_ref()
+    }
+
+    /// Commitment to the content key of an encrypted bundle.
+    pub fn key_commitment(&self) -> Option<KeyCommitment> {
+        self.opened.commitment
+    }
+
+    /// Valid key envelopes embedded in the bundle.
+    pub fn key_envelopes(&self) -> &[KeyEnvelope] {
+        &self.decoded_envelopes
+    }
+
+    /// Embedded key envelope records, including entries this version cannot interpret.
+    pub fn embedded_key_envelopes(&self) -> Option<&KeyEnvelopes> {
+        self.envelopes.as_ref()
+    }
+
+    /// Whether the bundle is encrypted and its header has not been decrypted.
+    pub fn is_sealed(&self) -> bool {
+        self.opened.header.is_none()
+    }
+
+    /// Decrypt an encrypted bundle with an explicitly given content key.
+    pub fn unseal(&mut self, key: &ContentKey) -> BundleResult<()> {
+        self.opened.unseal(key)
+    }
+}
+
+/// Access to the payloads of an opened bundle.
+///
+/// Implemented by [`AuthenticBundle`] and [`InspectedBundle`] only, so that bundle
+/// readers can share their plumbing while installers name [`AuthenticBundle`].
+pub trait OpenedBundle: sealed::Sealed {
+    /// Trust marker of the bundle's blocks and payloads.
+    type Trust: Trust;
+
+    /// Header of a bundle whose payloads are read.
+    fn payload_index_header(&self) -> BundleResult<&BundleHeader>;
+
+    /// Check the encoded header of payload `index` against the bundle header, decrypt it
+    /// if the bundle is encrypted, and create the verifier of the payload's blocks.
+    ///
+    /// Fails for payloads without a block encoding, whose blocks cannot be verified.
+    fn payload(
+        &self,
+        index: usize,
+        encoded_header: &[u8],
+    ) -> BundleResult<PayloadVerifier<Self::Trust>>;
+
+    /// Create the verifier of the output of delta payload `index`.
+    fn delta_output(&self, index: usize) -> BundleResult<DeltaOutputVerifier>;
+}
+
+impl OpenedBundle for AuthenticBundle {
+    type Trust = Authentic;
+
+    fn payload_index_header(&self) -> BundleResult<&BundleHeader> {
+        Ok(self.header())
+    }
+
+    fn payload(
+        &self,
+        index: usize,
+        encoded_header: &[u8],
+    ) -> BundleResult<PayloadVerifier<Authentic>> {
+        self.opened.payload(index, encoded_header)
+    }
+
+    fn delta_output(&self, index: usize) -> BundleResult<DeltaOutputVerifier> {
+        self.opened.delta_output(index)
+    }
+}
+
+impl OpenedBundle for InspectedBundle {
+    type Trust = Inspected;
+
+    fn payload_index_header(&self) -> BundleResult<&BundleHeader> {
+        self.header()
+    }
+
+    fn payload(
+        &self,
+        index: usize,
+        encoded_header: &[u8],
+    ) -> BundleResult<PayloadVerifier<Inspected>> {
+        self.opened.payload(index, encoded_header)
+    }
+
+    fn delta_output(&self, index: usize) -> BundleResult<DeltaOutputVerifier> {
+        self.opened.delta_output(index)
+    }
+}
+
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for super::AuthenticBundle {}
+    impl Sealed for super::InspectedBundle {}
+}
+
+/// Stored header with its decoded or decrypted content and the keys of an encrypted
+/// bundle.
+struct OpenedHeader {
+    header_raw: Vec<u8>,
+    hash_algorithm: HashAlgorithm,
+    header: Option<BundleHeader>,
+    encryption: Option<BundleEncryption>,
+    commitment: Option<KeyCommitment>,
+    keys: Option<Arc<BundleKeys>>,
+}
+
+impl OpenedHeader {
+    fn from_parsed(parsed: ParsedBundle) -> Self {
+        let (encryption, commitment) = match parsed.encryption {
+            Some((encryption, commitment)) => (Some(encryption), Some(commitment)),
+            None => (None, None),
+        };
+        Self {
+            header_raw: parsed.header_raw,
+            hash_algorithm: parsed.hash_algorithm,
+            header: parsed.header,
+            encryption,
+            commitment,
+            keys: None,
+        }
+    }
+
+    fn header(&self) -> &BundleHeader {
+        self.header
+            .as_ref()
+            .expect("opened bundles are decrypted before their header is read")
+    }
+
+    fn hash(&self) -> HashDigest {
+        self.hash_algorithm.hash(&self.header_raw)
+    }
+
+    /// Decrypt the header with `key`, which must match the commitment.
+    fn unseal(&mut self, key: &ContentKey) -> BundleResult<()> {
+        let (Some(encryption), Some(commitment)) = (&self.encryption, &self.commitment) else {
+            bail!("bundle is not encrypted");
+        };
+        if !commitment.matches(key) {
+            return Err(BundleError::Integrity.report("content key does not match the bundle"));
+        }
+        let keys = BundleKeys::derive(key, encryption.cipher, &encryption.salt.raw)?;
+        let header =
+            decode_slice::<BundleHeader>(&keys.open_header(encryption.sealed_header.raw.clone())?)?;
+        if header.hash_algorithm != self.hash_algorithm {
+            bail!("sealed bundle header uses a different hash algorithm");
+        }
+        self.header = Some(header);
+        self.keys = Some(Arc::new(keys));
+        Ok(())
+    }
+
+    fn entry(&self, index: usize) -> BundleResult<(&BundleHeader, &PayloadEntry)> {
+        let Some(header) = &self.header else {
+            bail!("bundle is encrypted, its content key is required");
+        };
+        let entry = header
+            .payload_index
+            .get(index)
+            .ok_or_else(|| whatever!("payload {index} is not in the bundle header"))?;
+        Ok((header, entry))
+    }
+
+    fn check_payloads(&self, payloads: &[VerifiedPayload<Authentic>]) -> BundleResult<()> {
+        let header = self.header();
+        let entries = &header.payload_index;
+        if payloads.len() != entries.len() {
+            bail!(
+                "{} of the {} payloads were verified",
+                payloads.len(),
+                entries.len()
+            );
+        }
+        for (index, (payload, entry)) in payloads.iter().zip(entries).enumerate() {
+            let hash = payload.hash();
+            if payload.index() != index
+                || hash.algorithm() != header.hash_algorithm
+                || hash.as_bytes() != entry.file_hash.raw
+            {
+                bail!("verified payload {index} does not match the bundle index");
+            }
+        }
+        Ok(())
+    }
+
+    fn delta_output(&self, index: usize) -> BundleResult<DeltaOutputVerifier> {
+        let (_, entry) = self.entry(index)?;
+        let Some(delta_encoding) = &entry.delta_encoding else {
+            bail!("payload {index} is not a delta payload");
+        };
+        Ok(DeltaOutputVerifier::new(delta_encoding.original_hash))
+    }
+
+    fn payload<T: Trust>(&self, index: usize, encoded: &[u8]) -> BundleResult<PayloadVerifier<T>> {
+        let (header, entry) = self.entry(index)?;
+        if header.hash_algorithm.hash(encoded).as_bytes() != entry.header_hash.raw {
+            return Err(BundleError::Integrity.report("invalid payload header hash"));
+        }
+        let payload_header = match &self.keys {
+            Some(keys) => {
+                let sealed = decode_slice::<SealedPayloadHeader>(encoded)?;
+                decode_slice::<PayloadHeader>(&keys.open_payload_header(index, sealed.sealed.raw)?)?
+            }
+            None => decode_slice::<PayloadHeader>(encoded)?,
+        };
+        // Every block is verified before it is used, which requires a block encoding.
+        let Some(block_encoding) = payload_header.block_encoding else {
+            bail!(
+                "payload {index} has no block encoding, which this version does not \
+                support; rebuild the bundle with `block-encoding` set for every payload"
+            );
+        };
+        // Encryption changes the size of every block, so a fixed block size cannot locate
+        // encrypted blocks.
+        if self.keys.is_some() && block_encoding.block_sizes.is_none() {
+            bail!("encrypted payloads must use a block encoding with block sizes");
+        }
+        PayloadVerifier::new(
+            index,
+            self.keys.clone(),
+            block_encoding,
+            header.hash_algorithm,
+            entry.file_hash.raw.clone(),
+        )
+    }
+}
+
+/// Unwrap the content key with `commitment` with the device's keys.
+fn resolve_device_key(
+    trust: &TrustConfig,
+    commitment: &KeyCommitment,
+    mut embedded: Vec<KeyEnvelope>,
+    extra_envelopes: &[Vec<u8>],
+) -> BundleResult<ContentKey> {
+    if extra_envelopes.len() > MAX_EMBEDDED_KEY_ENVELOPES {
+        bail!("at most {MAX_EMBEDDED_KEY_ENVELOPES} key envelopes may be given");
+    }
+    let mut envelopes = extra_envelopes
+        .iter()
+        .filter_map(|envelope| {
+            KeyEnvelope::decode(envelope)
+                .inspect_err(|error| warn!(?error, "skipping invalid key envelope"))
+                .ok()
+        })
+        .collect::<Vec<_>>();
+    envelopes.append(&mut embedded);
+    resolve_content_key(commitment, &envelopes, &trust.keys)
+        .whatever("unable to obtain the content key of the encrypted bundle")
+}

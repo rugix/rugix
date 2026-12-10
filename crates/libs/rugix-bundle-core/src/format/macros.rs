@@ -12,7 +12,6 @@ macro_rules! define_struct {
     ) => {
         $(#[$struct_meta])*
         #[derive(Debug, Clone)]
-        #[non_exhaustive]
         #[allow(missing_docs, reason = "structure and fields are named after the bundle format")]
         $vis struct $name {
             $(

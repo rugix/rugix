@@ -40,7 +40,13 @@ run = "rustup toolchain install $NIGHTLY_TOOLCHAIN --profile minimal --component
 
 [tasks.check]
 description = "Run the same formatting, lint, policy, and unit-test checks as CI."
-depends = ["check:fmt", "check:clippy", "check:deny", "check:advisories", "test:unit"]
+depends = [
+    "check:fmt",
+    "check:clippy",
+    "check:deny",
+    "check:advisories",
+    "test:unit",
+]
 
 [tasks."check:fmt"]
 description = "Verify that every Rust file is formatted by the pinned Rustfmt nightly."

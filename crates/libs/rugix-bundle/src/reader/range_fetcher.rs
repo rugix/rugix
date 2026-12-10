@@ -51,7 +51,7 @@ impl RangeFetcher {
     pub(crate) fn read(&mut self, range: Range<u64>, limit: NumBytes) -> BundleResult<Vec<u8>> {
         let mut output = Vec::new();
         output
-            .try_reserve_exact(super::encoded_block_size(&range, limit)?)
+            .try_reserve_exact(super::block_fetcher::encoded_block_size(&range, limit)?)
             .whatever("unable to allocate encoded block")?;
         let mut position = range.start;
         while position < range.end {
@@ -88,7 +88,7 @@ impl RangeFetcher {
     pub(crate) fn fallback(&self, range: Range<u64>, limit: NumBytes) -> BundleResult<Vec<u8>> {
         let mut output = Vec::new();
         output
-            .try_reserve_exact(super::encoded_block_size(&range, limit)?)
+            .try_reserve_exact(super::block_fetcher::encoded_block_size(&range, limit)?)
             .whatever("unable to allocate fallback block")?;
         let mut start = range.start;
         while start < range.end {

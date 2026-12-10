@@ -3,7 +3,7 @@
 use std::fs;
 
 use reportify::ResultExt;
-use rugix_bundle::signature::policy::validate_signatures_config;
+use rugix_bundle_core::signatures::validate_signatures_config;
 
 use crate::error::CtrlResult;
 use crate::schema::config::Config;
