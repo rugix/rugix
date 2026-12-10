@@ -16,7 +16,19 @@ error: `confined::other` uses `confined::source::open`, which `trusted-calls.tom
 LL |         crate::source::open()
    |         ^^^^^^^^^^^^^^^^^^^
 
+error: `confined::globbed` uses `confined::source::Opened`, which `trusted-calls.toml` confines: Fixture.
+  --> $DIR/confined.rs:28:9
+   |
+LL |     use crate::source::*;
+   |         ^^^^^^^^^^^^^
+
+error: `confined::globbed` uses `confined::source::open`, which `trusted-calls.toml` confines: Fixture.
+  --> $DIR/confined.rs:28:9
+   |
+LL |     use crate::source::*;
+   |         ^^^^^^^^^^^^^
+
 error: `trusted-calls.toml` allows confined items in `confined::absent`, which is not a module
 
-error: aborting due to 4 previous errors
+error: aborting due to 6 previous errors
 

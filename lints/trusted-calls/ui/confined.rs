@@ -22,4 +22,10 @@ pub mod other {
     }
 }
 
+/// Imports the confined items through a glob, which is reported for each of them.
+pub mod globbed {
+    #[allow(unused_imports)]
+    use crate::source::*;
+}
+
 fn main() {}

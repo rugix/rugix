@@ -22,6 +22,8 @@ toml = "0.8"
 [dev-dependencies]
 dylint_testing = "=6.5.0"
 fixture_core = { path = "fixtures/core" }
+# Logging macros for the fixtures of call locations.
+tracing = "0.1"
 
 [[example]]
 name = "wrappers"

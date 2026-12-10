@@ -1,0 +1,8 @@
+error: `locations::located` changed since `trusted-calls.toml` approved it for `locations::grant`: review the change and update its hash to "0ceff9e9dd3a4d32a8c26c3ba2d31635206dd3f56975df44daf0252edbb0d4ea"
+  --> $DIR/locations.rs:20:1
+   |
+LL | pub fn located() -> u32 {
+   | ^^^^^^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 1 previous error
+

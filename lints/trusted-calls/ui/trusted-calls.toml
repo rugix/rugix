@@ -48,8 +48,8 @@ callers = [
 function = "locations::grant"
 reason = "Fixture."
 callers = [
-    { function = "locations::first::located", hash = "260f184c3c3905a0d6cc0c2d4958797a3de634aed006e3fed58f42ea9038b055", reason = "Fixture." },
-    { function = "locations::second::located", hash = "260f184c3c3905a0d6cc0c2d4958797a3de634aed006e3fed58f42ea9038b055", reason = "Fixture." },
+    { function = "locations::logged", hash = "6cb41c6221340f849b2056ed4bedb988608f0c82ae81c3b52675c8ff1ce53fac", reason = "Fixture." },
+    { function = "locations::located", hash = "816a7e5ce72a3f9c679ecad3790dfc4ccfd94524f6c3e066ecdfaccfdb081527", reason = "Fixture." },
 ]
 
 [[restricted]]

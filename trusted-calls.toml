@@ -133,8 +133,8 @@ callers = [
 function = "rugix_ctrl::init::boot_operator"
 reason = "Creates the authority of init."
 callers = [
-    { function = "rugix_ctrl::init::reboot_after_failure", hash = "22b95d52e04fb0ef9af5a813183203ad58171f70d20a4032d2480dd3eb08e591", reason = "Reboots after initialization failed, so that the bootloader rolls a failed trial back." },
-    { function = "rugix_ctrl::init::check_deferred_spare_reboot", hash = "875e8dad53ea846bbc39b7ffd85a05f1e570931c23592c9f83598b32ee6f99ba", reason = "Applies a deferred reboot that a verified installation scheduled." },
+    { function = "rugix_ctrl::init::reboot_after_failure", hash = "4053f209bf17e60abfc30938e1a7f771ff5bcb3f280b602331b5dd53119f655b", reason = "Reboots after initialization failed, so that the bootloader rolls a failed trial back." },
+    { function = "rugix_ctrl::init::check_deferred_spare_reboot", hash = "7fd1aba9afe9d243b8d6ea28dd44d99288057c29e5be5e7657d9d643a7269a37", reason = "Applies a deferred reboot that a verified installation scheduled." },
 ]
 
 [[restricted]]
