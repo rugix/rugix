@@ -9,6 +9,7 @@ homepage.workspace = true
 publish = false
 
 [dependencies]
+anyver.workspace = true
 aws-lc-rs.workspace = true
 byte-calc.workspace = true
 flume.workspace = true

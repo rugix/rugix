@@ -36,6 +36,8 @@ struct Inspection {
     components: Option<Vec<ComponentFile>>,
     signatures: Vec<Signature>,
     manifest: Option<Manifest>,
+    version: Option<String>,
+    products: Option<Vec<String>>,
 }
 
 type Manifest = Map<Str, JsonValue>;
@@ -135,6 +137,8 @@ impl Fixture {
         fs::write(root.join("rugix-bundle.toml"), format!(r#"
 update-type = "incremental"
 hash-algorithm = "sha512-256"
+version = "4.1.7"
+products = ["gateway", "panel"]
 
 [[payloads]]
 filename = "system"
@@ -257,6 +261,11 @@ fn file_and_open_stdin_report_declared_payloads_and_components() {
     );
     assert_eq!(output.hash_algorithm, "sha512_256");
     assert_eq!(output.update_type, "incremental");
+    assert_eq!(output.version.as_deref(), Some("4.1.7"));
+    assert_eq!(
+        output.products.as_deref(),
+        Some(&["gateway".to_owned(), "panel".to_owned()][..])
+    );
     assert_eq!(output.payloads.len(), 4);
     assert_eq!(
         output.payloads[0].delivery,

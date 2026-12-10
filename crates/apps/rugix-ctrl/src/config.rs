@@ -2,8 +2,12 @@
 
 use std::fs;
 
+use crate::components::versions::BundlePolicy;
 use reportify::ResultExt;
+use reportify::bail;
 use rugix_bundle_core::signatures::validate_signatures_config;
+use rugix_component_set::Version;
+use sidex::decode::PathSegment;
 
 use crate::error::CtrlResult;
 use crate::schema::config::Config;
@@ -20,13 +24,58 @@ pub fn load_ctrl_config() -> CtrlResult<Config> {
     }
 }
 
-/// Parse the configuration and validate its signature settings.
+/// Parse the configuration and validate its signature settings and bundle policy.
 pub(crate) fn parse_ctrl_config(content: &str) -> CtrlResult<Config> {
     let (config, unknown_fields) = sidex::formats::toml::from_str_with_unknown::<Config>(content)
         .whatever("unable to parse configuration file")?;
     validate_signatures_config(config.signatures.as_ref(), &unknown_fields)
         .whatever("invalid configuration file")?;
+    let unsupported = unknown_fields
+        .iter()
+        .filter(|field| {
+            matches!(field.segments().first(), Some(PathSegment::Key(key)) if &**key == "versions")
+        })
+        .map(ToString::to_string)
+        .collect::<Vec<_>>();
+    if !unsupported.is_empty() {
+        bail!(
+            "invalid configuration file: unsupported version settings: {}",
+            unsupported.join(", ")
+        );
+    }
+    bundle_policy(&config).whatever("invalid configuration file")?;
     Ok(config)
+}
+
+/// Versions and products of the bundles that the device accepts.
+///
+/// Fails for an empty product, invalid app names, or versions that do not parse.
+pub(crate) fn bundle_policy(config: &Config) -> CtrlResult<BundlePolicy> {
+    let mut policy = BundlePolicy::new();
+    if let Some(product) = config.product.as_deref() {
+        if product.is_empty() {
+            bail!("product must not be empty");
+        }
+        policy = policy.with_product(product);
+    }
+    let Some(versions) = &config.versions else {
+        return Ok(policy);
+    };
+    let version = |version: &str, setting: &str| {
+        Version::parse(version)
+            .whatever("invalid version")
+            .field("setting", setting.to_owned())
+    };
+    if let Some(minimum) = &versions.minimum_system {
+        policy = policy.with_minimum_system_version(version(minimum, "versions.minimum-system")?);
+    }
+    for (app, minimum) in versions.minimum_apps.iter().flatten() {
+        rugix_bundle::manifest::validate_app_name(app)
+            .whatever("invalid app name in versions.minimum-apps")?;
+        policy = policy
+            .with_minimum_app_version(app.to_string(), version(minimum, "versions.minimum-apps")?);
+    }
+    Ok(policy)
 }
 
 #[cfg(test)]
@@ -102,6 +151,53 @@ mod tests {
                 format!("{:?}", parse_ctrl_config(config).unwrap()),
                 format!("{previous:?}"),
                 "{config}"
+            );
+        }
+    }
+
+    /// The bundle policy is validated when the configuration loads, so that an invalid
+    /// policy never silently accepts bundles.
+    #[test]
+    fn bundle_policies_are_validated_on_load() {
+        let policy =
+            |config: &str| super::bundle_policy(&parse_ctrl_config(config).unwrap()).unwrap();
+        let loaded = policy(
+            "product = \"gateway\"\n[versions]\nminimum-system = \"5.2.0\"\n\
+             minimum-apps = { web = \"1.4.0\" }\n",
+        );
+        assert_eq!(loaded.product(), Some("gateway"));
+        assert_eq!(
+            loaded.minimum_system_version().unwrap().to_string(),
+            "5.2.0"
+        );
+        assert_eq!(
+            loaded.minimum_app_version("web").unwrap().to_string(),
+            "1.4.0"
+        );
+        assert!(loaded.minimum_app_version("other").is_none());
+        assert!(policy("").product().is_none());
+
+        let error = |config: &str| format!("{:?}", parse_ctrl_config(config).unwrap_err());
+        for (config, reason) in [
+            (
+                "[versions]\nminimum-version = \"1.0\"\n",
+                "unsupported version settings: versions.minimum-version",
+            ),
+            ("product = \"\"\n", "must not be empty"),
+            ("[versions]\nminimum-system = \"five\"\n", "invalid version"),
+            (
+                "[versions]\nminimum-apps = { web = \"\" }\n",
+                "invalid version",
+            ),
+            (
+                "[versions]\nminimum-apps = { \"Web App\" = \"1.0\" }\n",
+                "invalid app name",
+            ),
+        ] {
+            assert!(
+                error(config).contains(reason),
+                "{config}: {}",
+                error(config)
             );
         }
     }

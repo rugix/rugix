@@ -19,6 +19,7 @@ pub(crate) fn run(update_cmd: &UpdateCommand) -> CtrlResult<()> {
             bundle,
             insecure_skip_bundle_verification,
             skip_compatibility_check,
+            insecure_allow_downgrade,
             root_cert,
             bundle_hash,
             key_envelopes,
@@ -40,6 +41,7 @@ pub(crate) fn run(update_cmd: &UpdateCommand) -> CtrlResult<()> {
                     root_cert: read_explicit_root_certificate(root_cert.as_deref())?,
                     insecure_skip_bundle_verification: *insecure_skip_bundle_verification,
                     skip_compatibility_check: *skip_compatibility_check,
+                    allow_downgrade: *insecure_allow_downgrade,
                     key_envelopes: read_key_envelopes(key_envelopes)?,
                     ..BundleInstallOptions::default()
                 },

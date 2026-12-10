@@ -39,8 +39,9 @@ const MAGIC: [u8; 4] = *b"RGXD";
 /// Version of the protocol, which changes with any incompatible change.
 ///
 /// Version 2 delivers app log records as events. Version 3 removes the option to install
-/// payloads without a block index.
-const VERSION: u16 = 3;
+/// payloads without a block index. Version 4 adds the option to allow downgrades and the
+/// event that reports it.
+const VERSION: u16 = 4;
 
 /// An operation supported by the private daemon protocol.
 pub(crate) trait DaemonOperation: Operation {
@@ -565,6 +566,7 @@ mod tests {
                             .unwrap(),
                     ),
                     root_cert: Some(b"certificate".to_vec()),
+                    allow_downgrade: true,
                     app_configuration: Some(configuration.clone()),
                     ..Default::default()
                 },
@@ -603,6 +605,7 @@ mod tests {
                 generation: Some(3),
                 configuration: Some(configuration),
                 skip_compatibility_check: true,
+                allow_downgrade: true,
             }),
             Request::DeactivateApp(DeactivateApp {
                 name: name(),
@@ -613,6 +616,7 @@ mod tests {
             Request::RollbackApp(RollbackApp {
                 name: name(),
                 skip_compatibility_check: false,
+                allow_downgrade: false,
             }),
             Request::RemoveApp(RemoveApp {
                 name: name(),
@@ -653,6 +657,12 @@ mod tests {
                 reason: "no components".to_owned(),
             })
             .unwrap(),
+            serde_json::to_value(BundleInstallEvent::VersionCheckSkipped {
+                scope: "app".to_owned(),
+                reason: "explicit override".to_owned(),
+            })
+            .unwrap(),
+            serde_json::to_value(AppLifecycleEvent::VersionCheckSkipped).unwrap(),
             serde_json::to_value(AppLifecycleEvent::ActivationCompleted {
                 app: "example".to_owned(),
                 generation: 3,

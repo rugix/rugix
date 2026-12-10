@@ -47,6 +47,8 @@ fn bundle(deliveries: &[Delivery], is_incremental: bool) -> AuthenticBundle {
         hash_algorithm: algorithm,
         components: None,
         payload_index: deliveries.iter().map(entry).collect(),
+        version: None,
+        products: Vec::new(),
     };
     let header = to_vec(&header, tags::BUNDLE_HEADER);
     parse(&header, None, None)

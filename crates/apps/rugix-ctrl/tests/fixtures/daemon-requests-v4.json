@@ -58,6 +58,7 @@
         ],
         "insecure_skip_bundle_verification": false,
         "skip_compatibility_check": false,
+        "allow_downgrade": true,
         "app_configuration": {
           "port": 8080
         },
@@ -77,6 +78,7 @@
         "root_cert": null,
         "insecure_skip_bundle_verification": false,
         "skip_compatibility_check": false,
+        "allow_downgrade": false,
         "app_configuration": null,
         "app_origin": null,
         "skip_app_activation": false,
@@ -159,7 +161,8 @@
       "configuration": {
         "port": 8080
       },
-      "skip_compatibility_check": true
+      "skip_compatibility_check": true,
+      "allow_downgrade": true
     }
   },
   {
@@ -185,7 +188,8 @@
     "operation": "rollback-app",
     "parameters": {
       "name": "example",
-      "skip_compatibility_check": false
+      "skip_compatibility_check": false,
+      "allow_downgrade": false
     }
   },
   {

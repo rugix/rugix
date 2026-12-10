@@ -15,6 +15,12 @@
     },
     "state": {
       "$ref": "#/$defs/rugix_ctrl.output.StateInfoOutput"
+    },
+    "product": {
+      "type": "string"
+    },
+    "minimumSystemVersion": {
+      "type": "string"
     }
   },
   "required": [

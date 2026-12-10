@@ -18,6 +18,10 @@ record BundleInspectOutput {
     manifest?: BundleManifestOutput,
     /// Encryption of an encrypted bundle.
     encryption?: BundleEncryptionOutput,
+    /// Version of the bundle's line, when declared.
+    version?: string,
+    /// Products that the bundle is built for, when declared.
+    products?: [string],
 }
 
 /// Encryption of an encrypted bundle.

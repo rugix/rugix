@@ -6,6 +6,7 @@
 //! Rugix's audited critical path.
 
 use crate::components::admission::AdmissionOverride;
+use crate::components::versions::VersionOverride;
 use rugix_bundle_core::Overrides;
 
 use super::BundleInstallOptions;
@@ -38,4 +39,13 @@ pub(crate) fn admission_override(options: &BundleInstallOptions) -> Option<Admis
     options
         .skip_compatibility_check
         .then(AdmissionOverride::skip_compatibility_check)
+}
+
+/// Override that allows a version below the minimum, if the request enables it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "an authorized request explicitly allows a downgrade"
+)]
+pub(crate) fn version_override(allow_downgrade: bool) -> Option<VersionOverride> {
+    allow_downgrade.then(VersionOverride::allow_downgrade)
 }

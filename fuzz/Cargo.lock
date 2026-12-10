@@ -52,6 +52,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "anyver"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0126ad9574530d6c00e251e570fb7f643a392c2056c127db65f582dc981ed90a"
+
+[[package]]
 name = "arbitrary"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -928,6 +934,7 @@ dependencies = [
 name = "rugix-bundle"
 version = "0.1.0"
 dependencies = [
+ "anyver",
  "aws-lc-rs",
  "byte-calc",
  "flume",

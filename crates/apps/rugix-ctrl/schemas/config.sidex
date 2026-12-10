@@ -11,6 +11,19 @@ record Config {
     install?: InstallConfig,
     /// Decryption of encrypted bundles.
     encryption?: EncryptionConfig,
+    /// Product that system bundles and app bundles with a product list must list.
+    product?: string,
+    /// Minimum versions for system and app updates.
+    versions?: VersionsConfig,
+}
+
+/// Minimum versions of system and app updates.
+#[json(rename_all = "kebab-case")]
+record VersionsConfig {
+    /// Minimum version of full and incremental system updates.
+    minimum_system?: string,
+    /// Minimum app versions, keyed by app name.
+    minimum_apps?: [string: string],
 }
 
 /// Decryption of encrypted bundles.

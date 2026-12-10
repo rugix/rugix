@@ -36,6 +36,8 @@ fuzz_target!(|data: &[u8]| {
             is_incremental: true,
             hash_algorithm: algorithm,
             components: None,
+            version: None,
+            products: Vec::new(),
             payload_index: vec![PayloadEntry {
                 type_slot: None,
                 type_execute: Some(ExecutePayloadType {

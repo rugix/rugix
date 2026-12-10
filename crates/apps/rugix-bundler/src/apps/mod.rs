@@ -29,6 +29,7 @@ use rugix_chunker::ChunkerAlgorithm;
 use tracing::info;
 
 use crate::args::EncryptArgs;
+use crate::args::VersioningArgs;
 use crate::encryption::private_temp_dir;
 
 mod exports;
@@ -458,8 +459,10 @@ fn finalize_bundle(
     app: &str,
     payloads: Vec<Payload>,
     encryption: &EncryptArgs,
+    versioning: &VersioningArgs,
 ) -> BundleResult<()> {
-    let manifest = BundleManifest::new(UpdateType::Full, payloads.into());
+    let mut manifest = BundleManifest::new(UpdateType::Full, payloads.into());
+    versioning.apply(&mut manifest);
     fs::write(
         bundle_dir.join("rugix-bundle.toml"),
         toml::to_string_pretty(&manifest).whatever("unable to serialize manifest")?,
@@ -553,6 +556,7 @@ pub fn pack_binary(cmd: &crate::args::PackBinaryCmd) -> BundleResult<()> {
         &cmd.app,
         payloads,
         &cmd.encryption,
+        &cmd.versioning,
     )
 }
 
@@ -603,6 +607,7 @@ pub fn pack_generic(cmd: &crate::args::PackGenericCmd) -> BundleResult<()> {
         &cmd.app,
         payloads,
         &cmd.encryption,
+        &cmd.versioning,
     )
 }
 
@@ -750,6 +755,10 @@ mod tests {
                 content_key: None,
                 cipher: None,
             },
+            versioning: crate::args::VersioningArgs {
+                version: None,
+                products: Vec::new(),
+            },
             output: output.clone(),
         };
 
@@ -770,5 +779,50 @@ mod tests {
             components.files[1].data.raw,
             br#"{"id":"app.test.runtime"}"#
         );
+    }
+
+    /// Verifies that the version and products given on the command line end up in the
+    /// header.
+    #[test]
+    fn app_bundle_carries_version_and_products() {
+        let tempdir = tempfile::tempdir().unwrap();
+        let orchestrator = tempdir.path().join("orchestrator");
+        fs::write(&orchestrator, b"#!/bin/sh\n").unwrap();
+        let output = tempdir.path().join("app.rugixb");
+        let pack = |version: &str| {
+            pack_generic(&crate::args::PackGenericCmd {
+                app: "test_app".to_owned(),
+                orchestrator: orchestrator.clone(),
+                includes: Vec::new(),
+                components: Vec::new(),
+                configuration: crate::args::PackConfigurationArgs {
+                    schema: None,
+                    default: None,
+                },
+                logs: crate::args::PackLogsArgs { format: None },
+                exports: crate::args::PackExportsArgs {
+                    exports: Vec::new(),
+                },
+                metadata_file: None,
+                encryption: crate::args::EncryptArgs {
+                    content_key: None,
+                    cipher: None,
+                },
+                versioning: crate::args::VersioningArgs {
+                    version: Some(version.to_owned()),
+                    products: vec!["gateway".to_owned(), "panel".to_owned()],
+                },
+                output: output.clone(),
+            })
+        };
+
+        pack("1.4.0").unwrap();
+        let source = BundleSource::from_seekable(File::open(&output).unwrap()).unwrap();
+        let reader = BundleReader::start(source)
+            .map(BundleReader::inspect)
+            .unwrap();
+        let header = reader.header().unwrap();
+        assert_eq!(header.version.as_deref(), Some("1.4.0"));
+        assert_eq!(header.products, ["gateway", "panel"]);
     }
 }

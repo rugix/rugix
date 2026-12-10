@@ -134,7 +134,7 @@ impl AppManager {
     /// The resulting effective configuration is validated against the generation, so
     /// callers can fail an installation before any workload is stopped.
     #[tracing::instrument(level = "info", skip(self, lock, configuration), fields(app = lock.app()))]
-    pub fn prepare_configuration(
+    pub(crate) fn prepare_configuration(
         &self,
         lock: &AppLock,
         generation: u64,

@@ -49,6 +49,15 @@ define_struct! {
         pub components[BUNDLE_HEADER_COMPONENTS]: Option<BundleComponents>,
         /// Payload index.
         pub payload_index[BUNDLE_HEADER_PAYLOAD_INDEX]: Vec<PayloadEntry>,
+        /// Version of the bundle's line: the system's for system updates, its app's for
+        /// app bundles.
+        ///
+        /// Older readers skip this optional field.
+        pub version[BUNDLE_HEADER_VERSION]: Option<String>,
+        /// Products that the bundle is built for.
+        ///
+        /// Older readers skip this optional field.
+        pub products[BUNDLE_HEADER_PRODUCT]: Vec<String>,
     }
 }
 
@@ -535,5 +544,105 @@ mod tests {
         ));
         assert!(entry(false, false).delivery().is_none());
         assert!(entry(true, true).delivery().is_none());
+    }
+
+    mod versions {
+        use std::io::Write;
+        use std::io::{self};
+
+        use reportify::bail;
+        use si_crypto_hashes::HashAlgorithm;
+
+        use super::super::BundleComponents;
+        use super::super::BundleHeader;
+        use super::super::PayloadEntry;
+        use super::super::decode::Decoder;
+        use super::super::decode::decode_slice;
+        use super::super::encode::Encode;
+        use super::super::encode::to_vec;
+        use super::super::macros::define_struct;
+        use super::super::stlv::AtomHead;
+        use super::super::stlv::Read as StlvRead;
+        use super::super::stlv::Tag;
+        use super::super::stlv::write_atom_head;
+        use super::super::tags;
+        use crate::BundleResult;
+
+        define_struct! {
+            /// Bundle header as Rugix Ctrl 1.5.1 decodes it.
+            pub struct LegacyBundleHeader {
+                pub manifest[BUNDLE_HEADER_MANIFEST]: Option<String>,
+                pub is_incremental[BUNDLE_HEADER_IS_INCREMENTAL]: bool,
+                pub hash_algorithm[BUNDLE_HEADER_HASH_ALGORITHM]: HashAlgorithm,
+                pub components[BUNDLE_HEADER_COMPONENTS]: Option<BundleComponents>,
+                pub payload_index[BUNDLE_HEADER_PAYLOAD_INDEX]: Vec<PayloadEntry>,
+            }
+        }
+
+        fn header() -> BundleHeader {
+            BundleHeader {
+                manifest: None,
+                is_incremental: false,
+                hash_algorithm: HashAlgorithm::Sha256,
+                components: None,
+                payload_index: Vec::new(),
+                version: Some("2.1.0".to_owned()),
+                products: vec!["gateway".to_owned(), "panel".to_owned()],
+            }
+        }
+
+        /// Verifies that the version fields survive encoding and decoding.
+        #[test]
+        fn version_fields_round_trip() {
+            let encoded = to_vec(&header(), tags::BUNDLE_HEADER);
+            let decoded = decode_slice::<BundleHeader>(&encoded).unwrap();
+            assert_eq!(decoded.version.as_deref(), Some("2.1.0"));
+            assert_eq!(decoded.products, ["gateway", "panel"]);
+        }
+
+        /// Verifies that the version fields are compatible with the header format of
+        /// Rugix Ctrl 1.5.1: a reader with only its fields skips them, so that
+        /// versioned bundles stay installable on older devices.
+        #[test]
+        fn older_readers_skip_version_fields() {
+            let encoded = to_vec(&header(), tags::BUNDLE_HEADER);
+            let legacy = decode_slice::<LegacyBundleHeader>(&encoded).unwrap();
+            assert!(!legacy.is_incremental);
+            assert!(legacy.payload_index.is_empty());
+        }
+
+        /// Verifies that a header declaring its version twice is refused rather than
+        /// read with either version.
+        #[test]
+        fn repeated_versions_are_refused() {
+            let mut encoded = Vec::new();
+            write_atom_head(
+                &mut encoded,
+                AtomHead::Start {
+                    tag: tags::BUNDLE_HEADER,
+                },
+            )
+            .unwrap();
+            false
+                .encode(&mut encoded, tags::BUNDLE_HEADER_IS_INCREMENTAL)
+                .unwrap();
+            HashAlgorithm::Sha256
+                .encode(&mut encoded, tags::BUNDLE_HEADER_HASH_ALGORITHM)
+                .unwrap();
+            for version in ["1.0.0", "2.0.0"] {
+                version
+                    .to_owned()
+                    .encode(&mut encoded, tags::BUNDLE_HEADER_VERSION)
+                    .unwrap();
+            }
+            write_atom_head(
+                &mut encoded,
+                AtomHead::End {
+                    tag: tags::BUNDLE_HEADER,
+                },
+            )
+            .unwrap();
+            assert!(decode_slice::<BundleHeader>(&encoded).is_err());
+        }
     }
 }

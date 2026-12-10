@@ -1,10 +1,15 @@
 //! Operations concerning installed applications.
 
+use crate::components::versions::BundlePolicy;
+use crate::components::versions::VersionOverride;
+use crate::components::versions::check_versions;
 use indexmap::IndexMap;
 use reportify::ResultExt;
 use reportify::bail;
 use rugix_bundle::manifest::AppExport;
 use rugix_bundle::manifest::app_exports::ManifestExport;
+use rugix_bundle::manifest::versions::BundleVersions;
+use rugix_bundle_core::Scope;
 use serde::Deserialize;
 use serde::Serialize;
 use sidex::types::Str;
@@ -15,6 +20,7 @@ use tracing::warn;
 use super::EventSink;
 use super::NoEvent;
 use super::Operation;
+use super::install::version_override;
 use super::local::ExecutionContext;
 use crate::apps::logs::LogQuery;
 use crate::apps::manager::AppManager;
@@ -154,7 +160,8 @@ impl Operation for QueryApp {
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
     ) -> CtrlResult<Self::Output> {
-        context.with_app_manager(|manager| query_app(manager, self.name))
+        let policy = context.admission_policy()?;
+        context.with_app_manager(|manager| query_app(manager, policy.bundles(), self.name))
     }
 }
 
@@ -197,6 +204,9 @@ pub struct ActivateApp {
     pub(crate) generation: Option<u64>,
     pub(crate) configuration: Option<AppConfiguration>,
     pub(crate) skip_compatibility_check: bool,
+    /// Allow activating a generation below the app's minimum version.
+    #[serde(default)]
+    pub(crate) allow_downgrade: bool,
 }
 
 impl Operation for ActivateApp {
@@ -210,13 +220,17 @@ impl Operation for ActivateApp {
         _input: Self::Input,
         events: &mut dyn EventSink<Self::Event>,
     ) -> CtrlResult<Self::Output> {
+        let policy = context.admission_policy()?;
+        let version_override = version_override(self.allow_downgrade);
         context.with_app_manager(|manager| {
             activate_app(
                 manager,
+                policy.bundles(),
                 self.name,
                 self.generation,
                 self.configuration.as_ref(),
                 self.skip_compatibility_check,
+                version_override.as_ref(),
                 events,
             )
         })
@@ -294,6 +308,9 @@ impl Operation for StopApp {
 pub struct RollbackApp {
     pub(crate) name: String,
     pub(crate) skip_compatibility_check: bool,
+    /// Allow rolling back to a generation below the app's minimum version.
+    #[serde(default)]
+    pub(crate) allow_downgrade: bool,
 }
 
 impl Operation for RollbackApp {
@@ -307,8 +324,17 @@ impl Operation for RollbackApp {
         _input: Self::Input,
         events: &mut dyn EventSink<Self::Event>,
     ) -> CtrlResult<Self::Output> {
+        let policy = context.admission_policy()?;
+        let version_override = version_override(self.allow_downgrade);
         context.with_app_manager(|manager| {
-            rollback_app(manager, &self.name, self.skip_compatibility_check, events)
+            rollback_app(
+                manager,
+                policy.bundles(),
+                &self.name,
+                self.skip_compatibility_check,
+                version_override.as_ref(),
+                events,
+            )
         })
     }
 }
@@ -368,6 +394,8 @@ pub enum AppLifecycleEvent {
         generation: u64,
         outcome: String,
     },
+    /// An explicit override allowed activation below the minimum version.
+    VersionCheckSkipped,
     /// A component compatibility check failed.
     CompatibilityCheckFailed {
         /// Component compatibility report.
@@ -406,7 +434,11 @@ fn list_apps(manager: &AppManager) -> CtrlResult<IndexMap<String, AppListEntryOu
     Ok(entries)
 }
 
-fn query_app(manager: &AppManager, app: String) -> CtrlResult<AppInfoOutput> {
+fn query_app(
+    manager: &AppManager,
+    policy: &BundlePolicy,
+    app: String,
+) -> CtrlResult<AppInfoOutput> {
     let status = resolve_app_status(manager.app_status(&app).ok());
     let generations = manager
         .list_generations(&app)
@@ -420,9 +452,21 @@ fn query_app(manager: &AppManager, app: String) -> CtrlResult<AppInfoOutput> {
     let desired_configuration_revision = manager
         .desired_configuration_revision(&app)
         .whatever("unable to read desired app configuration revision")?;
+    let scope = Scope::App(app.clone());
+    let minimum_version = policy
+        .minimum_app_version(&app)
+        .map(|version| version.to_string().into());
     let generation_entries = generations
         .iter()
         .map(|generation| {
+            let versions = manager.generation_versions(&app, generation.meta.number);
+            let refused = match &versions {
+                Ok(versions) => check_versions(policy, &scope, versions, None)
+                    .err()
+                    .map(|rejection| rejection.to_string()),
+                Err(error) => Some(format!("{error}")),
+            };
+            let versions = versions.ok();
             let metadata = manager
                 .generation_dir(&app, generation.meta.number)
                 .ok()
@@ -438,6 +482,25 @@ fn query_app(manager: &AppManager, app: String) -> CtrlResult<AppInfoOutput> {
             .with_configuration_revision(generation.meta.configuration_revision)
             .with_metadata(metadata.map(Into::into))
             .with_origin(generation.meta.origin.clone())
+            .with_version(
+                versions
+                    .as_ref()
+                    .and_then(BundleVersions::version)
+                    .map(|version| version.to_string().into()),
+            )
+            .with_products(
+                versions
+                    .as_ref()
+                    .filter(|versions| !versions.products().is_empty())
+                    .map(|versions| {
+                        versions
+                            .products()
+                            .iter()
+                            .map(|product| product.as_str().into())
+                            .collect()
+                    }),
+            )
+            .with_refused(refused.map(Into::into))
         })
         .collect();
     let orchestrator = read_orchestrator(manager, &app, current);
@@ -446,11 +509,12 @@ fn query_app(manager: &AppManager, app: String) -> CtrlResult<AppInfoOutput> {
         AppInfoOutput::new(app, status, lifecycle, generation_entries)
             .with_orchestrator(orchestrator.map(Into::into))
             .with_desired_configuration_revision(desired_configuration_revision)
-            .with_exports(exports.map(Into::into)),
+            .with_exports(exports.map(Into::into))
+            .with_minimum_version(minimum_version),
     )
 }
 
-/// Read the exports of an app's active generation for inspection output.
+/// Output of the effective `minimum` of an app.
 fn read_exports(
     manager: &AppManager,
     app: &str,
@@ -503,12 +567,18 @@ fn created_at(generation: &crate::schema::apps::AppGeneration) -> Option<String>
         .map(Into::into)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "activation combines the request and its policy"
+)]
 fn activate_app(
     manager: &AppManager,
+    policy: &BundlePolicy,
     app: String,
     generation: Option<u64>,
     configuration: Option<&AppConfiguration>,
     skip_compatibility_check: bool,
+    version_override: Option<&VersionOverride>,
     events: &mut dyn EventSink<AppLifecycleEvent>,
 ) -> CtrlResult<()> {
     let lock = manager.lock_app(&app).whatever("unable to lock app")?;
@@ -531,10 +601,23 @@ fn activate_app(
     } else {
         check_app_generation_compatibility(manager, &app, generation, events)?;
     }
-    let target = manager
-        .prepare_configuration(&lock, generation, configuration)
-        .whatever("unable to prepare app configuration")?;
-    let activation = manager.activate_deployment(&lock, target);
+    let mut attempted = false;
+    let activation = manager.activate_generation(
+        &lock,
+        generation,
+        configuration,
+        policy,
+        version_override,
+        |skipped| {
+            attempted = true;
+            if skipped {
+                events.emit(AppLifecycleEvent::VersionCheckSkipped);
+            }
+        },
+    );
+    if !attempted {
+        return activation.whatever("unable to prepare app activation");
+    }
     let state = manager
         .read_state(&app)
         .whatever("unable to read activation result")?;
@@ -588,8 +671,10 @@ fn stop_app(manager: &AppManager, app: &str) -> CtrlResult<()> {
 
 fn rollback_app(
     manager: &AppManager,
+    policy: &BundlePolicy,
     app: &str,
     skip_compatibility_check: bool,
+    version_override: Option<&VersionOverride>,
     events: &mut dyn EventSink<AppLifecycleEvent>,
 ) -> CtrlResult<()> {
     let lock = manager.lock_app(app).whatever("unable to lock app")?;
@@ -604,7 +689,11 @@ fn rollback_app(
             .whatever("unable to determine rollback target generation")?;
         check_app_generation_compatibility(manager, app, generation, events)?;
     }
-    manager.rollback(&lock).whatever("unable to rollback app")
+    manager
+        .rollback(&lock, policy, version_override, || {
+            events.emit(AppLifecycleEvent::VersionCheckSkipped);
+        })
+        .whatever("unable to rollback app")
 }
 
 fn remove_app(

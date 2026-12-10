@@ -14,6 +14,13 @@
     }
   },
   {
+    "VersionCheckSkipped": {
+      "reason": "explicit override",
+      "scope": "app"
+    }
+  },
+  "VersionCheckSkipped",
+  {
     "ActivationCompleted": {
       "app": "example",
       "generation": 3,
