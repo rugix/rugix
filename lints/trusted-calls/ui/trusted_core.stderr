@@ -1,0 +1,10 @@
+error: `trusted_core` uses `std::time::SystemTime::now`, which `trusted-calls.toml` confines: Fixture.
+  --> $DIR/trusted_core.rs:4:5
+   |
+LL |     std::time::SystemTime::now()
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: core crate `trusted_core` must forbid `unsafe` code with `#![forbid(unsafe_code)]`
+
+error: aborting due to 2 previous errors
+

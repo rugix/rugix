@@ -50,7 +50,8 @@ impl AdmissionPolicy {
     /// accepts.
     ///
     /// Rugix Ctrl creates the policy only where it loads its configuration, which
-    /// Clippy's `disallowed-methods` lint enforces.
+    /// `trusted-calls.toml` enforces.
+    #[cfg_attr(dylint_lib = "trusted_calls", trusted_calls::restricted)]
     pub fn from_device_configuration(
         require_bundle_components: bool,
         bundles: BundlePolicy,
@@ -82,8 +83,9 @@ impl<S> Installed<S> {
     /// Components that the device's loader found.
     ///
     /// Rugix Ctrl creates this value only in its loader of installed components, which
-    /// Clippy's `disallowed-methods` lint enforces, so that admission decisions always
+    /// `trusted-calls.toml` enforces, so that admission decisions always
     /// consider every installed component.
+    #[cfg_attr(dylint_lib = "trusted_calls", trusted_calls::restricted)]
     pub fn loaded(inventory: Inventory<S>) -> Self {
         Self { inventory }
     }

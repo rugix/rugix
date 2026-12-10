@@ -1,0 +1,85 @@
+# Policy of the fixtures of the `trusted_calls` lint.
+
+[core]
+crates = ["trusted_core"]
+reason = "Fixture."
+
+[[restricted]]
+function = "uses::grant"
+reason = "Fixture."
+callers = [{ function = "uses::approved", hash = "bd94b2a748483dfe0e182f3474c0aa35da830b3d0c953c6e7cafb0491d919536", reason = "Fixture." }]
+
+[[restricted]]
+function = "uses::Thing::new"
+reason = "Fixture."
+callers = [{ function = "uses::approved_thing", hash = "34016df0212540e800cff3dd22cb572d92bb34c0c3eead8bbfaf10ec3edc70a5", reason = "Fixture." }]
+
+[[restricted]]
+function = "uses::Thing::renew"
+reason = "Fixture."
+callers = [{ function = "uses::approved_thing", hash = "34016df0212540e800cff3dd22cb572d92bb34c0c3eead8bbfaf10ec3edc70a5", reason = "Fixture." }]
+
+[[restricted]]
+function = "callers::grant"
+reason = "Fixture."
+callers = [
+    { function = "callers::changed", hash = "0000", reason = "Fixture." },
+    { function = "callers::idle", hash = "0e3022b654765b6bc275c6f8071492bfa8fe5911c546d268215ca5302768cdf9", reason = "Fixture." },
+    { function = "callers::missing", hash = "0000", reason = "Fixture." },
+]
+
+[[restricted]]
+function = "callers::unmarked"
+reason = "Fixture."
+
+[[restricted]]
+function = "callers::absent"
+reason = "Fixture."
+
+[[restricted]]
+function = "hashing::grant"
+reason = "Fixture."
+callers = [{ function = "hashing::pinned", hash = "dfe6866838ab3ebb3b514a4cacd1da5c441428837ac1c9a23063a12734522899", reason = "Fixture." }]
+
+[[restricted]]
+function = "cfgs::grant"
+reason = "Fixture."
+callers = [{ function = "cfgs::approved", hash = "e78127f3d265874b7649f42e83bb05157e70c1582a15458c9c899c6330b3b2ca", reason = "Fixture." }]
+
+[[restricted]]
+function = "fixture_core::grant"
+reason = "Fixture."
+callers = [
+    { function = "wrappers::wrapper", hash = "e5b8390403824c17c7769985bcc76e5d96d3d8da8beb89dd7d0451decee6c21e", reason = "Fixture." },
+    { function = "wrappers::computing", hash = "72f8f51a3067611538f34b2d7a73d673d17425c34059195b940d7af226187343", reason = "Fixture." },
+    { function = "wrappers::unrestricted", hash = "e5b8390403824c17c7769985bcc76e5d96d3d8da8beb89dd7d0451decee6c21e", reason = "Fixture." },
+]
+
+[[restricted]]
+function = "wrappers::wrapper"
+reason = "Fixture."
+callers = [{ function = "wrappers::caller", hash = "32cc6111911540f629be1df9e8297c3a432a45c31232619e538cb6e421e5fd79", reason = "Fixture." }]
+
+[[restricted]]
+function = "wrappers::computing"
+reason = "Fixture."
+callers = [{ function = "wrappers::main", hash = "68f3e97ead44cd45f0eec961dacf91e7ebc006b8e64964f38d9a098e2bb16794", reason = "Fixture." }]
+
+[[confined]]
+items = ["confined::source::open", "confined::source::Opened"]
+crates = ["confined"]
+modules = ["confined::allowed", "confined::source"]
+reason = "Fixture."
+
+[[confined]]
+items = ["std::time::SystemTime::now"]
+crates = ["trusted_core"]
+reason = "Fixture."
+
+[[cfg]]
+predicate = "test"
+reason = "Fixture."
+
+[[cfg]]
+predicate = 'dylint_lib = "trusted_calls"'
+reason = "Fixture."

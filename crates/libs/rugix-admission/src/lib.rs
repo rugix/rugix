@@ -27,8 +27,8 @@
 //! # Trust Boundary
 //!
 //! The values that decide admission come from constructors that the workspace's
-//! `clippy.toml` bans everywhere except in audited places, which are reviewed together
-//! with this crate:
+//! `trusted-calls.toml` restricts to audited places, which are reviewed together with
+//! this crate:
 //!
 //! - [`AdmissionPolicy::from_device_configuration`] in Rugix Ctrl's `src/trust.rs`, which
 //!   loads the policy from `/etc/rugix/ctrl.toml`.
@@ -41,8 +41,10 @@
 //!   effective floor of an app to admission: the higher of the floor recorded on the
 //!   device and the floor that the record of its active generation carries.
 //!
-//! The workspace lints make the ban an error, and `scripts/check_trusted_calls.py`
-//! checks that no other code silences it.
+//! Each audited place is a wrapper in Rugix Ctrl whose body is exactly the call. The
+//! `trusted_calls` lint in `lints/trusted-calls` reports every other use as an error,
+//! and `trusted-calls.toml` pins the callers of each wrapper by a hash of their code, so
+//! that a new call or a changed caller requires a change of the policy file.
 //!
 //! The overrides of the compatibility and version checks are
 //! `rugix_authorization::AdmissionOverride` and `rugix_authorization::VersionOverride`.
@@ -50,6 +52,11 @@
 //! changes that the requester may override; this crate takes them as arguments.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    dylint_lib = "trusted_calls",
+    feature(register_tool),
+    register_tool(trusted_calls)
+)]
 
 use reportify::Report;
 

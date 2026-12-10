@@ -178,9 +178,10 @@ impl<'lock> AppFloor<'lock> {
     /// that serializes the changes of the app's floor, with the generation that the
     /// app's state names as active, if any.
     ///
-    /// Rugix Ctrl creates this value only in its loader of app floors, which Clippy's
-    /// `disallowed-methods` lint enforces, so that decisions on an app always consider
+    /// Rugix Ctrl creates this value only in its loader of app floors, which
+    /// `trusted-calls.toml` enforces, so that decisions on an app always consider
     /// its floor.
+    #[cfg_attr(dylint_lib = "trusted_calls", trusted_calls::restricted)]
     pub fn loaded<L>(
         lock: &'lock L,
         app: &str,

@@ -4,9 +4,17 @@
 version = "0.20.2"
 backend = "cargo:cargo-deny"
 
+[[tools."cargo:cargo-dylint"]]
+version = "6.5.0"
+backend = "cargo:cargo-dylint"
+
 [[tools."cargo:cargo-fuzz"]]
 version = "0.13.2"
 backend = "cargo:cargo-fuzz"
+
+[[tools."cargo:dylint-link"]]
+version = "6.5.0"
+backend = "cargo:dylint-link"
 
 [[tools."github:CycloneDX/cyclonedx-rust-cargo"]]
 version = "cargo-cyclonedx-0.5.9"

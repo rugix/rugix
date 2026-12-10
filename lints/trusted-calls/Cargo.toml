@@ -1,0 +1,33 @@
+[package]
+name = "trusted_calls"
+version = "0.1.0"
+description = "Checks that only the callers that trusted-calls.toml approves use restricted functions."
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[[bin]]
+name = "trusted-calls-report"
+path = "src/bin/report.rs"
+
+[dependencies]
+dylint_linting = "=6.5.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+toml = "0.8"
+
+[dev-dependencies]
+dylint_testing = "=6.5.0"
+fixture_core = { path = "fixtures/core" }
+
+[[example]]
+name = "wrappers"
+path = "examples/wrappers.rs"
+
+[package.metadata.rust-analyzer]
+rustc_private = true
+
+[workspace]

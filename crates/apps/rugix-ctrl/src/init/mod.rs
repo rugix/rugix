@@ -1008,10 +1008,9 @@ fn default_search_path(path: Option<&str>) -> String {
 
 /// Authority of the init process, which root runs at boot to apply a deferred reboot that
 /// a verified installation scheduled.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "init runs as root at boot and applies reboots that root scheduled"
-)]
+///
+/// Pinned in `trusted-calls.toml`: its body is exactly the restricted call.
+#[cfg_attr(dylint_lib = "trusted_calls", trusted_calls::restricted)]
 fn boot_operator() -> rugix_authorization::Authority {
     rugix_authorization::Authority::root_operator()
 }

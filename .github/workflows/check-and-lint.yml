@@ -31,7 +31,7 @@ jobs:
       - name: Install Locked Tools
         env:
           MISE_GITHUB_TOKEN: ${{ github.token }}
-        run: mise install --locked cargo:cargo-deny github:google/osv-scanner
+        run: mise install --locked cargo:cargo-deny cargo:cargo-dylint cargo:dylint-link github:google/osv-scanner
       - name: Check
         run: mise run --skip-tools check
 

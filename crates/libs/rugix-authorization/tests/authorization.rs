@@ -1,11 +1,6 @@
 //! Authorization: privileged effects need values that only an authority creates, and the
 //! daemon's authority grants them only as its policy permits.
 
-#![expect(
-    clippy::disallowed_methods,
-    reason = "tests create the authorities they check"
-)]
-
 use rugix_authorization::Authority;
 use rugix_authorization::DaemonPolicy;
 use rugix_authorization::Features;

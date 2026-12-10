@@ -1,0 +1,26 @@
+error: `cfg` predicate `dylint_lib="trusted_calls"` is not allowed in `$DIR/cfgs.rs`: code that it configures out would escape the `trusted_calls` lint
+  --> $DIR/cfgs.rs:6:4
+   |
+LL | #![cfg_attr(dylint_lib = "trusted_calls", allow(dead_code))]
+   |    ^
+
+error: `cfg` predicate `target_arch="x86_64"` is not allowed in `$DIR/cfgs.rs`: code that it configures out would escape the `trusted_calls` lint
+  --> $DIR/cfgs.rs:20:3
+   |
+LL | #[cfg(target_arch = "x86_64")]
+   |   ^
+
+error: `cfg` predicate `not(dylint_lib="trusted_calls")` is not allowed in `$DIR/cfgs.rs`: code that it configures out would escape the `trusted_calls` lint
+  --> $DIR/cfgs.rs:23:3
+   |
+LL | #[cfg(not(dylint_lib = "trusted_calls"))]
+   |   ^
+
+error: `cfg` predicate `debug_assertions` is not allowed in `$DIR/cfgs.rs`: code that it configures out would escape the `trusted_calls` lint
+  --> $DIR/cfgs.rs:27:5
+   |
+LL |     cfg!(debug_assertions)
+   |     ^
+
+error: aborting due to 4 previous errors
+

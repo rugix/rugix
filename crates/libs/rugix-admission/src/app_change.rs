@@ -42,8 +42,9 @@ impl<S> GenerationComponents<S> {
     /// versions recorded for it when it was installed.
     ///
     /// Rugix Ctrl creates this value only in its loader of installed components, which
-    /// Clippy's `disallowed-methods` lint enforces, so that an activation is always
+    /// `trusted-calls.toml` enforces, so that an activation is always
     /// checked against everything the generation declares.
+    #[cfg_attr(dylint_lib = "trusted_calls", trusted_calls::restricted)]
     pub fn loaded(
         app: &str,
         generation: u64,
@@ -95,7 +96,8 @@ impl<'guard, G, S> Locked<'guard, G, S> {
     /// activation, the floor of the app.
     ///
     /// Rugix Ctrl creates this value only in its loader of installed components, which
-    /// Clippy's `disallowed-methods` lint enforces.
+    /// `trusted-calls.toml` enforces.
+    #[cfg_attr(dylint_lib = "trusted_calls", trusted_calls::restricted)]
     pub fn loaded(
         guard: &'guard mut G,
         inventory: Option<Inventory<S>>,

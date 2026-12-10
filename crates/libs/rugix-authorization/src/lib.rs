@@ -30,18 +30,25 @@
 //! authorization decision creates them. `rugix-bundle-core` and `rugix-admission` take
 //! them as arguments.
 //!
-//! The authorities come from constructors that the workspace's `clippy.toml` bans
-//! everywhere except in audited places, which are reviewed together with this crate:
+//! The authorities come from constructors that the workspace's `trusted-calls.toml`
+//! restricts to audited places, which are reviewed together with this crate:
 //!
 //! - [`Authority::root_operator`] in Rugix Ctrl's `src/cli/exec.rs`, for root's direct
 //!   invocations, and in `src/init/mod.rs`, for the reboots of init at boot.
 //! - [`DaemonPolicy::from_daemon_configuration`] in Rugix Ctrl's `src/daemon/config.rs`,
 //!   which creates the daemon's authority while it loads `/etc/rugix/daemon.toml`.
 //!
-//! The workspace lints make the ban an error, and `scripts/check_trusted_calls.py`
-//! checks that no other code silences it.
+//! Each audited place is a wrapper in Rugix Ctrl whose body is exactly the call. The
+//! `trusted_calls` lint in `lints/trusted-calls` reports every other use as an error,
+//! and `trusted-calls.toml` pins the callers of each wrapper by a hash of their code, so
+//! that a new call or a changed caller requires a change of the policy file.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    dylint_lib = "trusted_calls",
+    feature(register_tool),
+    register_tool(trusted_calls)
+)]
 
 use std::marker::PhantomData;
 
@@ -231,7 +238,8 @@ impl DaemonPolicy {
     /// Policy from the daemon configuration.
     ///
     /// Rugix Ctrl creates the policy only where it loads the daemon configuration, which
-    /// Clippy's `disallowed-methods` lint enforces.
+    /// `trusted-calls.toml` enforces.
+    #[cfg_attr(dylint_lib = "trusted_calls", trusted_calls::restricted)]
     pub fn from_daemon_configuration(dangerously_insecure: bool, features: Features) -> Self {
         Self {
             dangerously_insecure,
@@ -250,7 +258,8 @@ impl Authority {
     /// The root operator, who may request every operation and override.
     ///
     /// Rugix Ctrl creates this authority only where root invokes it directly, which
-    /// Clippy's `disallowed-methods` lint enforces.
+    /// `trusted-calls.toml` enforces.
+    #[cfg_attr(dylint_lib = "trusted_calls", trusted_calls::restricted)]
     pub fn root_operator() -> Self {
         Self { daemon: None }
     }

@@ -1,0 +1,940 @@
+//! Checks that only approved callers use the functions that `trusted-calls.toml`
+//! restricts, and that crates cannot hide code from this check.
+//!
+//! The lint runs on every library and binary target of the workspace, with all features,
+//! and reports problems as hard errors, which `#[allow]` and `#[expect]` cannot suppress.
+//! For each crate, it checks:
+//!
+//! - Every use of a restricted function, as a call, a function value, a method call, or
+//!   through a renamed import or a macro expansion, is inside an approved caller: the
+//!   function that encloses the use, with closures counting as their parent. Uses in
+//!   `const` and `static` initializers are never approved.
+//! - Every approved caller in the crate exists, uses the function, and matches its hash.
+//!   The hash covers the caller's visibility, its signature, its body after macro
+//!   expansion as the compiler prints it, and the definition path of every path and
+//!   method that the body resolves, in order. Edits, including a changed macro or a
+//!   rebound import, therefore change the hash; formatting and comments do not.
+//! - An approved caller of a restricted function from another crate is itself restricted
+//!   and a trivial wrapper: its body is exactly one call of the function with its
+//!   parameters in order, without macros. The policy then pins the wrappers' callers,
+//!   which compute the arguments.
+//! - Every function that the crate marks with `trusted_calls::restricted` has a policy
+//!   entry, and every policy entry for the crate names a marked function.
+//! - Confined items are used only in the modules that the policy allows.
+//! - If the crate can reach a restricted function, its sources use only the `cfg`
+//!   predicates that the policy allows, in the files it allows them in, so that no
+//!   configuration that ships differs from the one that the lint checked. The check reads
+//!   the crate's own source files; it assumes that macros from other crates emit no `cfg`
+//!   predicates around the code that they receive.
+//! - Core crates forbid `unsafe` code, and every crate of a workspace uses the workspace
+//!   lints.
+//!
+//! If `TRUSTED_CALLS_REPORT_DIR` is set, each run writes the policy entries that it
+//! resolved to that directory. The `trusted-calls-report` binary then checks that the
+//! runs together resolved every entry of the policy.
+
+#![feature(rustc_private)]
+
+extern crate rustc_errors;
+extern crate rustc_hir;
+extern crate rustc_hir_pretty;
+extern crate rustc_lexer;
+extern crate rustc_middle;
+extern crate rustc_span;
+
+pub mod policy;
+
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use rustc_hir::Expr;
+use rustc_hir::ExprKind;
+use rustc_hir::HirId;
+use rustc_hir::PatKind;
+use rustc_hir::QPath;
+use rustc_hir::def::DefKind;
+use rustc_hir::def::Res;
+use rustc_hir::def_id::DefId;
+use rustc_hir::def_id::LocalDefId;
+use rustc_hir::intravisit::Visitor;
+use rustc_lint::LateContext;
+use rustc_lint::LateLintPass;
+use rustc_middle::ty::TyCtxt;
+use rustc_middle::ty::TypeckResults;
+use rustc_middle::ty::Visibility;
+use rustc_span::FileName;
+use rustc_span::Span;
+use rustc_span::Symbol;
+use rustc_span::def_id::LOCAL_CRATE;
+
+use crate::policy::EntryKey;
+use crate::policy::LoadedPolicy;
+use crate::policy::Report;
+
+dylint_linting::dylint_library!();
+
+extern crate rustc_lint;
+extern crate rustc_session;
+
+dylint_linting::declare_lint! {
+    /// ### What it does
+    ///
+    /// Checks the call-site policy in `trusted-calls.toml`, see the crate documentation.
+    ///
+    /// ### Why is this bad?
+    ///
+    /// The restricted functions create values that widen what a device trusts. Only
+    /// reviewed callers may create them.
+    pub TRUSTED_CALLS,
+    Deny,
+    "restricted functions are used only by the callers that `trusted-calls.toml` approves"
+}
+
+rustc_session::impl_lint_pass!(TrustedCalls => [TRUSTED_CALLS]);
+
+/// Register the lint, and the policy file and environment as inputs of every checked
+/// crate, so that changing them checks the crates again.
+///
+/// This runs before the compiler writes its dependency information, which a lint pass
+/// would be too late for.
+#[allow(clippy::no_mangle_with_rust_abi)]
+#[unsafe(no_mangle)]
+pub fn register_lints(sess: &rustc_session::Session, lint_store: &mut rustc_lint::LintStore) {
+    dylint_linting::init_config(sess);
+    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".into());
+    if let Some(path) = policy::find_policy(Path::new(&manifest_dir)) {
+        sess.file_depinfo
+            .lock()
+            .insert(Symbol::intern(&path.to_string_lossy()));
+    }
+    for var in [policy::POLICY_ENV, policy::REPORT_DIR_ENV] {
+        let value = std::env::var(var).ok().map(|value| Symbol::intern(&value));
+        sess.env_depinfo.lock().insert((Symbol::intern(var), value));
+    }
+    lint_store.register_lints(&[TRUSTED_CALLS]);
+    lint_store.register_late_lint_pass(Box::new(|_| Box::new(TrustedCalls::default())));
+}
+
+/// State of the lint for one crate.
+#[derive(Default)]
+pub struct TrustedCalls {
+    state: Option<State>,
+}
+
+struct State {
+    policy: LoadedPolicy,
+    /// Approved callers of each restricted function.
+    approved: BTreeMap<String, BTreeSet<String>>,
+    /// Restricted functions and the callers that used them.
+    used: BTreeSet<(String, String)>,
+    /// Policy entries that this run resolved.
+    resolved: BTreeSet<EntryKey>,
+}
+
+impl<'tcx> LateLintPass<'tcx> for TrustedCalls {
+    fn check_crate(&mut self, cx: &LateContext<'tcx>) {
+        let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".into());
+        let Some(path) = policy::find_policy(Path::new(&manifest_dir)) else {
+            cx.tcx
+                .dcx()
+                .err(format!("no `{}` found for this crate", policy::POLICY_FILE));
+            return;
+        };
+        match policy::load_policy(&path) {
+            Ok(policy) => {
+                let approved = policy
+                    .policy
+                    .restricted
+                    .iter()
+                    .map(|restricted| {
+                        (
+                            restricted.function.clone(),
+                            restricted
+                                .callers
+                                .iter()
+                                .map(|caller| caller.function.clone())
+                                .collect(),
+                        )
+                    })
+                    .collect();
+                self.state = Some(State {
+                    policy,
+                    approved,
+                    used: BTreeSet::new(),
+                    resolved: BTreeSet::new(),
+                });
+            }
+            Err(error) => {
+                cx.tcx.dcx().err(error);
+            }
+        }
+    }
+
+    fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
+        let Some(state) = &mut self.state else {
+            return;
+        };
+        let (def_id, type_relative) = match expr.kind {
+            ExprKind::Path(ref qpath) => match cx.qpath_res(qpath, expr.hir_id) {
+                Res::Def(_, def_id) => (def_id, !matches!(qpath, QPath::Resolved(..))),
+                _ => return,
+            },
+            ExprKind::MethodCall(..) => {
+                match cx.typeck_results().type_dependent_def_id(expr.hir_id) {
+                    Some(def_id) => (def_id, true),
+                    None => return,
+                }
+            }
+            _ => return,
+        };
+        let tcx = cx.tcx;
+        let path = def_path(tcx, def_id);
+        if let Some(approved) = state.approved.get(&path) {
+            let owner = tcx.hir_enclosing_body_owner(expr.hir_id);
+            let root = tcx.typeck_root_def_id(owner.to_def_id());
+            let caller = def_path(tcx, root);
+            let is_fn = matches!(tcx.def_kind(root), DefKind::Fn | DefKind::AssocFn);
+            if is_fn && approved.contains(&caller) {
+                state.used.insert((path.clone(), caller));
+            } else {
+                error(
+                    tcx,
+                    expr.span,
+                    format!(
+                        "`{caller}` uses the restricted function `{path}`, which \
+                         `trusted-calls.toml` does not approve for it"
+                    ),
+                );
+            }
+        }
+        // Resolved paths are checked by `check_path`, which also sees types and imports.
+        if type_relative {
+            check_confined(tcx, state, &path, expr.hir_id, expr.span);
+        }
+    }
+
+    fn check_path(&mut self, cx: &LateContext<'tcx>, path: &rustc_hir::Path<'tcx>, hir_id: HirId) {
+        let Some(state) = &mut self.state else {
+            return;
+        };
+        if let Res::Def(_, def_id) = path.res {
+            let item = def_path(cx.tcx, def_id);
+            check_confined(cx.tcx, state, &item, hir_id, path.span);
+        }
+    }
+
+    fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
+        let Some(state) = &mut self.state else {
+            return;
+        };
+        let tcx = cx.tcx;
+        let krate = tcx.crate_name(LOCAL_CRATE).to_string();
+        let functions = local_functions(tcx);
+        check_markers(tcx, state, &krate, &functions);
+        check_callers(tcx, state, &krate, &functions);
+        resolve_confined(tcx, state, &krate);
+        check_core(tcx, state, &krate);
+        check_manifest(tcx);
+        check_cfgs(tcx, state, &krate);
+        write_report(tcx, state, &krate);
+    }
+}
+
+/// Emit a hard error, which lint attributes cannot suppress.
+fn error(tcx: TyCtxt<'_>, span: Span, message: String) {
+    tcx.dcx().struct_span_err(span, message).emit();
+}
+
+/// Definition path of `def_id`: the crate name and the path of the definition, without
+/// generic arguments, independently of re-exports.
+pub fn def_path(tcx: TyCtxt<'_>, def_id: DefId) -> String {
+    let path = rustc_middle::ty::print::with_no_visible_paths!(
+        rustc_middle::ty::print::with_no_trimmed_paths!(tcx.def_path_str(def_id))
+    );
+    let path = if def_id.is_local() {
+        let krate = tcx.crate_name(LOCAL_CRATE);
+        if path.is_empty() {
+            krate.to_string()
+        } else {
+            format!("{krate}::{path}")
+        }
+    } else {
+        path
+    };
+    strip_generics(&path)
+}
+
+/// Remove generic arguments, such as `::<'a, T>`, from a printed path.
+fn strip_generics(path: &str) -> String {
+    let mut result = String::with_capacity(path.len());
+    let mut depth = 0usize;
+    let mut chars = path.chars().peekable();
+    while let Some(c) = chars.next() {
+        if depth == 0 && c == ':' && result.ends_with(':') && chars.peek() == Some(&'<') {
+            result.pop();
+            chars.next();
+            depth = 1;
+            continue;
+        }
+        if depth > 0 {
+            match c {
+                '<' => depth += 1,
+                '>' => depth -= 1,
+                _ => {}
+            }
+            continue;
+        }
+        result.push(c);
+    }
+    result
+}
+
+/// Local functions with bodies, by their definition paths.
+fn local_functions(tcx: TyCtxt<'_>) -> BTreeMap<String, LocalDefId> {
+    tcx.hir_body_owners()
+        .filter(|def_id| matches!(tcx.def_kind(*def_id), DefKind::Fn | DefKind::AssocFn))
+        .map(|def_id| (def_path(tcx, def_id.to_def_id()), def_id))
+        .collect()
+}
+
+/// Whether `def_id` carries the `trusted_calls::restricted` marker.
+fn is_marked(tcx: TyCtxt<'_>, def_id: DefId) -> bool {
+    let tool = Symbol::intern("trusted_calls");
+    let marker = Symbol::intern("restricted");
+    #[expect(
+        deprecated,
+        reason = "the marker is a tool attribute, which is not parsed"
+    )]
+    let attrs = tcx.get_all_attrs(def_id);
+    attrs.iter().any(|attr| attr.path_matches(&[tool, marker]))
+}
+
+/// Check that the marked functions of the crate and its policy entries agree.
+fn check_markers(
+    tcx: TyCtxt<'_>,
+    state: &mut State,
+    krate: &str,
+    functions: &BTreeMap<String, LocalDefId>,
+) {
+    for (path, def_id) in functions {
+        if is_marked(tcx, def_id.to_def_id()) && !state.approved.contains_key(path) {
+            error(
+                tcx,
+                tcx.def_span(*def_id),
+                format!(
+                    "`{path}` is marked as restricted, but `trusted-calls.toml` has no entry for it"
+                ),
+            );
+        }
+    }
+    for function in state.approved.keys() {
+        if policy::crate_of(function) != krate {
+            continue;
+        }
+        match functions.get(function) {
+            Some(def_id) if is_marked(tcx, def_id.to_def_id()) => {
+                state.resolved.insert(EntryKey::Restricted {
+                    function: function.clone(),
+                });
+            }
+            Some(def_id) => error(
+                tcx,
+                tcx.def_span(*def_id),
+                format!(
+                    "`{function}` is restricted in `trusted-calls.toml`, but not marked as restricted"
+                ),
+            ),
+            None => {
+                tcx.dcx().err(format!(
+                    "`trusted-calls.toml` restricts `{function}`, which this crate does not define"
+                ));
+            }
+        }
+    }
+}
+
+/// Check the approved callers of the crate.
+fn check_callers(
+    tcx: TyCtxt<'_>,
+    state: &mut State,
+    krate: &str,
+    functions: &BTreeMap<String, LocalDefId>,
+) {
+    let entries = state
+        .policy
+        .policy
+        .restricted
+        .iter()
+        .flat_map(|restricted| {
+            restricted
+                .callers
+                .iter()
+                .map(move |caller| (restricted.function.clone(), caller.clone()))
+        })
+        .filter(|(_, caller)| policy::crate_of(&caller.function) == krate)
+        .collect::<Vec<_>>();
+    for (function, caller) in entries {
+        let Some(def_id) = functions.get(&caller.function) else {
+            tcx.dcx().err(format!(
+                "`trusted-calls.toml` approves `{}` for `{function}`, but this crate has no such function",
+                caller.function
+            ));
+            continue;
+        };
+        let span = tcx.def_span(*def_id);
+        let mut ok = true;
+        let hash = caller_hash(tcx, *def_id);
+        if hash != caller.hash {
+            ok = false;
+            error(
+                tcx,
+                span,
+                format!(
+                    "`{}` changed since `trusted-calls.toml` approved it for `{function}`: \
+                     review the change and update its hash to \"{hash}\"",
+                    caller.function
+                ),
+            );
+        }
+        if !state
+            .used
+            .contains(&(function.clone(), caller.function.clone()))
+        {
+            ok = false;
+            error(
+                tcx,
+                span,
+                format!(
+                    "`trusted-calls.toml` approves `{}` for `{function}`, which it does not use",
+                    caller.function
+                ),
+            );
+        }
+        if policy::crate_of(&function) != krate {
+            if !state.approved.contains_key(&caller.function) {
+                ok = false;
+                error(
+                    tcx,
+                    span,
+                    format!(
+                        "`{}` uses `{function}` from another crate, so it must itself be \
+                         restricted, with its callers approved in `trusted-calls.toml`",
+                        caller.function
+                    ),
+                );
+            }
+            if !is_trivial_wrapper(tcx, *def_id, &function) {
+                ok = false;
+                error(
+                    tcx,
+                    span,
+                    format!(
+                        "`{}` uses `{function}` from another crate, so its body must be \
+                         exactly one call of it with its parameters in order",
+                        caller.function
+                    ),
+                );
+            }
+        }
+        if ok {
+            state.resolved.insert(EntryKey::Caller {
+                function,
+                caller: caller.function,
+            });
+        }
+    }
+}
+
+/// Hash of a function, see the crate documentation.
+pub fn caller_hash(tcx: TyCtxt<'_>, def_id: LocalDefId) -> String {
+    let visibility = match tcx.visibility(def_id.to_def_id()) {
+        Visibility::Public => "pub".to_owned(),
+        Visibility::Restricted(module) => format!("pub(in {})", def_path(tcx, module)),
+    };
+    let signature = rustc_middle::ty::print::with_no_visible_paths!(
+        rustc_middle::ty::print::with_no_trimmed_paths!(format!(
+            "{}",
+            tcx.fn_sig(def_id).skip_binder()
+        ))
+    );
+    let body = tcx.hir_body_owned_by(def_id);
+    let printed = rustc_hir_pretty::id_to_string(&tcx, body.value.hir_id);
+    let mut collector = PathCollector {
+        tcx,
+        typeck: tcx.typeck(def_id),
+        paths: Vec::new(),
+    };
+    for param in body.params {
+        collector.visit_pat(param.pat);
+    }
+    collector.visit_expr(body.value);
+    let input = format!(
+        "{visibility}\n{signature}\n{printed}\n{}",
+        collector.paths.join("\n")
+    );
+    policy::sha256_hex(input.as_bytes())
+}
+
+/// Collects the definition paths that a body resolves, in order.
+struct PathCollector<'tcx> {
+    tcx: TyCtxt<'tcx>,
+    typeck: &'tcx TypeckResults<'tcx>,
+    paths: Vec<String>,
+}
+
+impl<'tcx> Visitor<'tcx> for PathCollector<'tcx> {
+    type NestedFilter = rustc_middle::hir::nested_filter::OnlyBodies;
+
+    fn maybe_tcx(&mut self) -> TyCtxt<'tcx> {
+        self.tcx
+    }
+
+    fn visit_expr(&mut self, expr: &'tcx Expr<'tcx>) {
+        match expr.kind {
+            ExprKind::Path(ref qpath) => {
+                if let Res::Def(_, def_id) = self.typeck.qpath_res(qpath, expr.hir_id) {
+                    self.paths.push(def_path(self.tcx, def_id));
+                }
+            }
+            ExprKind::MethodCall(..) => {
+                if let Some(def_id) = self.typeck.type_dependent_def_id(expr.hir_id) {
+                    self.paths.push(def_path(self.tcx, def_id));
+                }
+            }
+            _ => {}
+        }
+        rustc_hir::intravisit::walk_expr(self, expr);
+    }
+
+    fn visit_path(&mut self, path: &rustc_hir::Path<'tcx>, _hir_id: HirId) {
+        if let Res::Def(_, def_id) = path.res {
+            self.paths.push(def_path(self.tcx, def_id));
+        }
+        rustc_hir::intravisit::walk_path(self, path);
+    }
+}
+
+/// Whether the body of `def_id` is exactly one call of `function` with its parameters in
+/// order, without macros.
+fn is_trivial_wrapper(tcx: TyCtxt<'_>, def_id: LocalDefId, function: &str) -> bool {
+    let body = tcx.hir_body_owned_by(def_id);
+    let ExprKind::Block(block, _) = body.value.kind else {
+        return false;
+    };
+    let (true, Some(call)) = (block.stmts.is_empty(), block.expr) else {
+        return false;
+    };
+    let typeck = tcx.typeck(def_id);
+    let (callee, args) = match call.kind {
+        ExprKind::Call(callee, args) => match callee.kind {
+            ExprKind::Path(ref qpath) => (typeck.qpath_res(qpath, callee.hir_id), args),
+            _ => return false,
+        },
+        _ => return false,
+    };
+    let Res::Def(_, callee) = callee else {
+        return false;
+    };
+    if def_path(tcx, callee) != function || args.len() != body.params.len() {
+        return false;
+    }
+    if call.span.from_expansion() {
+        return false;
+    }
+    body.params.iter().zip(args).all(|(param, arg)| {
+        let PatKind::Binding(_, binding, _, None) = param.pat.kind else {
+            return false;
+        };
+        matches!(
+            arg.kind,
+            ExprKind::Path(QPath::Resolved(None, path)) if path.res == Res::Local(binding)
+        ) && !arg.span.from_expansion()
+    })
+}
+
+/// Check a use of `item` against the confinements that apply to the crate.
+fn check_confined(tcx: TyCtxt<'_>, state: &State, item: &str, hir_id: HirId, span: Span) {
+    let krate = tcx.crate_name(LOCAL_CRATE);
+    for confined in &state.policy.policy.confined {
+        if !confined.items.iter().any(|confined| confined == item)
+            || !confined
+                .crates
+                .iter()
+                .any(|name| name.as_str() == krate.as_str())
+        {
+            continue;
+        }
+        let module = def_path(tcx, tcx.parent_module(hir_id).to_def_id());
+        if !confined
+            .modules
+            .iter()
+            .any(|allowed| policy::is_within(&module, allowed))
+        {
+            error(
+                tcx,
+                span,
+                format!(
+                    "`{module}` uses `{item}`, which `trusted-calls.toml` confines: {}",
+                    confined.reason
+                ),
+            );
+        }
+    }
+}
+
+/// Record the confined items that resolve in this crate or its dependencies.
+fn resolve_confined(tcx: TyCtxt<'_>, state: &mut State, krate: &str) {
+    let items = state
+        .policy
+        .policy
+        .confined
+        .iter()
+        .filter(|confined| confined.crates.iter().any(|name| name == krate))
+        .flat_map(|confined| confined.items.iter().cloned())
+        .collect::<Vec<_>>();
+    for item in items {
+        if resolve_def_path(tcx, &item).is_some() {
+            state.resolved.insert(EntryKey::Confined { item });
+        } else if policy::crate_of(&item) == krate
+            || tcx
+                .crates(())
+                .iter()
+                .any(|cnum| tcx.crate_name(*cnum).as_str() == policy::crate_of(&item))
+        {
+            tcx.dcx().err(format!(
+                "`trusted-calls.toml` confines `{item}`, which does not exist"
+            ));
+        }
+    }
+}
+
+/// Resolve a definition path in the local crate or one of its dependencies.
+pub fn resolve_def_path(tcx: TyCtxt<'_>, path: &str) -> Option<DefId> {
+    let mut segments = path.split("::");
+    let krate = segments.next()?;
+    let root = if tcx.crate_name(LOCAL_CRATE).as_str() == krate {
+        LOCAL_CRATE
+    } else {
+        *tcx.crates(())
+            .iter()
+            .find(|cnum| tcx.crate_name(**cnum).as_str() == krate)?
+    };
+    let mut current = root.as_def_id();
+    for segment in segments {
+        let next = children(tcx, current).into_iter().find(|child| {
+            tcx.opt_item_name(*child)
+                .is_some_and(|name| name.as_str() == segment)
+        })?;
+        current = next;
+    }
+    (def_path(tcx, current) == path).then_some(current)
+}
+
+/// Children of a module, type, or trait: their items, or their inherent associated
+/// items.
+fn children(tcx: TyCtxt<'_>, def_id: DefId) -> Vec<DefId> {
+    match tcx.def_kind(def_id) {
+        DefKind::Mod => {
+            if let Some(local) = def_id.as_local() {
+                tcx.hir_module_free_items(rustc_hir::def_id::LocalModDefId::new_unchecked(local))
+                    .map(|item| item.owner_id.to_def_id())
+                    .collect()
+            } else {
+                tcx.module_children(def_id)
+                    .iter()
+                    .filter_map(|child| child.res.opt_def_id())
+                    .collect()
+            }
+        }
+        DefKind::Struct | DefKind::Enum | DefKind::Union => tcx
+            .inherent_impls(def_id)
+            .iter()
+            .flat_map(|impl_id| tcx.associated_item_def_ids(*impl_id).iter().copied())
+            .collect(),
+        DefKind::Trait => tcx.associated_item_def_ids(def_id).to_vec(),
+        _ => Vec::new(),
+    }
+}
+
+/// Check that core crates forbid `unsafe` code.
+fn check_core(tcx: TyCtxt<'_>, state: &State, krate: &str) {
+    let Some(core) = &state.policy.policy.core else {
+        return;
+    };
+    if !core.crates.iter().any(|name| name == krate) {
+        return;
+    }
+    let level = tcx
+        .lint_level_spec_at_node(rustc_lint::builtin::UNSAFE_CODE, rustc_hir::CRATE_HIR_ID)
+        .level();
+    if level != rustc_lint::Level::Forbid {
+        tcx.dcx().err(format!(
+            "core crate `{krate}` must forbid `unsafe` code with `#![forbid(unsafe_code)]`"
+        ));
+    }
+}
+
+/// Check that a member crate of a workspace uses the workspace lints.
+fn check_manifest(tcx: TyCtxt<'_>) {
+    let Ok(dir) = std::env::var("CARGO_MANIFEST_DIR") else {
+        return;
+    };
+    let path = Path::new(&dir).join("Cargo.toml");
+    let Ok(content) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    if let Err(problem) = check_manifest_content(&content) {
+        tcx.dcx().err(format!("{}: {problem}", path.display()));
+    }
+}
+
+/// Check that a manifest of a workspace member uses the workspace lints.
+pub fn check_manifest_content(content: &str) -> Result<(), String> {
+    let manifest: toml::Table = content
+        .parse()
+        .map_err(|error| format!("unable to parse the manifest: {error}"))?;
+    if manifest.contains_key("workspace") {
+        return Ok(());
+    }
+    let uses_workspace_lints = manifest
+        .get("lints")
+        .and_then(|lints| lints.get("workspace"))
+        .and_then(|workspace| workspace.as_bool())
+        == Some(true);
+    if uses_workspace_lints {
+        Ok(())
+    } else {
+        Err("the crate must use the workspace lints with `[lints] workspace = true`".to_owned())
+    }
+}
+
+/// Check the `cfg` predicates in the sources of a crate that can reach a restricted
+/// function.
+fn check_cfgs(tcx: TyCtxt<'_>, state: &mut State, krate: &str) {
+    let restricted_crates = state
+        .approved
+        .keys()
+        .map(|function| policy::crate_of(function).to_owned())
+        .collect::<BTreeSet<_>>();
+    let reaches = restricted_crates.contains(krate)
+        || tcx
+            .crates(())
+            .iter()
+            .any(|cnum| restricted_crates.contains(tcx.crate_name(*cnum).as_str()));
+    if !reaches {
+        return;
+    }
+    let root = state.policy.root().to_owned();
+    let files = tcx.sess.source_map().files().clone();
+    for file in files.iter() {
+        if file.cnum != LOCAL_CRATE {
+            continue;
+        }
+        let FileName::Real(name) = &file.name else {
+            continue;
+        };
+        let Some(local) = name.local_path() else {
+            continue;
+        };
+        let relative = local
+            .strip_prefix(&root)
+            .unwrap_or(local)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let Some(src) = file.src.as_ref() else {
+            continue;
+        };
+        for (offset, predicate, attributes) in cfg_predicates(src) {
+            let normalized = policy::normalize_predicate(&predicate);
+            // The lint's own predicate may only register the tool and its markers, so
+            // that the checked code is the code that ships.
+            let marker = normalized != DYLINT_PREDICATE
+                || attributes
+                    .as_deref()
+                    .is_some_and(|attributes| MARKER_ATTRIBUTES.contains(&attributes));
+            let allowed = marker
+                && state.policy.policy.cfg.iter().any(|cfg| {
+                    policy::normalize_predicate(&cfg.predicate) == normalized
+                        && (cfg.files.is_empty() || cfg.files.contains(&relative))
+                });
+            if allowed {
+                state.resolved.insert(EntryKey::Cfg {
+                    predicate: normalized,
+                });
+            } else {
+                let position = file.start_pos + rustc_span::BytePos(offset as u32);
+                error(
+                    tcx,
+                    Span::with_root_ctxt(position, position),
+                    format!(
+                        "`cfg` predicate `{predicate}` is not allowed in `{relative}`: code \
+                         that it configures out would escape the `trusted_calls` lint"
+                    ),
+                );
+            }
+        }
+    }
+}
+
+/// The predicate that the lint sets while it checks a crate.
+const DYLINT_PREDICATE: &str = "dylint_lib=\"trusted_calls\"";
+
+/// The only attributes that [`DYLINT_PREDICATE`] may configure, without whitespace.
+const MARKER_ATTRIBUTES: [&str; 2] = [
+    "trusted_calls::restricted",
+    "feature(register_tool),register_tool(trusted_calls)",
+];
+
+/// The predicates of `cfg`, `cfg!`, and `cfg_attr` in `src`, with their byte offsets and,
+/// for `cfg_attr`, the attributes they configure, without whitespace.
+pub fn cfg_predicates(src: &str) -> Vec<(usize, String, Option<String>)> {
+    use rustc_lexer::TokenKind;
+    let mut tokens = Vec::new();
+    let mut offset = 0usize;
+    for token in rustc_lexer::tokenize(src, rustc_lexer::FrontmatterAllowed::Yes) {
+        let len = token.len as usize;
+        let text = &src[offset..offset + len];
+        match token.kind {
+            TokenKind::Whitespace
+            | TokenKind::LineComment { .. }
+            | TokenKind::BlockComment { .. } => {}
+            _ => tokens.push((offset, text)),
+        }
+        offset += len;
+    }
+    let mut predicates = Vec::new();
+    let mut index = 0;
+    while index < tokens.len() {
+        let (start, text) = tokens[index];
+        let is_cfg = text == "cfg";
+        let is_cfg_attr = text == "cfg_attr";
+        if !is_cfg && !is_cfg_attr {
+            index += 1;
+            continue;
+        }
+        let mut open = index + 1;
+        if is_cfg && tokens.get(open).is_some_and(|(_, text)| *text == "!") {
+            open += 1;
+        }
+        if tokens.get(open).map(|(_, text)| *text) != Some("(") {
+            index += 1;
+            continue;
+        }
+        let mut depth = 0usize;
+        let mut predicate = String::new();
+        let mut attributes = None::<String>;
+        for (_, text) in tokens.iter().skip(open) {
+            match *text {
+                "(" | "[" | "{" => {
+                    depth += 1;
+                    if depth == 1 {
+                        continue;
+                    }
+                }
+                ")" | "]" | "}" => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                "," if depth == 1 && is_cfg_attr && attributes.is_none() => {
+                    attributes = Some(String::new());
+                    continue;
+                }
+                _ => {}
+            }
+            match &mut attributes {
+                Some(attributes) => attributes.push_str(text),
+                None => predicate.push_str(text),
+            }
+        }
+        predicates.push((start, predicate, attributes));
+        // Predicates nested in the configured attributes are found as well.
+        index += 1;
+    }
+    predicates
+}
+
+/// Write the policy entries that this run resolved, if a report directory is set.
+fn write_report(tcx: TyCtxt<'_>, state: &State, krate: &str) {
+    let Some(dir) = std::env::var_os(policy::REPORT_DIR_ENV) else {
+        return;
+    };
+    let kind = if tcx
+        .crate_types()
+        .iter()
+        .any(|kind| matches!(kind, rustc_session::config::CrateType::Executable))
+    {
+        "bin"
+    } else {
+        "lib"
+    };
+    let report = Report {
+        krate: krate.to_owned(),
+        policy_hash: state.policy.hash.clone(),
+        resolved: state.resolved.clone(),
+    };
+    let dir = Path::new(&dir);
+    let path = dir.join(policy::report_file_name(&format!("{krate}.{kind}")));
+    let result = std::fs::create_dir_all(dir).and_then(|()| {
+        std::fs::write(
+            &path,
+            serde_json::to_string_pretty(&report).expect("reports serialize"),
+        )
+    });
+    if let Err(error) = result {
+        tcx.dcx()
+            .err(format!("unable to write {}: {error}", path.display()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Verifies that predicates are found in attributes, `cfg_attr`, and `cfg!`, but not
+    /// in comments or other uses of the name.
+    #[test]
+    fn cfg_predicates_are_found() {
+        let src = r#"
+            #[cfg(test)]
+            mod tests {}
+            #[cfg_attr(not(unix), allow(dead_code))]
+            // #[cfg(hidden)]
+            fn f() -> bool { cfg!(target_arch = "x86_64") && cfg.is_some() }
+            #![cfg_attr(dylint_lib = "trusted_calls", feature(register_tool))]
+        "#;
+        let predicates = cfg_predicates(src)
+            .into_iter()
+            .map(|(_, predicate, _)| predicate)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            predicates,
+            [
+                "test",
+                "not(unix)",
+                "target_arch=\"x86_64\"",
+                "dylint_lib=\"trusted_calls\""
+            ]
+        );
+    }
+
+    /// Verifies that generic arguments are removed from printed paths.
+    #[test]
+    fn generics_are_stripped() {
+        assert_eq!(strip_generics("a::B::<'a, T>::c"), "a::B::c");
+        assert_eq!(strip_generics("a::B::<Vec<u8>>::c"), "a::B::c");
+        assert_eq!(strip_generics("<a::B as c::D>::e"), "<a::B as c::D>::e");
+    }
+
+    /// Verifies that member crates must use the workspace lints.
+    #[test]
+    fn manifests_use_workspace_lints() {
+        assert!(
+            check_manifest_content("[package]\nname = \"a\"\n[lints]\nworkspace = true\n").is_ok()
+        );
+        assert!(check_manifest_content("[package]\nname = \"a\"\n").is_err());
+        assert!(check_manifest_content("[package]\nname = \"a\"\n[workspace]\n").is_ok());
+    }
+}

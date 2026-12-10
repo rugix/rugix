@@ -1,10 +1,5 @@
 //! Tests for the versions and products that bundles declare.
 
-#![expect(
-    clippy::disallowed_methods,
-    reason = "tests choose policies and create authorities"
-)]
-
 use rugix_admission::AdmissionPolicy;
 use rugix_admission::AppChange;
 use rugix_admission::AppChangeOverrides;

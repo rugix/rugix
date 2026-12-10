@@ -148,10 +148,6 @@ pub fn trust(settings: &str, roots: &[(&str, &[u8])], keys: Vec<PreSharedKey>) -
 }
 
 /// Trust configuration like [`trust`] whose certificates must be valid at `time`.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "tests create their own trust anchors"
-)]
 pub fn trust_at(
     settings: &str,
     roots: &[(&str, &[u8])],
@@ -179,7 +175,6 @@ pub fn trusting(hash: HashDigest) -> AuthorizedInstall {
 }
 
 /// Installation that root authorized as `request` describes it.
-#[expect(clippy::disallowed_methods, reason = "tests act as the root operator")]
 pub fn authorized(request: InstallRequest<'_>) -> AuthorizedInstall {
     rugix_authorization::Authority::root_operator()
         .authorize_install(&request)
@@ -188,10 +183,6 @@ pub fn authorized(request: InstallRequest<'_>) -> AuthorizedInstall {
 
 /// Admit an authentic bundle on a device without installed components, with a policy
 /// that does not require declared components.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "tests choose the admission policy"
-)]
 pub fn admitted(bundle: rugix_bundle_core::AuthenticBundle) -> rugix_bundle_core::AdmittedBundle {
     let policy = rugix_admission::AdmissionPolicy::from_device_configuration(
         false,

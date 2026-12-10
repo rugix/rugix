@@ -219,10 +219,9 @@ fn operation_event_as_cli_event(event: &BundleInstallEvent) -> Option<Event> {
 }
 
 /// Authority of root, who invokes Rugix Ctrl directly.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "root invokes Rugix Ctrl directly and may request every operation"
-)]
+///
+/// Pinned in `trusted-calls.toml`: its body is exactly the restricted call.
+#[cfg_attr(dylint_lib = "trusted_calls", trusted_calls::restricted)]
 pub(crate) fn root_operator() -> Authority {
     Authority::root_operator()
 }

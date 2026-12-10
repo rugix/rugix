@@ -243,13 +243,19 @@ group.
 Only audited places create the values that widen what a device trusts, see the
 crate documentation of the core crates. The overrides of verification,
 compatibility, and versions are types of `rugix-authorization` with constructors
-private to it, so only an authorization decision creates them.
+private to it, so only an authorization decision creates them. The other
+constructors are restricted in `trusted-calls.toml`, which approves each caller
+by a hash of its code. The `trusted_calls` lint in `lints/trusted-calls`
+enforces the file in `mise run check`, and also checks that the core crates
+forbid `unsafe` code and do not read the clock and that only
+`src/bundle/inspect.rs` in Rugix Ctrl inspects unverified bundles.
 
-- Unit tests: `scripts/tests/test_check_trusted_calls.py` tests the check in
-  `scripts/check_trusted_calls.py` that enforces this and that
-  `rugix-pki` and `rugix-bundle-core` do not read the clock, and compile-fail
-  doc tests in the core crates check that their proofs and the overrides of
-  `rugix-authorization` cannot be created by hand.
+- Lint tests: the UI fixtures in `lints/trusted-calls/ui` and
+  `lints/trusted-calls/examples` cover each form of use, such as calls,
+  function pointers, renamed imports, and macro expansions, and each failure,
+  such as unapproved uses, changed hashes, and unknown or missing entries.
+- Unit tests: compile-fail doc tests in the core crates check that their proofs
+  and the overrides of `rugix-authorization` cannot be created by hand.
 
 ## Project Layout
 

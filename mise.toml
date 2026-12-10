@@ -9,14 +9,19 @@ uv = "latest"
 "github:silitics/sidex" = "0.6.2"
 "cargo:cargo-deny" = "latest"
 "cargo:cargo-fuzz" = "latest"
+# Runs the `trusted_calls` lint in `lints/trusted-calls`, which is built against the
+# pinned nightly. Update both together with the `dylint_linting` version of the lint.
+"cargo:cargo-dylint" = "6.5.0"
+"cargo:dylint-link" = "6.5.0"
 "github:google/osv-scanner" = { version = "latest", bin = "osv-scanner" }
 "github:cross-rs/cross" = { version = "latest", os = ["linux/x64"] }
 "github:CycloneDX/cyclonedx-rust-cargo" = "latest"
 
 [env]
 RUST_BACKTRACE = "1"
-# Pinned nightly for Rustfmt, whose options in `rustfmt.toml` are unstable, and for
-# fuzzing.
+# Pinned nightly for Rustfmt, whose options in `rustfmt.toml` are unstable, for
+# fuzzing, and for the `trusted_calls` lint. Keep `lints/trusted-calls/rust-toolchain`
+# in sync.
 NIGHTLY_TOOLCHAIN = "nightly-2026-07-11"
 
 [tasks.codegen]
@@ -35,8 +40,8 @@ depends = ["setup:nightly"]
 run = "cargo +$NIGHTLY_TOOLCHAIN fmt"
 
 [tasks."setup:nightly"]
-description = "Install the pinned nightly toolchain with Rustfmt."
-run = "rustup toolchain install $NIGHTLY_TOOLCHAIN --profile minimal --component rustfmt --no-self-update"
+description = "Install the pinned nightly toolchain with the components that the checks need."
+run = "rustup toolchain install $NIGHTLY_TOOLCHAIN --profile minimal --component rustfmt,clippy,rustc-dev,llvm-tools-preview --no-self-update"
 
 [tasks.check]
 description = "Run the same formatting, lint, policy, and unit-test checks as CI."
@@ -44,6 +49,7 @@ depends = [
     "check:fmt",
     "check:clippy",
     "check:trusted-calls",
+    "check:trusted-calls-lint",
     "check:deny",
     "check:advisories",
     "test:unit",
@@ -60,8 +66,25 @@ description = "Run Clippy across the workspace with warnings denied."
 run = "cargo clippy --workspace --all-targets --all-features -- -D warnings"
 
 [tasks."check:trusted-calls"]
-description = "Check that trust-widening constructors are called only at audited points."
-run = "python3 scripts/check_trusted_calls.py"
+shell = "nix develop \"{{config_root}}\" --command bash -euo pipefail -c"
+description = "Check every use of a restricted function against `trusted-calls.toml` with the `trusted_calls` lint."
+depends = ["setup:nightly"]
+run = '''
+export TRUSTED_CALLS_REPORT_DIR="$PWD/target/trusted-calls"
+cargo dylint --lib trusted_calls --fail-on-no-libraries --workspace -- --lib --bins --all-features
+cd lints/trusted-calls
+cargo run --quiet --bin trusted-calls-report -- ../.. "$TRUSTED_CALLS_REPORT_DIR"
+'''
+
+[tasks."check:trusted-calls-lint"]
+description = "Format-check, lint, and test the `trusted_calls` lint with its fixtures."
+depends = ["setup:nightly"]
+dir = "lints/trusted-calls"
+run = '''
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+'''
 
 [tasks."check:deny"]
 description = "Check dependency licenses, advisories, bans, and sources."

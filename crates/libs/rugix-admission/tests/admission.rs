@@ -2,11 +2,6 @@
 //! it declares no components and the policy permits that, or if an explicit override
 //! skips the check.
 
-#![expect(
-    clippy::disallowed_methods,
-    reason = "tests choose admission policies and create authorities"
-)]
-
 use rugix_admission::AdmissionPolicy;
 use rugix_admission::Admitted;
 use rugix_admission::AppChange;

@@ -1,11 +1,6 @@
 //! Admission: payloads of an authentic bundle are available for installation only once
 //! the bundle is admitted, with a scope derived from its authenticated header.
 
-#![expect(
-    clippy::disallowed_methods,
-    reason = "tests choose admission policies and create authorities"
-)]
-
 mod support;
 
 use rugix_admission::AdmissionPolicy;

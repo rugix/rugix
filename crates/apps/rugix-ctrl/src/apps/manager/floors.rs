@@ -9,7 +9,7 @@
 //! current record.
 //!
 //! This module creates the [`AppFloor`] values that admission decisions take, which
-//! Clippy's `disallowed-methods` lint enforces. Changes here change which versions a
+//! `trusted-calls.toml` enforces. Changes here change which versions a
 //! device accepts, so it is part of Rugix's audited critical path.
 
 use std::fs;
@@ -125,10 +125,6 @@ pub(crate) fn record_floor(state: &AppState) -> AppsResult<Option<Version>> {
 /// This is the only place that creates [`AppFloor`] values, so that decisions always
 /// consider the effective floor. The floor borrows `lock`: every change of the floor
 /// holds the app's lock, so the floor stays current while the lock is held.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the loader of app floors is their only source"
-)]
 pub(crate) fn load_floor<'lock>(
     manager: &AppManager,
     lock: &'lock AppLock,
@@ -138,10 +134,18 @@ pub(crate) fn load_floor<'lock>(
     }
     let app = lock.app();
     let active = manager.current_generation(app)?;
-    Ok(AppFloor::loaded(
-        lock,
-        app,
-        manager.effective_floor(app)?,
-        active,
-    ))
+    Ok(app_floor(lock, app, manager.effective_floor(app)?, active))
+}
+
+/// Floor of `app` for an admission decision, loaded while holding `lock`.
+///
+/// Pinned in `trusted-calls.toml`: its body is exactly the restricted call.
+#[cfg_attr(dylint_lib = "trusted_calls", trusted_calls::restricted)]
+fn app_floor<'lock>(
+    lock: &'lock AppLock,
+    app: &str,
+    floor: Option<Version>,
+    active: Option<u64>,
+) -> AppFloor<'lock> {
+    AppFloor::loaded(lock, app, floor, active)
 }

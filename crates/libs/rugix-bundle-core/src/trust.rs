@@ -4,10 +4,10 @@
 //! time at which certificates must be valid. It is created only by the code that loads
 //! the device's root-owned configuration, which also reads the clock, so that this crate
 //! never does.
-//! The workspace's `clippy.toml` restricts its constructor, so that the rest of the code
-//! cannot widen trust by accident. The overrides that replace or skip parts of the check
-//! are `rugix_authorization::VerificationOverrides`, which only an authorization
-//! decision creates.
+//! The workspace's `trusted-calls.toml` restricts its constructor, so that the rest of
+//! the code cannot widen trust by accident. The overrides that replace or skip parts of
+//! the check are `rugix_authorization::VerificationOverrides`, which only an
+//! authorization decision creates.
 
 use std::time::SystemTime;
 
@@ -38,6 +38,7 @@ impl TrustConfig {
     /// `verification_time` at which signer certificates must be valid.
     ///
     /// Only the configuration loader of Rugix Ctrl and tests may call this.
+    #[cfg_attr(dylint_lib = "trusted_calls", trusted_calls::restricted)]
     pub fn from_device_configuration(
         signatures: DeviceSignatures,
         keys: Vec<PreSharedKey>,

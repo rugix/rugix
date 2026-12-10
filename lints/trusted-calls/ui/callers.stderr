@@ -1,0 +1,30 @@
+error: `callers::unlisted` is marked as restricted, but `trusted-calls.toml` has no entry for it
+  --> $DIR/callers.rs:23:1
+   |
+LL | pub fn unlisted() {}
+   | ^^^^^^^^^^^^^^^^^
+
+error: `trusted-calls.toml` restricts `callers::absent`, which this crate does not define
+
+error: `callers::unmarked` is restricted in `trusted-calls.toml`, but not marked as restricted
+  --> $DIR/callers.rs:26:1
+   |
+LL | pub fn unmarked() {}
+   | ^^^^^^^^^^^^^^^^^
+
+error: `callers::changed` changed since `trusted-calls.toml` approved it for `callers::grant`: review the change and update its hash to "fa971f51875a668de6590e52b1487930b62620761adb785f2b06ecc23d9a4026"
+  --> $DIR/callers.rs:12:1
+   |
+LL | pub fn changed() -> u32 {
+   | ^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `trusted-calls.toml` approves `callers::idle` for `callers::grant`, which it does not use
+  --> $DIR/callers.rs:17:1
+   |
+LL | pub fn idle() -> u32 {
+   | ^^^^^^^^^^^^^^^^^^^^
+
+error: `trusted-calls.toml` approves `callers::missing` for `callers::grant`, but this crate has no such function
+
+error: aborting due to 6 previous errors
+

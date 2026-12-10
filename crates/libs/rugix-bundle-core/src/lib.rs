@@ -1,4 +1,9 @@
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    dylint_lib = "trusted_calls",
+    feature(register_tool),
+    register_tool(trusted_calls)
+)]
 // `define_tags!` recurses once per bundle format tag.
 #![recursion_limit = "256"]
 #![warn(missing_docs)]
@@ -37,8 +42,8 @@
 //!
 //! Code outside this crate reaches bundle content only through the values it creates.
 //! The values that widen what a device trusts come from constructors that the
-//! workspace's `clippy.toml` bans everywhere except in audited places, which are
-//! reviewed together with this crate:
+//! workspace's `trusted-calls.toml` restricts to audited places, which are reviewed
+//! together with this crate:
 //!
 //! - [`TrustConfig::from_device_configuration`] in Rugix Ctrl's `src/trust.rs`, which
 //!   loads the trust configuration from `/etc/rugix/ctrl.toml` and reads the clock for
@@ -50,9 +55,11 @@
 //! them, for installations that the requester may override; this crate takes them as
 //! arguments.
 //!
-//! The workspace lints make the ban an error, and `scripts/check_trusted_calls.py`
-//! checks that no other code silences it and that this crate and `rugix-pki` do not
-//! read the clock.
+//! Each audited place is a wrapper in Rugix Ctrl whose body is exactly the call. The
+//! `trusted_calls` lint in `lints/trusted-calls` reports every other use as an error,
+//! and `trusted-calls.toml` pins the callers of each wrapper by a hash of their code, so
+//! that a new call or a changed caller requires a change of the policy file.
+//! The lint also checks that this crate and the other core crates do not read the clock.
 
 use byte_calc::NumBytes;
 use reportify::Report;

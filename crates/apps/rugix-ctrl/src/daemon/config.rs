@@ -179,12 +179,8 @@ fn resolve_daemon_settings(config: DaemonConfig) -> CtrlResult<DaemonSettings> {
 }
 
 /// Authority that the daemon configuration grants to the daemon's clients.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the daemon configuration is the source of the daemon policy"
-)]
 fn daemon_authority(dangerously_insecure: bool, features: DaemonFeatureSettings) -> Authority {
-    Authority::daemon(DaemonPolicy::from_daemon_configuration(
+    Authority::daemon(daemon_policy(
         dangerously_insecure,
         Features {
             system_reboot: features.system_reboot,
@@ -193,6 +189,14 @@ fn daemon_authority(dangerously_insecure: bool, features: DaemonFeatureSettings)
             app_lifecycle: features.app_lifecycle,
         },
     ))
+}
+
+/// Policy that the daemon configuration declares.
+///
+/// Pinned in `trusted-calls.toml`: its body is exactly the restricted call.
+#[cfg_attr(dylint_lib = "trusted_calls", trusted_calls::restricted)]
+fn daemon_policy(dangerously_insecure: bool, features: Features) -> DaemonPolicy {
+    DaemonPolicy::from_daemon_configuration(dangerously_insecure, features)
 }
 
 /// Duration of a configured number of seconds, from `min` to [`MAX_TIMEOUT`].

@@ -6,8 +6,12 @@
 
 use reportify::ResultExt;
 use rugix_admission::AppChange;
+use rugix_admission::AppFloor;
+use rugix_admission::BundleVersions;
+use rugix_admission::Entry;
 use rugix_admission::GenerationComponents;
 use rugix_admission::Installed;
+use rugix_admission::Inventory;
 use rugix_admission::Locked;
 
 use super::ComponentLocation;
@@ -21,23 +25,13 @@ use crate::error::CtrlResult;
 
 /// Load the installed components from the component directories and the active
 /// generations of `apps`.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the loader of installed components is their only source"
-)]
 pub(crate) fn load_installed(apps: &AppManager) -> CtrlResult<Installed<ComponentLocation>> {
-    Ok(Installed::loaded(
-        InstalledComponents::load(apps)?.inventory(),
-    ))
+    Ok(installed(InstalledComponents::load(apps)?.inventory()))
 }
 
 /// Load the components that `generation` of `app` declares, from its
 /// `.rugix/components` directory, which the installation wrote from the authenticated
 /// bundle.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the loader of installed components is their only source"
-)]
 pub(crate) fn load_generation_components(
     apps: &AppManager,
     app: &str,
@@ -52,7 +46,7 @@ pub(crate) fn load_generation_components(
     let versions = apps
         .generation_versions(app, generation)
         .whatever("unable to load the versions of the generation")?;
-    Ok(GenerationComponents::loaded(
+    Ok(generation_components(
         app, generation, root, components, versions,
     ))
 }
@@ -60,10 +54,6 @@ pub(crate) fn load_generation_components(
 /// Hold `activation` with what a decision on `change` of the app that `lock` protects
 /// needs, loaded while it is held: the installed components, unless `skip_components`,
 /// and, for an activation, the app's floor.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the loader of installed components is their only source"
-)]
 pub(crate) fn load_locked<'guard>(
     apps: &AppManager,
     lock: &'guard AppLock,
@@ -85,5 +75,36 @@ pub(crate) fn load_locked<'guard>(
     } else {
         Some(InstalledComponents::load(apps)?.inventory())
     };
-    Ok(Locked::loaded(activation, inventory, floor))
+    Ok(locked(activation, inventory, floor))
+}
+
+// The wrappers below are pinned in `trusted-calls.toml`: each body is exactly the
+// restricted call.
+
+/// Installed components for an admission decision.
+#[cfg_attr(dylint_lib = "trusted_calls", trusted_calls::restricted)]
+fn installed(inventory: Inventory<ComponentLocation>) -> Installed<ComponentLocation> {
+    Installed::loaded(inventory)
+}
+
+/// Components and versions of a generation for an admission decision.
+#[cfg_attr(dylint_lib = "trusted_calls", trusted_calls::restricted)]
+fn generation_components(
+    app: &str,
+    generation: u64,
+    root: ComponentLocation,
+    components: Vec<Entry<ComponentLocation>>,
+    versions: BundleVersions,
+) -> GenerationComponents<ComponentLocation> {
+    GenerationComponents::loaded(app, generation, root, components, versions)
+}
+
+/// Hold of the activation lock with what an admission decision needs.
+#[cfg_attr(dylint_lib = "trusted_calls", trusted_calls::restricted)]
+fn locked<'guard>(
+    activation: &'guard mut ActivationLock,
+    inventory: Option<Inventory<ComponentLocation>>,
+    floor: Option<AppFloor<'guard>>,
+) -> Locked<'guard, ActivationLock, ComponentLocation> {
+    Locked::loaded(activation, inventory, floor)
 }

@@ -1,0 +1,55 @@
+error: `uses::Thing::make` uses the restricted function `uses::Thing::new`, which `trusted-calls.toml` does not approve for it
+  --> $DIR/uses.rs:25:9
+   |
+LL |         Self::new()
+   |         ^^^^^^^^^
+
+error: `uses::call` uses the restricted function `uses::grant`, which `trusted-calls.toml` does not approve for it
+  --> $DIR/uses.rs:41:5
+   |
+LL |     grant()
+   |     ^^^^^
+
+error: `uses::pointer` uses the restricted function `uses::grant`, which `trusted-calls.toml` does not approve for it
+  --> $DIR/uses.rs:45:15
+   |
+LL |     true.then(grant)
+   |               ^^^^^
+
+error: `uses::renamed::call` uses the restricted function `uses::grant`, which `trusted-calls.toml` does not approve for it
+  --> $DIR/uses.rs:52:9
+   |
+LL |         other()
+   |         ^^^^^
+
+error: `uses::expanded` uses the restricted function `uses::grant`, which `trusted-calls.toml` does not approve for it
+  --> $DIR/uses.rs:58:9
+   |
+LL |         grant()
+   |         ^^^^^
+...
+LL |     granted!()
+   |     ---------- in this macro invocation
+   |
+   = note: this error originates in the macro `granted` (in Nightly b$DIRlds, run with -Z macro-backtrace for more info)
+
+error: `uses::method` uses the restricted function `uses::Thing::renew`, which `trusted-calls.toml` does not approve for it
+  --> $DIR/uses.rs:67:5
+   |
+LL |     thing.renew()
+   |     ^^^^^^^^^^^^^
+
+error: `uses::qualified` uses the restricted function `uses::Thing::new`, which `trusted-calls.toml` does not approve for it
+  --> $DIR/uses.rs:71:5
+   |
+LL |     <Thing>::new()
+   |     ^^^^^^^^^^^^
+
+error: `uses::POINTER` uses the restricted function `uses::grant`, which `trusted-calls.toml` does not approve for it
+  --> $DIR/uses.rs:74:31
+   |
+LL | static POINTER: fn() -> u32 = grant;
+   |                               ^^^^^
+
+error: aborting due to 8 previous errors
+

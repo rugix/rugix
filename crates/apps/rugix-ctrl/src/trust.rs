@@ -49,12 +49,8 @@ impl DeviceConfiguration {
 
     /// Admission policy that the configuration declares, including the versions and
     /// products of the bundles that the device accepts.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the device configuration is the source of the admission policy"
-    )]
     pub(crate) fn admission_policy(&self) -> CtrlResult<AdmissionPolicy> {
-        Ok(AdmissionPolicy::from_device_configuration(
+        Ok(device_admission_policy(
             self.config
                 .compatibility
                 .as_ref()
@@ -116,10 +112,6 @@ pub(crate) fn skipping_lifecycle_for_tests() -> rugix_authorization::AppLifecycl
 
 /// Admit an authenticated bundle in a test without checking its compatibility.
 #[cfg(test)]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "tests admit the bundles they build"
-)]
 pub(crate) fn admitted_for_tests(
     reader: rugix_bundle::reader::AuthenticReader,
 ) -> rugix_bundle::reader::AdmittedReader {
@@ -147,10 +139,6 @@ pub(crate) fn admitted_for_tests(
 
 /// Admit `change` of `app` in a test without checking its compatibility.
 #[cfg(test)]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "tests admit the app changes they make"
-)]
 pub(crate) fn app_change_for_tests<'guard>(
     activation: &'guard mut crate::apps::manager::ActivationLock,
     app: &str,
@@ -190,7 +178,6 @@ pub(crate) fn app_change_for_tests<'guard>(
 
 /// Authority of root, in a test.
 #[cfg(test)]
-#[expect(clippy::disallowed_methods, reason = "tests act as the root operator")]
 pub(crate) fn root_operator_for_tests() -> rugix_authorization::Authority {
     rugix_authorization::Authority::root_operator()
 }
@@ -277,20 +264,39 @@ fn verified_bundle_with_delivery_for_tests(
     reader.bundle().finish(&[payload]).unwrap()
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the device configuration is the source of the device's trust anchors"
-)]
 fn trust_from_config(config: &Config) -> CtrlResult<TrustConfig> {
     let signatures = load_device_signatures(config.signatures.as_ref())
         .whatever("unable to load signature settings")?;
     // The only clock read of bundle authentication: signer certificates must be valid
     // now.
-    Ok(TrustConfig::from_device_configuration(
+    Ok(device_trust(
         signatures,
         configured_keys(config),
         std::time::SystemTime::now(),
     ))
+}
+
+/// Admission policy that the device configuration declares.
+///
+/// Pinned in `trusted-calls.toml`: its body is exactly the restricted call.
+#[cfg_attr(dylint_lib = "trusted_calls", trusted_calls::restricted)]
+fn device_admission_policy(
+    require_bundle_components: bool,
+    bundles: rugix_admission::BundlePolicy,
+) -> AdmissionPolicy {
+    AdmissionPolicy::from_device_configuration(require_bundle_components, bundles)
+}
+
+/// Trust anchors that the device configuration declares.
+///
+/// Pinned in `trusted-calls.toml`: its body is exactly the restricted call.
+#[cfg_attr(dylint_lib = "trusted_calls", trusted_calls::restricted)]
+fn device_trust(
+    signatures: rugix_bundle_core::signatures::DeviceSignatures,
+    keys: Vec<PreSharedKey>,
+    verification_time: std::time::SystemTime,
+) -> TrustConfig {
+    TrustConfig::from_device_configuration(signatures, keys, verification_time)
 }
 
 /// Load the configured decryption keys, skipping keys that cannot be loaded.

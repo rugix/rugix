@@ -1,0 +1,20 @@
+error: `confined::other` uses `confined::source::Opened`, which `trusted-calls.toml` confines: Fixture.
+  --> $DIR/confined.rs:18:9
+   |
+LL |     use crate::source::Opened;
+   |         ^^^^^^^^^^^^^^^^^^^^^
+
+error: `confined::other` uses `confined::source::Opened`, which `trusted-calls.toml` confines: Fixture.
+  --> $DIR/confined.rs:20:22
+   |
+LL |     pub fn open() -> Opened {
+   |                      ^^^^^^
+
+error: `confined::other` uses `confined::source::open`, which `trusted-calls.toml` confines: Fixture.
+  --> $DIR/confined.rs:21:9
+   |
+LL |         crate::source::open()
+   |         ^^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 3 previous errors
+

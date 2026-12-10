@@ -2,6 +2,10 @@
 members = ["crates/libs/*", "crates/apps/*"]
 resolver = "2"
 
+# The `trusted_calls` lint, which checks `trusted-calls.toml`.
+[workspace.metadata.dylint]
+libraries = [{ path = "lints/trusted-calls" }]
+
 [workspace.package]
 authors = ["Silitics GmbH <info@silitics.com>"]
 version = "0.1.0"
@@ -104,10 +108,10 @@ rugix-pki = { path = "crates/libs/rugix-pki" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
+# The `trusted_calls` lint sets `dylint_lib` when it checks the workspace.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(dylint_lib, values("trusted_calls"))'] }
 
 [workspace.lints.clippy]
-# Bans the constructors listed in `clippy.toml`, which widen what a device trusts.
-disallowed_methods = "deny"
 undocumented_unsafe_blocks = "deny"
 needless_borrows_for_generic_args = "allow"
 new_without_default = "allow"

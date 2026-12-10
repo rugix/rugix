@@ -1,0 +1,204 @@
+# Call-site policy of the functions that widen what a device trusts.
+#
+# The `trusted_calls` lint in `lints/trusted-calls` checks this file, see its crate
+# documentation. Paths are definition paths: the crate and the module path of the
+# definition, without generic arguments. A caller's hash covers its visibility,
+# signature, expanded body, and the definitions that the body resolves; the lint prints
+# the new hash when a caller changes. Review every change of a hash together with the
+# change of the function it pins.
+
+[core]
+crates = [
+    "rugix_admission",
+    "rugix_authorization",
+    "rugix_bundle_core",
+    "rugix_component_set",
+    "rugix_pki",
+]
+reason = "The trusted core decides what a device trusts, so it must not use `unsafe` code."
+
+# Restricted functions of the trusted core. Each is called only by a trivial wrapper in
+# Rugix Ctrl, which is restricted below as well.
+
+[[restricted]]
+function = "rugix_bundle_core::trust::TrustConfig::from_device_configuration"
+reason = "Trust anchors come only from the device configuration."
+callers = [
+    { function = "rugix_ctrl::trust::device_trust", hash = "e4610240c63f82bcd544f607390e981d8365095b4b7db45aa4695a1a7aee968f", reason = "Wraps the call for `trust_from_config`." },
+]
+
+[[restricted]]
+function = "rugix_admission::admission::AdmissionPolicy::from_device_configuration"
+reason = "The admission policy comes only from the device configuration."
+callers = [
+    { function = "rugix_ctrl::trust::device_admission_policy", hash = "96854e732b79d285d497e59bb1f82b9b05f20e7521e886ca6aff74e9ce7f2716", reason = "Wraps the call for `DeviceConfiguration::admission_policy`." },
+]
+
+[[restricted]]
+function = "rugix_admission::admission::Installed::loaded"
+reason = "Admission must see every installed component."
+callers = [
+    { function = "rugix_ctrl::components::installed::installed", hash = "a44c344f4f6ed564e7d8ec0163076b88e0f9da8c6643ef93c990f707f4ee9522", reason = "Wraps the call for `load_installed`." },
+]
+
+[[restricted]]
+function = "rugix_admission::app_change::GenerationComponents::loaded"
+reason = "Activations must be checked against everything that a generation declares."
+callers = [
+    { function = "rugix_ctrl::components::installed::generation_components", hash = "70c5a6160adbdf349f58250d12f26358504b01905e2034f428ce8a007914c41a", reason = "Wraps the call for `load_generation_components`." },
+]
+
+[[restricted]]
+function = "rugix_admission::app_change::Locked::loaded"
+reason = "App changes are decided against components and a floor loaded under the activation lock."
+callers = [
+    { function = "rugix_ctrl::components::installed::locked", hash = "81b31edd05bbf6093ba31fced75c0b8ad8691a8d839ade7b9de23da539751717", reason = "Wraps the call for `load_locked`." },
+]
+
+[[restricted]]
+function = "rugix_admission::versions::AppFloor::loaded"
+reason = "Decisions on an app must consider its effective floor."
+callers = [
+    { function = "rugix_ctrl::apps::manager::floors::app_floor", hash = "2f78ffc79a3288ddef7877d0d3b3afb7836e7b8ec8fcc450d0d8eb438d960027", reason = "Wraps the call for `load_floor`." },
+]
+
+[[restricted]]
+function = "rugix_authorization::Authority::root_operator"
+reason = "Only root's direct invocations and init act as the root operator."
+callers = [
+    { function = "rugix_ctrl::cli::exec::root_operator", hash = "ac1ed5fd44985d18fdd291227a17a5ca2857a4e4f6486e65a85fe472816f84d4", reason = "Wraps the call for root's direct invocations." },
+    { function = "rugix_ctrl::init::boot_operator", hash = "15cc750c22f2625420afb63e1c31a0fa5a341abf23c45e757effe7b31797484f", reason = "Wraps the call for init at boot." },
+]
+
+[[restricted]]
+function = "rugix_authorization::DaemonPolicy::from_daemon_configuration"
+reason = "The daemon policy comes only from the daemon configuration."
+callers = [
+    { function = "rugix_ctrl::daemon::config::daemon_policy", hash = "baa7febe88661847531a7e0edf7c1a6502b27d1ac8ef81e72ee6c396fa60f6fc", reason = "Wraps the call for `daemon_authority`." },
+]
+
+# The wrappers in Rugix Ctrl and the functions that compute their arguments.
+
+[[restricted]]
+function = "rugix_ctrl::trust::device_trust"
+reason = "Creates the device's trust anchors."
+callers = [
+    { function = "rugix_ctrl::trust::trust_from_config", hash = "138c0174ab89c4779ec441846f86e4b2657052a030a0912017d343946a7df900", reason = "Loads the signature settings and keys from `/etc/rugix/ctrl.toml` and reads the clock for the verification time." },
+]
+
+[[restricted]]
+function = "rugix_ctrl::trust::device_admission_policy"
+reason = "Creates the device's admission policy."
+callers = [
+    { function = "rugix_ctrl::trust::DeviceConfiguration::admission_policy", hash = "998995dab6d64be0adf1b9a14025eda38c218dd7fc8f5b99b0435bd878ba41de", reason = "Takes the policy from the loaded `/etc/rugix/ctrl.toml`." },
+]
+
+[[restricted]]
+function = "rugix_ctrl::components::installed::installed"
+reason = "Hands the installed components to admission."
+callers = [
+    { function = "rugix_ctrl::components::installed::load_installed", hash = "0b380769bb41b6cb82d944fbd6f1f1098f987f5eee5862c5338ad4e0b1649f27", reason = "Loads every installed component." },
+]
+
+[[restricted]]
+function = "rugix_ctrl::components::installed::generation_components"
+reason = "Hands the components and versions of a generation to admission."
+callers = [
+    { function = "rugix_ctrl::components::installed::load_generation_components", hash = "7253889634504327c570cb04dc8ef2ec0ded9097a3c208b278302d7df11c239c", reason = "Loads them from the generation that the installation wrote." },
+]
+
+[[restricted]]
+function = "rugix_ctrl::components::installed::locked"
+reason = "Hands what an app change is decided against to admission."
+callers = [
+    { function = "rugix_ctrl::components::installed::load_locked", hash = "b1fac278043c85cdc0dca4bae0f72921a1f529f40a873243e1ab2a89ff8326ee", reason = "Loads the components and the floor while the activation lock is held." },
+]
+
+[[restricted]]
+function = "rugix_ctrl::apps::manager::floors::app_floor"
+reason = "Hands the effective floor of an app to admission."
+callers = [
+    { function = "rugix_ctrl::apps::manager::floors::load_floor", hash = "977c5a650ca63f78ce1fa0f41e0bbc3f7e579d34e0323b9db7aa7487a51b9584", reason = "Loads the effective floor under the app's lock." },
+]
+
+[[restricted]]
+function = "rugix_ctrl::cli::exec::root_operator"
+reason = "Creates the authority of root."
+callers = [
+    { function = "rugix_ctrl::cli::exec::execute_operation_with", hash = "c1f3949240b9276958b696392c970cae343ffe7694d4bdb292eeb11f1cb5fe4f", reason = "Executes the operations that root invokes directly." },
+    { function = "rugix_ctrl::cli::state::run_data_wipe", hash = "3f5238d52449c9e35bcad185da769135bd080986eefb5bb9f83950ca9461cfaa", reason = "Wipes the data partition when root invokes it directly." },
+]
+
+[[restricted]]
+function = "rugix_ctrl::init::boot_operator"
+reason = "Creates the authority of init."
+callers = [
+    { function = "rugix_ctrl::init::main", hash = "75368b5e16a3a8fab652e3feacc1cbb84ac92da0edbfee265fa5ee0fea48389b", reason = "Applies a factory reset that root requested, at boot." },
+    { function = "rugix_ctrl::init::check_deferred_spare_reboot", hash = "68c9e628275e518a0558c2de34ebda45fa31f057af8ff71a2a24f2853dc4c040", reason = "Applies a deferred reboot that a verified installation scheduled." },
+]
+
+[[restricted]]
+function = "rugix_ctrl::daemon::config::daemon_policy"
+reason = "Creates the policy of the daemon's clients."
+callers = [
+    { function = "rugix_ctrl::daemon::config::daemon_authority", hash = "0579e4f268f57391d239d6e5bf01daf423e5144275de465437486d2b63571825", reason = "Takes the policy from the loaded `/etc/rugix/daemon.toml`." },
+]
+
+[[confined]]
+items = [
+    "rugix_bundle::reader::BundleReader::inspect",
+    "rugix_bundle::reader::InspectionReader",
+    "rugix_bundle_core::bundle::ParsedBundle::inspect",
+    "rugix_bundle_core::bundle::InspectedBundle",
+]
+crates = ["rugix_ctrl"]
+modules = ["rugix_ctrl::bundle::inspect"]
+reason = "Rugix Ctrl opens bundles for inspection only in its inspection module, which never installs them."
+
+[[confined]]
+items = [
+    "std::time::SystemTime::now",
+    "std::time::SystemTime::elapsed",
+    "std::time::Instant::now",
+    "std::time::Instant::elapsed",
+    "jiff::timestamp::Timestamp::now",
+    "jiff::zoned::Zoned::now",
+]
+crates = [
+    "rugix_admission",
+    "rugix_authorization",
+    "rugix_bundle_core",
+    "rugix_component_set",
+    "rugix_pki",
+]
+reason = "The trusted core reads no clock; its callers pass the verification time."
+
+# `cfg` predicates that crates which can reach restricted functions may use. Code that a
+# predicate configures out would escape the lint, so each must be false for no release
+# build or true for all of them.
+
+[[cfg]]
+predicate = "test"
+reason = "Only tests, which do not ship, set it."
+
+[[cfg]]
+predicate = "doctest"
+reason = "Only doc tests, which do not ship, set it."
+
+[[cfg]]
+predicate = "unix"
+reason = "Every release target is a Unix."
+
+[[cfg]]
+predicate = "not(unix)"
+files = ["crates/apps/rugix-bundler/src/apps/mod.rs"]
+reason = "No release target compiles it; it keeps Rugix Bundler building elsewhere."
+
+[[cfg]]
+predicate = 'target_pointer_width = "64"'
+files = ["crates/libs/rugix-bundle-core/src/format/tags.rs"]
+reason = "Guards a compile-time size assertion of the bundle format."
+
+[[cfg]]
+predicate = 'dylint_lib = "trusted_calls"'
+reason = "Registers the `trusted_calls` tool and its markers when the lint runs."

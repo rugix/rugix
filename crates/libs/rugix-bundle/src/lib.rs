@@ -198,10 +198,6 @@ pub(crate) mod testing {
 
     /// Open a bundle whose header must have the trusted hash `hash`, and admit it without
     /// checking its compatibility.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "tests trust and admit the bundles they build"
-    )]
     pub(crate) fn open_pinned(
         reader: BundleReader,
         hash: HashDigest,
