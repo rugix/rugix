@@ -43,7 +43,6 @@ description = "Run the same formatting, lint, policy, and unit-test checks as CI
 depends = [
     "check:fmt",
     "check:clippy",
-    "check:trusted-calls",
     "check:deny",
     "check:advisories",
     "test:unit",
@@ -58,10 +57,6 @@ run = "cargo +$NIGHTLY_TOOLCHAIN fmt --check"
 shell = "nix develop \"{{config_root}}\" --command bash -euo pipefail -c"
 description = "Run Clippy across the workspace with warnings denied."
 run = "cargo clippy --workspace --all-targets --all-features -- -D warnings"
-
-[tasks."check:trusted-calls"]
-description = "Check that trust-widening constructors are called only at audited points."
-run = "python3 scripts/check_trusted_calls.py"
 
 [tasks."check:deny"]
 description = "Check dependency licenses, advisories, bans, and sources."

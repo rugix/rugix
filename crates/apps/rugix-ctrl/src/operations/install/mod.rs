@@ -15,9 +15,9 @@ use rugix_bundle::reader::PayloadTarget;
 use rugix_bundle::reader::ReaderOptions;
 use rugix_bundle_core::Authentic;
 use rugix_bundle_core::AuthenticBundle;
-use rugix_bundle_core::Finished;
 use rugix_bundle_core::TrustConfig;
 use rugix_bundle_core::VerifiedBlock;
+use rugix_bundle_core::VerifiedPayload;
 use serde::Deserialize;
 use serde::Serialize;
 use si_crypto_hashes::HashDigest;
@@ -462,7 +462,7 @@ impl PayloadTarget<Authentic> for BufferedPipeTarget {
         self.writer.write_all(block.data()).whatever("write failed")
     }
 
-    fn finalize(mut self, _patch: &Finished<Authentic>) -> rugix_bundle::BundleResult<()> {
+    fn finalize(mut self, _patch: &VerifiedPayload<Authentic>) -> rugix_bundle::BundleResult<()> {
         self.writer.flush().whatever("flush failed")
     }
 }

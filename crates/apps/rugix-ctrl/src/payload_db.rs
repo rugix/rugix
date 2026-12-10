@@ -16,8 +16,6 @@ use rugix_bundle::block_encoding::block_index::compute_block_index;
 use rugix_bundle::manifest::ChunkerAlgorithm;
 use rugix_bundle::reader::StoredBlock;
 use rugix_bundle::reader::StoredBlockProvider;
-use rugix_bundle_core::Authentic;
-use rugix_bundle_core::VerifiedPayload;
 use rugix_store::Store;
 use rugix_store::StoreBlockProvider;
 use si_crypto_hashes::HashAlgorithm;
@@ -46,12 +44,10 @@ pub struct PayloadState {
 
 impl PayloadState {
     /// State of an installed payload with its verified hash and size.
-    pub fn recorded(payload: &VerifiedPayload<Authentic>) -> Self {
+    pub fn recorded(hash: HashDigest, size: NumBytes) -> Self {
         Self {
-            hashes: [(payload.hash().algorithm(), payload.hash())]
-                .into_iter()
-                .collect(),
-            size: Some(payload.size()),
+            hashes: [(hash.algorithm(), hash)].into_iter().collect(),
+            size: Some(size),
             updated_at: Some(jiff::Timestamp::now()),
         }
     }
@@ -367,13 +363,9 @@ pub fn get_stored_state(slot: &str) -> CtrlResult<Option<PayloadState>> {
 ///
 /// The content hash and size, which select the slot as a delta source, are recorded only
 /// if the slot keeps its content.
-pub fn save_slot_state(
-    slot: &str,
-    payload: &VerifiedPayload<Authentic>,
-    keeps_content: bool,
-) -> CtrlResult<()> {
+pub fn save_slot_state(slot: &str, state: PayloadState, keeps_content: bool) -> CtrlResult<()> {
     let state = if keeps_content {
-        PayloadState::recorded(payload)
+        state
     } else {
         PayloadState {
             updated_at: Some(jiff::Timestamp::now()),

@@ -10,34 +10,32 @@
 //! bundle bytes and hand them in, and the crate returns decoded, authenticated, and
 //! decrypted values, or an error.
 //!
-//! The only way to obtain payloads for installation is [`ParsedBundle::authenticate`],
-//! which checks the stored header against a [`TrustConfig`] and explicit [`Overrides`]
-//! before it decrypts anything. [`ParsedBundle::inspect`] opens a bundle for tools that
-//! show or unpack bundles without trusting them; its [`InspectedBundle`] cannot be used
-//! where an [`AuthenticBundle`] is required.
+//! [`ParsedBundle`] does not expose decoded bundle content.
+//! [`ParsedBundle::authenticate`] verifies the stored header against the configured trust
+//! policy and explicit overrides before decrypting it and returning an
+//! [`AuthenticBundle`]. Call [`ParsedBundle::inspect`] to read the header through
+//! [`InspectedBundle`]. Inspection cannot produce values accepted by installers.
+//! The decoder and decompressor are private. Public framing helpers locate segments
+//! without decoding their contents.
 //!
-//! Installers read payloads only through the proofs that this crate creates. A
-//! [`PayloadVerifier`] accepts the blocks of one payload of a bundle and returns a
-//! [`VerifiedBlock`] for each block that matches its hash, which is the only block a
-//! payload target accepts. Once every block matches, it returns a [`Finished`] proof: a
-//! [`VerifiedPayload`] if the hash of the payload matches, or, for a delta payload, a
-//! [`VerifiedPatch`], whose output a [`DeltaOutputVerifier`] checks against the
-//! declared hash. Completing a bundle requires proof for every payload and returns
-//! a [`VerifiedBundle`]. Rugix Ctrl checks bundle completion before preparing a boot
-//! group and uses the proof to finalize app generations.
+//! A [`PayloadVerifier`] decrypts and decompresses blocks as needed, then checks each
+//! block against its declared hash before returning a [`VerifiedBlock`].
+//! [`PayloadVerifier::finish`] checks the decoded payload hash and returns a
+//! [`VerifiedPayload`]. For delta updates this verifies the patch. The installer uses
+//! [`DeltaOutputVerifier`] to check the reconstructed output against the authenticated
+//! header. It calls [`AuthenticBundle::finish`] to check one verified payload per index
+//! entry, in order, before preparing a boot group or marking an app generation complete.
 //!
-//! - [`format`] defines the bundle format and decodes it.
+//! - [`format`] defines the bundle format, encoder, and stream framing.
 //! - [`signatures`] defines signature policies and checks signatures against them.
 //! - [`encryption`] defines the encryption scheme, its keys, and key envelopes.
-//! - [`compression`] decompresses metadata and blocks with bounded output.
+//! - [`compression`] defines the block compression format.
 //! - [`schema`] contains the signature settings generated from the Sidex schemas.
 //!
 //! # Trust Boundary
 //!
-//! Code outside this crate reaches bundle content only through the values it creates.
-//! The values that widen what a device trusts come from constructors that the
-//! workspace's `clippy.toml` bans everywhere except in audited places, which are
-//! reviewed together with this crate:
+//! Workspace Clippy lints deny calls to constructors that widen device trust. The
+//! production callers document why each exception is allowed:
 //!
 //! - [`TrustConfig::from_device_configuration`] in Rugix Ctrl's `src/trust.rs`, which
 //!   loads the trust configuration from `/etc/rugix/ctrl.toml`.
@@ -45,9 +43,6 @@
 //!   [`Overrides::skip_verification`] in Rugix Ctrl's
 //!   `src/operations/install/overrides.rs`, which converts the verification options of
 //!   root or of an admitted daemon request.
-//!
-//! The workspace lints make the ban an error, and `scripts/check_trusted_calls.py`
-//! checks that no other code silences it.
 
 use byte_calc::NumBytes;
 use reportify::Report;
@@ -70,13 +65,10 @@ pub use self::bundle::OpenedBundle;
 pub use self::bundle::ParsedBundle;
 pub use self::payload::Authentic;
 pub use self::payload::DeltaOutputVerifier;
-pub use self::payload::Finished;
 pub use self::payload::Inspected;
 pub use self::payload::PayloadVerifier;
 pub use self::payload::Trust;
 pub use self::payload::VerifiedBlock;
-pub use self::payload::VerifiedBundle;
-pub use self::payload::VerifiedPatch;
 pub use self::payload::VerifiedPayload;
 pub use self::trust::Overrides;
 pub use self::trust::TrustConfig;

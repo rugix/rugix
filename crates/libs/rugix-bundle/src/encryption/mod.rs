@@ -86,9 +86,7 @@ mod tests {
     use crate::builder::Encryption;
     use crate::builder::pack_with;
     use crate::bundle_hash;
-    use crate::format::BundleHeader;
     use crate::format::KeyEnvelope;
-    use crate::format::decode::decode_slice;
     use crate::reader::BundleReader;
     use crate::reader::BundleSource;
     use crate::reader::InspectionReader;
@@ -215,7 +213,7 @@ mod tests {
             BundleReader::start(BundleSource::from_seekable(File::open(&bundle).unwrap()).unwrap())
                 .unwrap()
                 .inspect();
-        assert!(decode_slice::<BundleHeader>(reader.bundle().header_raw()).is_err());
+        assert!(reader.bundle().header().is_err());
     }
 
     /// Verifies that a different content key does not unseal a bundle and that modified

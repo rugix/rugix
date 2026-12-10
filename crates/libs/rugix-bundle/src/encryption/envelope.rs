@@ -16,9 +16,7 @@ pub use rugix_bundle_core::encryption::envelope::*;
 use crate::BundleError;
 use crate::BundleResult;
 use crate::format::Bytes;
-use crate::format::KeyEnvelope;
 use crate::format::KeyEnvelopes;
-use crate::format::StoredBundleHeader;
 use crate::metadata::rewrite_optional_metadata;
 
 /// Read a key envelope file without decoding it.
@@ -44,12 +42,12 @@ pub fn read_key_envelope_file(path: &Path) -> BundleResult<Vec<u8>> {
 /// The envelope must wrap the content key of an encrypted bundle. The bundle hash and
 /// signatures do not change.
 pub fn add_key_envelope(bundle: &Path, envelope: &[u8], out: &Path) -> BundleResult<()> {
-    let commitment = KeyEnvelope::decode(envelope)?.commitment()?;
+    let (commitment, _) = inspect_key_envelope(envelope)?;
     rewrite_optional_metadata(bundle, out, |header, metadata| {
-        let StoredBundleHeader::Sealed(header) = header else {
+        let Some(expected) = header.key_commitment() else {
             bail!("only encrypted bundles take key envelopes");
         };
-        if super::check_encryption(&header.encryption)? != commitment {
+        if expected != commitment {
             bail!("key envelope wraps the content key of a different bundle");
         }
         metadata

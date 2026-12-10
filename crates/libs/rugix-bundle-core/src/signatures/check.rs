@@ -153,13 +153,17 @@ fn find_matching_signature(
     Err(failures)
 }
 
+/// Read the bundle header hash from CMS signed content.
+pub fn signed_header_hash(content: &[u8]) -> BundleResult<si_crypto_hashes::HashDigest> {
+    Ok(decode_slice::<format::SignedMetadata>(content)?.header_hash)
+}
+
 /// Check that one CMS signature verifies against a root and covers the bundle header.
 fn check_signature(header_raw: &[u8], signature: &[u8], roots: &[CmsVerifier]) -> BundleResult<()> {
     let verified = CmsVerifier::verify_with_any_root(signature, roots)
         .whatever("signature does not verify against any trusted root")?;
-    let metadata = decode_slice::<format::SignedMetadata>(&verified.content)
-        .whatever("signed metadata is invalid")?;
-    if metadata.header_hash != metadata.header_hash.algorithm().hash(header_raw) {
+    let hash = signed_header_hash(&verified.content).whatever("signed metadata is invalid")?;
+    if hash != hash.algorithm().hash(header_raw) {
         bail!("signature covers a different bundle header");
     }
     Ok(())

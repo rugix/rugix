@@ -27,7 +27,6 @@ use crate::bundle_hash;
 use crate::format;
 use crate::format::Bytes;
 use crate::format::SignedMetadata;
-use crate::format::decode::decode_slice;
 use crate::metadata::rewrite_optional_metadata;
 
 /// Read the root certificates that `settings` name and create the device's policies.
@@ -84,8 +83,7 @@ pub fn check_matches_bundle(bundle: &Path, signature: &[u8]) -> BundleResult<()>
     let Some(content) = inspection.content else {
         reportify::bail!("CMS signature has no signed content");
     };
-    let metadata = decode_slice::<SignedMetadata>(&content)?;
-    if metadata.header_hash != bundle_hash(bundle)? {
+    if signed_header_hash(&content)? != bundle_hash(bundle)? {
         reportify::bail!("signature does not sign this bundle");
     }
     Ok(())

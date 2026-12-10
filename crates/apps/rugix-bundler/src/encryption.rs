@@ -12,8 +12,8 @@ use rugix_bundle::builder::Encryption;
 use rugix_bundle::encryption::Cipher;
 use rugix_bundle::encryption::ContentKey;
 use rugix_bundle::encryption::PreSharedKey;
-use rugix_bundle::encryption::PreSharedKeyId;
 use rugix_bundle::encryption::envelope::add_key_envelope;
+use rugix_bundle::encryption::envelope::inspect_key_envelope;
 use rugix_bundle::encryption::envelope::read_key_envelope_file;
 use rugix_bundle::encryption::load_content_key;
 use rugix_bundle::encryption::load_pre_shared_key;
@@ -52,13 +52,14 @@ pub(crate) fn run(cmd: &EncryptionCmd) -> BundleResult<()> {
             std::fs::write(out, envelope.encode()).whatever("unable to write key envelope")?;
         }
         EncryptionCmd::InspectEnvelope { envelope } => {
-            let envelope = KeyEnvelope::decode(&read_key_envelope_file(envelope)?)?;
-            println!("Content key commitment: {}", envelope.commitment()?);
+            let (commitment, recipients) =
+                inspect_key_envelope(&read_key_envelope_file(envelope)?)?;
+            println!("Content key commitment: {commitment}");
             println!("Pre-shared key recipients:");
-            for recipient in &envelope.psk_recipients {
-                match PreSharedKeyId::from_slice(&recipient.key_id.raw) {
-                    Ok(id) => println!("  {id}"),
-                    Err(_) => println!("  invalid identifier"),
+            for recipient in recipients {
+                match recipient {
+                    Some(id) => println!("  {id}"),
+                    None => println!("  invalid identifier"),
                 }
             }
         }

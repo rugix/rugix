@@ -52,7 +52,11 @@ const XZ_DECODER_MEMORY_LIMIT: u64 = 80 * 1024 * 1024;
 ///
 /// Fails if `data` is not a single complete stream of the given format, if the decoded
 /// content exceeds `limit` bytes, or if decoding needs more memory than Rugix permits.
-pub fn decompress(format: CompressionFormat, data: &[u8], limit: usize) -> io::Result<Vec<u8>> {
+pub(crate) fn decompress(
+    format: CompressionFormat,
+    data: &[u8],
+    limit: usize,
+) -> io::Result<Vec<u8>> {
     match format {
         CompressionFormat::Xz => {
             let stream = xz2::stream::Stream::new_stream_decoder(XZ_DECODER_MEMORY_LIMIT, 0)

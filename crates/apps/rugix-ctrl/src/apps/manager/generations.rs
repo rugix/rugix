@@ -7,9 +7,6 @@ use std::path::PathBuf;
 
 use reportify::ResultExt;
 use rugix_bundle::manifest::app_exports::ManifestExport;
-use rugix_bundle_core::Authentic;
-use rugix_bundle_core::VerifiedBundle;
-use rugix_bundle_core::VerifiedPayload;
 use tracing::error;
 use tracing::warn;
 
@@ -114,10 +111,7 @@ impl AppManager {
     }
 
     /// Synchronize a generation tree and only then create its durable completion marker.
-    ///
-    /// Requiring the [`VerifiedBundle`] keeps a generation from being marked complete
-    /// unless every payload of the bundle installed into it was verified.
-    pub fn finalize_generation(gen_dir: &Path, _bundle: &VerifiedBundle) -> AppsResult<()> {
+    pub fn finalize_generation(gen_dir: &Path) -> AppsResult<()> {
         finalize_generation_with(
             || {
                 rugix_fs::durable::sync_tree(gen_dir)
@@ -163,31 +157,8 @@ impl AppManager {
         }
     }
 
-    /// Save the state of the verified payloads installed into a generation, by path.
-    ///
-    /// Later delta payloads apply to the recorded files, so only verified payloads are
-    /// recorded.
+    /// Save verified file hashes and sizes for use as future delta sources.
     pub fn save_payload_states(
-        gen_dir: &Path,
-        payloads: &HashMap<String, &VerifiedPayload<Authentic>>,
-    ) -> AppsResult<()> {
-        let states = payloads
-            .iter()
-            .map(|(path, payload)| (path.clone(), PayloadState::recorded(payload)))
-            .collect();
-        Self::write_payload_states(gen_dir, &states)
-    }
-
-    /// Save payload states of a test without installing a bundle.
-    #[cfg(test)]
-    pub fn save_payload_states_for_tests(
-        gen_dir: &Path,
-        states: &HashMap<String, PayloadState>,
-    ) -> AppsResult<()> {
-        Self::write_payload_states(gen_dir, states)
-    }
-
-    fn write_payload_states(
         gen_dir: &Path,
         states: &HashMap<String, PayloadState>,
     ) -> AppsResult<()> {

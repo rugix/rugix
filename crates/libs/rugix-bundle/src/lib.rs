@@ -31,10 +31,10 @@ use std::io::BufWriter;
 use std::io::Write;
 use std::path::Path;
 
-use format::StoredBundleHeader;
 use reader::expect_start;
 use reader::read_into_vec;
 use reportify::ResultExt;
+use rugix_bundle_core::ParsedBundle;
 use rugix_fs::durable::atomic_file;
 use si_crypto_hashes::HashDigest;
 
@@ -84,8 +84,8 @@ pub fn bundle_hash(bundle: &Path) -> BundleResult<HashDigest> {
         start,
         BUNDLE_HEADER_SIZE_LIMIT,
     )?;
-    let hash_algorithm = StoredBundleHeader::decode(&header_bytes)?.hash_algorithm();
-    Ok(hash_algorithm.hash(&header_bytes))
+    let bundle = ParsedBundle::parse(header_bytes, None, None)?.inspect();
+    Ok(bundle.header_hash(bundle.hash_algorithm()))
 }
 
 /// Write a bundle to `dst`, replacing it atomically and durably once `write` succeeds.

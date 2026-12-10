@@ -122,12 +122,11 @@ hash.
 
 ### Trust Boundary
 
-Only audited places create the values that widen what a device trusts, see the
-crate documentation of the core crates.
-
-- Unit tests: `scripts/tests/test_check_trusted_calls.py` tests the check in
-  `scripts/check_trusted_calls.py` that enforces this, and compile-fail doc
-  tests in the core crates check that their proofs cannot be created by hand.
+Clippy checks calls that widen device trust. Audited call sites document their
+exceptions with Clippy expectations. The
+[compile-fail tests](../crates/libs/rugix-bundle-core/src/compile_fail.rs) check
+decoder privacy, verification value construction, and rejection of inspected
+blocks where authentic blocks are required.
 
 ## Project Layout
 

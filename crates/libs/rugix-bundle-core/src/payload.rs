@@ -1,37 +1,12 @@
-//! Verification of payload blocks against the authenticated bundle header.
+//! Verification of payload blocks and delta output.
 //!
-//! A [`PayloadVerifier`] is created for one payload from its encoded header, which must
-//! have the hash that the bundle header declares for it. The caller fetches the
-//! payload's blocks in order and pushes them into the verifier:
-//!
-//! - [`PayloadVerifier::push_stored`] takes a block as stored in the bundle. The verifier
-//!   decrypts it if the bundle is encrypted, decompresses it with its output bounded by
-//!   the largest block of the payload's chunker, and checks its hash.
-//! - [`PayloadVerifier::push_decoded`] takes decoded bytes from elsewhere, such as a
-//!   local copy of the block or a block that was written before, and checks their hash.
-//!
-//! Each accepted block is returned as a [`VerifiedBlock`], the only value that payload
-//! targets accept. A rejected block leaves the verifier unchanged, so that the caller can
-//! push the block again from another source. [`PayloadVerifier::finish`] checks that all
-//! blocks were pushed and that the complete payload has the hash declared for it.
-//!
-//! The blocks of a delta payload encode a patch. Finishing them yields a
-//! [`VerifiedPatch`], which only a [`DeltaOutputVerifier`] accepts: the caller applies
-//! the patch, feeds the output to the output verifier, and obtains the
-//! [`VerifiedPayload`] once the output has the hash that the bundle header declares for
-//! it.
-//!
-//! A [`VerifiedBundle`] proves that every payload of one opened bundle was verified.
-//!
-//! The trust marker `T` is [`Authentic`] for payloads of an
-//! [`AuthenticBundle`](crate::AuthenticBundle) and [`Inspected`] for payloads of an
-//! [`InspectedBundle`](crate::InspectedBundle), so that blocks of inspected bundles
-//! cannot be passed where authentic ones are required.
+//! A [`PayloadVerifier`] checks each block before returning a [`VerifiedBlock`].
+//! Finishing checks that every block was verified and that the decoded payload
+//! matches its declared hash. For a delta payload, this verifies the patch.
+//! Installers also check the reconstructed content with [`DeltaOutputVerifier`].
 
 use std::marker::PhantomData;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
 
 use byte_calc::ByteLen;
 use byte_calc::NumBytes;
@@ -71,25 +46,10 @@ mod sealed {
     impl Sealed for super::Inspected {}
 }
 
-/// Identity of one opened bundle, so that proofs of one bundle are not taken for proofs
-/// of another.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct BundleId(u64);
-
-impl BundleId {
-    /// Identity of a newly opened bundle.
-    pub(crate) fn next() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        Self(NEXT.fetch_add(1, Ordering::Relaxed))
-    }
-}
-
 /// Verifier of the blocks of one payload.
 pub struct PayloadVerifier<T> {
     trust: PhantomData<T>,
-    bundle: BundleId,
     index: usize,
-    is_delta: bool,
     keys: Option<Arc<BundleKeys>>,
     encoding: BlockEncoding,
     block_hashes: Vec<u8>,
@@ -107,9 +67,7 @@ pub struct PayloadVerifier<T> {
 impl<T: Trust> PayloadVerifier<T> {
     /// Create the verifier of payload `index` with its verified block encoding.
     pub(crate) fn new(
-        bundle: BundleId,
         index: usize,
-        is_delta: bool,
         keys: Option<Arc<BundleKeys>>,
         encoding: BlockEncoding,
         payload_hash_algorithm: HashAlgorithm,
@@ -140,9 +98,7 @@ impl<T: Trust> PayloadVerifier<T> {
         }
         Ok(Self {
             trust: PhantomData,
-            bundle,
             index,
-            is_delta,
             keys,
             block_size_limit: block_size_limit(&encoding.chunker),
             decoded_size_limit: encoding.chunker.max_block_size(),
@@ -231,6 +187,23 @@ impl<T: Trust> PayloadVerifier<T> {
         self.accept(data, compressed)
     }
 
+    /// Verify the next locally stored block with its local compression format.
+    ///
+    /// On failure, the verifier expects the same block again.
+    pub fn push_local(
+        &mut self,
+        compression: Option<CompressionFormat>,
+        bytes: Vec<u8>,
+    ) -> BundleResult<VerifiedBlock<'_, T>> {
+        check_size(bytes.byte_len(), self.block_size_limit)?;
+        let data = match compression {
+            Some(format) => decompress(format, &bytes, self.decoded_size_limit.get() as usize)
+                .whatever("unable to decompress stored block")?,
+            None => bytes,
+        };
+        self.push_decoded(data)
+    }
+
     /// Check decoded bytes of the next block that come from outside the bundle, for
     /// example from a local copy of the block.
     ///
@@ -240,9 +213,7 @@ impl<T: Trust> PayloadVerifier<T> {
     }
 
     /// Check that every block was pushed and that the payload has its declared hash.
-    ///
-    /// The result is a [`VerifiedPatch`] for a delta payload.
-    pub fn finish(self) -> BundleResult<Finished<T>> {
+    pub fn finish(self) -> BundleResult<VerifiedPayload<T>> {
         if self.next_block != self.block_count() {
             bail!(
                 "payload {} ended after {} of its {} blocks",
@@ -255,17 +226,11 @@ impl<T: Trust> PayloadVerifier<T> {
         if hash.as_bytes() != self.expected_hash {
             return Err(BundleError::Integrity.report("payload hash mismatch"));
         }
-        let payload = VerifiedPayload {
+        Ok(VerifiedPayload {
             trust: PhantomData,
-            bundle: self.bundle,
             index: self.index,
             hash,
             size: self.size,
-        };
-        Ok(if self.is_delta {
-            Finished::Patch(VerifiedPatch(payload))
-        } else {
-            Finished::Payload(payload)
         })
     }
 
@@ -343,126 +308,45 @@ impl<'block, T> VerifiedBlock<'block, T> {
     }
 }
 
-/// Outcome of [`PayloadVerifier::finish`].
-#[derive(Debug)]
-pub enum Finished<T> {
-    /// The payload's content.
-    Payload(VerifiedPayload<T>),
-    /// The patch of a delta payload, whose output still needs to be verified.
-    Patch(VerifiedPatch<T>),
-}
-
-impl<T> Finished<T> {
-    /// Index of the payload within its bundle.
-    pub fn index(&self) -> usize {
-        self.decoded().index
-    }
-
-    /// Hash of the decoded blocks, the content or the patch.
-    pub fn hash(&self) -> HashDigest {
-        self.decoded().hash
-    }
-
-    /// Size of the decoded blocks, the content or the patch.
-    pub fn size(&self) -> NumBytes {
-        self.decoded().size
-    }
-
-    /// The verified content, failing for a delta payload.
-    pub fn into_payload(self) -> BundleResult<VerifiedPayload<T>> {
-        match self {
-            Finished::Payload(payload) => Ok(payload),
-            Finished::Patch(patch) => bail!("payload {} is a delta payload", patch.0.index),
-        }
-    }
-
-    /// The verified patch, failing for a payload that is not a delta payload.
-    pub fn into_patch(self) -> BundleResult<VerifiedPatch<T>> {
-        match self {
-            Finished::Patch(patch) => Ok(patch),
-            Finished::Payload(payload) => bail!("payload {} is not a delta payload", payload.index),
-        }
-    }
-
-    fn decoded(&self) -> &VerifiedPayload<T> {
-        match self {
-            Finished::Payload(payload) => payload,
-            Finished::Patch(patch) => &patch.0,
-        }
-    }
-}
-
-/// Patch of a delta payload whose blocks were all verified and which has its declared
-/// hash.
-///
-/// Accepted only by [`DeltaOutputVerifier::finish`].
-#[derive(Debug)]
-pub struct VerifiedPatch<T>(VerifiedPayload<T>);
-
-/// Verifier of the output of a delta payload, the content that applying its patch
-/// produces.
-///
-/// Created by [`OpenedBundle::delta_output`](crate::OpenedBundle::delta_output).
-pub struct DeltaOutputVerifier<T> {
-    trust: PhantomData<T>,
-    bundle: BundleId,
-    index: usize,
+/// Incremental hash check for the reconstructed output of a delta payload.
+pub struct DeltaOutputVerifier {
     hasher: Hasher,
     expected_hash: HashDigest,
     size: NumBytes,
 }
 
-impl<T> DeltaOutputVerifier<T> {
-    pub(crate) fn new(bundle: BundleId, index: usize, expected_hash: HashDigest) -> Self {
+impl DeltaOutputVerifier {
+    pub(crate) fn new(expected_hash: HashDigest) -> Self {
         Self {
-            trust: PhantomData,
-            bundle,
-            index,
             hasher: expected_hash.algorithm().hasher(),
             expected_hash,
             size: NumBytes::ZERO,
         }
     }
 
-    /// Feed the next bytes of the output.
+    /// Feed the next bytes of the reconstructed output.
     pub fn update(&mut self, bytes: &[u8]) {
         self.hasher.update(bytes);
         self.size += bytes.byte_len();
     }
 
-    /// Check that the output has its declared hash and that `patch` is the verified patch
-    /// of the same payload.
-    pub fn finish(self, patch: VerifiedPatch<T>) -> BundleResult<VerifiedPayload<T>> {
-        if patch.0.bundle != self.bundle || patch.0.index != self.index {
-            bail!("patch belongs to another payload");
-        }
+    /// Check the output hash and return the verified hash and size.
+    pub fn finish(self) -> BundleResult<(HashDigest, NumBytes)> {
         let hash = self.hasher.finalize();
         if hash != self.expected_hash {
             return Err(BundleError::Integrity.report("delta output hash mismatch"));
         }
-        Ok(VerifiedPayload {
-            trust: PhantomData,
-            bundle: self.bundle,
-            index: self.index,
-            hash,
-            size: self.size,
-        })
+        Ok((hash, self.size))
     }
 }
 
-/// Payload whose content was verified: its blocks have their declared hashes and its
-/// content has its declared hash.
+/// Payload whose decoded bytes match the hash in the bundle index.
 ///
-/// For a delta payload, the blocks are those of the patch, which was verified like any
-/// other payload, and the content is the output of applying the patch, which has the
-/// hash declared for it. The output itself has no per-block hashes.
-///
-/// Created only by [`PayloadVerifier::finish`] and, for delta payloads, by
-/// [`DeltaOutputVerifier::finish`].
+/// For delta payloads this describes the patch. Created only by
+/// [`PayloadVerifier::finish`].
 #[derive(Debug)]
 pub struct VerifiedPayload<T> {
     trust: PhantomData<T>,
-    bundle: BundleId,
     index: usize,
     hash: HashDigest,
     size: NumBytes,
@@ -482,39 +366,5 @@ impl<T> VerifiedPayload<T> {
     /// Size of the decoded payload.
     pub fn size(&self) -> NumBytes {
         self.size
-    }
-}
-
-/// Bundle whose payloads were all verified.
-///
-/// Created only by [`AuthenticBundle::finish`](crate::AuthenticBundle::finish).
-#[derive(Debug)]
-pub struct VerifiedBundle {
-    hash: HashDigest,
-}
-
-impl VerifiedBundle {
-    /// Check that `payloads` are the verified payloads of the bundle `bundle`, which has
-    /// `count` payloads, each exactly once and in order.
-    pub(crate) fn new(
-        bundle: BundleId,
-        hash: HashDigest,
-        count: usize,
-        payloads: &[VerifiedPayload<Authentic>],
-    ) -> BundleResult<Self> {
-        if payloads.len() != count {
-            bail!("{} of the {count} payloads were verified", payloads.len());
-        }
-        for (index, payload) in payloads.iter().enumerate() {
-            if payload.bundle != bundle || payload.index != index {
-                bail!("verified payload {index} belongs to another payload");
-            }
-        }
-        Ok(Self { hash })
-    }
-
-    /// Hash of the bundle header.
-    pub fn hash(&self) -> HashDigest {
-        self.hash
     }
 }

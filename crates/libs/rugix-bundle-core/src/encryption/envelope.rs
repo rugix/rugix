@@ -102,7 +102,7 @@ impl KeyEnvelope {
     }
 
     /// Decode an envelope, as stored in a key envelope file.
-    pub fn decode(bytes: &[u8]) -> BundleResult<Self> {
+    pub(crate) fn decode(bytes: &[u8]) -> BundleResult<Self> {
         if bytes.len() as u64 > KEY_ENVELOPE_SIZE_LIMIT.get() {
             return Err(BundleError::Limit.report(format!(
                 "key envelope exceeds the {KEY_ENVELOPE_SIZE_LIMIT} limit"
@@ -137,6 +137,19 @@ impl KeyEnvelope {
     pub fn commitment(&self) -> BundleResult<KeyCommitment> {
         KeyCommitment::from_slice(&self.key_commitment.raw)
     }
+}
+
+/// Inspect the commitment and recipient identifiers of a standalone key envelope file.
+pub fn inspect_key_envelope(
+    bytes: &[u8],
+) -> BundleResult<(KeyCommitment, Vec<Option<PreSharedKeyId>>)> {
+    let envelope = KeyEnvelope::decode(bytes)?;
+    let recipients = envelope
+        .psk_recipients
+        .iter()
+        .map(|recipient| PreSharedKeyId::from_slice(&recipient.key_id.raw).ok())
+        .collect();
+    Ok((envelope.commitment()?, recipients))
 }
 
 /// Unwrap the content key with `commitment` from `envelopes` with one of `psks`.

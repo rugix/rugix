@@ -25,8 +25,6 @@ use crate::block_encoding::block_index::BlockIndex;
 use crate::block_encoding::block_index::BlockIndexConfig;
 use crate::block_encoding::block_index::RawBlockIndex;
 use crate::block_encoding::block_table::BlockTable;
-use crate::compression;
-use crate::compression::CompressionFormat;
 use crate::format::stlv::Read as StlvRead;
 
 use super::BundleProgress;
@@ -104,7 +102,7 @@ impl<'source> BlockFetcher<'source> {
             } => {
                 let local_accepted = match local {
                     Some(local) => match read_local(local, self.plan.block_size_limit)
-                        .and_then(|data| verifier.push_decoded(data).map(|_| ()))
+                        .and_then(|data| verifier.push_local(local.compression, data).map(|_| ()))
                     {
                         Ok(()) => true,
                         Err(error) => {
@@ -320,19 +318,7 @@ fn read_local(block: &StoredBlock, limit: NumBytes) -> BundleResult<Vec<u8>> {
         .whatever("unable to seek stored block")?;
     let mut data = vec![0; encoded_block_size(&(0..block.size.get()), limit)?];
     std::io::Read::read_exact(&mut file, &mut data).whatever("unable to read stored block")?;
-    match block.compression {
-        Some(format) => decompress_local(format, &data, limit),
-        None => Ok(data),
-    }
-}
-
-fn decompress_local(
-    format: CompressionFormat,
-    data: &[u8],
-    limit: NumBytes,
-) -> BundleResult<Vec<u8>> {
-    compression::decompress(format, data, limit.get() as usize)
-        .whatever("unable to decompress stored block")
+    Ok(data)
 }
 
 /// Size of an encoded block, checked against the payload's block size `limit` before

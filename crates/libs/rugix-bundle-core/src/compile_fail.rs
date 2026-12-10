@@ -98,36 +98,14 @@
 //!     fn payload(&self, _: usize, _: &[u8]) -> BundleResult<PayloadVerifier<Authentic>> {
 //!         todo!()
 //!     }
-//!     fn delta_output(&self, _: usize) -> BundleResult<DeltaOutputVerifier<Authentic>> {
+//!     fn delta_output(&self, _: usize) -> BundleResult<DeltaOutputVerifier> {
 //!         todo!()
 //!     }
 //! }
 //! ```
 //!
-//! The patch of a delta payload is not accepted where its content is required:
+//! The bundle format decoder is inaccessible to callers:
 //!
-//! ```compile_fail,E0308
-//! use rugix_bundle_core::{Authentic, VerifiedPatch, VerifiedPayload};
-//! fn record(_: VerifiedPayload<Authentic>) {}
-//! fn forge(patch: VerifiedPatch<Authentic>) {
-//!     record(patch);
-//! }
-//! ```
-//!
-//! A verified patch cannot be made from verified content:
-//!
-//! ```compile_fail,E0423
-//! use rugix_bundle_core::{Authentic, VerifiedPatch, VerifiedPayload};
-//! fn forge(payload: VerifiedPayload<Authentic>) -> VerifiedPatch<Authentic> {
-//!     VerifiedPatch(payload)
-//! }
-//! ```
-//!
-//! A verified bundle cannot be built by hand:
-//!
-//! ```compile_fail,E0451
-//! use rugix_bundle_core::VerifiedBundle;
-//! fn forge(hash: si_crypto_hashes::HashDigest) -> VerifiedBundle {
-//!     VerifiedBundle { hash }
-//! }
+//! ```compile_fail,E0603
+//! use rugix_bundle_core::format::decode::decode_slice;
 //! ```

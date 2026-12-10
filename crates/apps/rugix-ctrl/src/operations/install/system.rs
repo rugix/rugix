@@ -21,7 +21,6 @@ use rugix_bundle::reader::StoredBlockProvider;
 use rugix_bundle::xdelta::xdelta_decompress;
 use rugix_bundle_core::Authentic;
 use rugix_bundle_core::AuthenticBundle;
-use rugix_bundle_core::Finished;
 use rugix_bundle_core::VerifiedBlock;
 use rugix_bundle_core::VerifiedPayload;
 use tracing::info;
@@ -49,6 +48,7 @@ use crate::operations::EventSink;
 use crate::paths::DEFERRED_SPARE_REBOOT_FLAG;
 use crate::payload_db;
 use crate::payload_db::BlockProvider;
+use crate::payload_db::PayloadState;
 use crate::state::overlay_dir;
 use crate::system::System;
 use crate::system::boot_groups::BootGroup;
@@ -199,7 +199,7 @@ pub(crate) fn install_payloads(
                 )?;
                 payload
                     .decode_into(target, None, &mut progress)
-                    .and_then(|decoded| decoded.payload.into_payload())
+                    .map(|decoded| decoded.payload)
                     .whatever("unable to decode payload")?
             }
         };
@@ -274,17 +274,30 @@ fn install_slot_payload<F: FnMut(&BundleProgress)>(
         None
     };
     let delta_encoding = payload.entry().delta_encoding.clone();
-    let (verified, _) = finalize_payload_and_record(
+    finalize_payload_and_record(
         || match &delta_encoding {
             Some(delta_encoding) => {
-                decode_delta_payload(system, slot, delta_encoding, payload, provider, progress)
-                    .map(|verified| (verified, None))
+                let (patch, state) = decode_delta_payload(
+                    system,
+                    slot,
+                    delta_encoding,
+                    payload,
+                    provider,
+                    progress,
+                )?;
+                Ok((patch, state, None))
             }
-            None => decode_full_payload(slot, payload, provider, progress),
+            None => {
+                let (verified, index) = decode_full_payload(slot, payload, provider, progress)?;
+                let state = PayloadState::recorded(verified.hash(), verified.size());
+                Ok((verified, state, Some(index)))
+            }
         },
-        |(verified, block_index)| record_slot_state(slot, verified, block_index.as_ref()),
-    )?;
-    Ok(verified)
+        |(verified, state, index)| {
+            record_slot_state(slot, state, index.as_ref())?;
+            Ok(verified)
+        },
+    )
 }
 
 /// Decode a payload containing the full content of a slot into the slot.
@@ -293,7 +306,7 @@ fn decode_full_payload<F: FnMut(&BundleProgress)>(
     payload: PayloadReader<'_, AuthenticBundle>,
     provider: Option<&dyn StoredBlockProvider>,
     progress: &mut F,
-) -> CtrlResult<(VerifiedPayload<Authentic>, Option<BlockIndex>)> {
+) -> CtrlResult<(VerifiedPayload<Authentic>, BlockIndex)> {
     let decoded = match slot.kind() {
         SlotKind::Block(_) | SlotKind::File { .. } => {
             payload.decode_into(open_slot_target(slot)?, provider, progress)
@@ -305,11 +318,7 @@ fn decode_full_payload<F: FnMut(&BundleProgress)>(
         }
     };
     let decoded = decoded.whatever("unable to decode payload")?;
-    let verified = decoded
-        .payload
-        .into_payload()
-        .whatever("unable to decode payload")?;
-    Ok((verified, Some(decoded.block_index)))
+    Ok((decoded.payload, decoded.block_index))
 }
 
 /// Decode a delta payload against the slot whose content it was computed from.
@@ -320,7 +329,7 @@ fn decode_delta_payload<F: FnMut(&BundleProgress)>(
     payload: PayloadReader<'_, AuthenticBundle>,
     provider: Option<&dyn StoredBlockProvider>,
     progress: &mut F,
-) -> CtrlResult<VerifiedPayload<Authentic>> {
+) -> CtrlResult<(VerifiedPayload<Authentic>, PayloadState)> {
     if delta_encoding.inputs.len() != 1 {
         bail!("unsupported number of delta encoding inputs");
     }
@@ -360,7 +369,7 @@ fn decode_delta_payload<F: FnMut(&BundleProgress)>(
         (decode_result, handle.join())
     });
     let patch = decode_result
-        .and_then(|decoded| decoded.payload.into_patch())
+        .map(|decoded| decoded.payload)
         .whatever("unable to decode payload")?;
     let xdelta_result =
         xdelta_result.map_err(|_| whatever!("delta payload worker terminated unexpectedly"))?;
@@ -370,9 +379,10 @@ fn decode_delta_payload<F: FnMut(&BundleProgress)>(
         .flush()
         .and_then(|()| target.sync_all())
         .whatever("unable to synchronize delta payload target")?;
-    output
-        .finish(patch)
-        .whatever("decoded slot data does not match hash")
+    let (hash, size) = output
+        .finish()
+        .whatever("decoded slot data does not match hash")?;
+    Ok((patch, PayloadState::recorded(hash, size)))
 }
 
 /// Find a slot whose recorded content matches one of the hashes of a delta input.
@@ -429,7 +439,7 @@ fn open_slot_target(slot: &Slot) -> CtrlResult<fs::File> {
 /// recorded for later delta updates.
 fn record_slot_state(
     slot: &Slot,
-    payload: &VerifiedPayload<Authentic>,
+    state: PayloadState,
     block_index: Option<&BlockIndex>,
 ) -> CtrlResult<()> {
     // A file slot created by the install exists durably only once its directory is synced.
@@ -447,7 +457,7 @@ fn record_slot_state(
     {
         payload_db::store_index(slot.name(), block_index)?;
     }
-    payload_db::save_slot_state(slot.name(), payload, slot.is_immutable())
+    payload_db::save_slot_state(slot.name(), state, slot.is_immutable())
         .whatever("unable to save slot state")
 }
 
@@ -687,13 +697,11 @@ fn prepare_system_update<T>(
     Ok(preflight)
 }
 
-fn finalize_payload_and_record<T>(
+fn finalize_payload_and_record<T, U>(
     finalize: impl FnOnce() -> CtrlResult<T>,
-    record: impl FnOnce(&T) -> CtrlResult<()>,
-) -> CtrlResult<T> {
-    let finalized = finalize()?;
-    record(&finalized)?;
-    Ok(finalized)
+    record: impl FnOnce(T) -> CtrlResult<U>,
+) -> CtrlResult<U> {
+    record(finalize()?)
 }
 
 #[derive(Debug)]
@@ -753,12 +761,7 @@ impl PayloadTarget<Authentic> for CustomTarget {
             .whatever("unable to write payload to custom handler")
     }
 
-    fn finalize(mut self, payload: &Finished<Authentic>) -> rugix_bundle::BundleResult<()> {
-        // The handler sees the end of its input only for verified content, never for the
-        // patch of a delta payload. Failing here kills the handler when it is dropped.
-        let Finished::Payload(_) = payload else {
-            bail!("update handlers do not receive delta payloads");
-        };
+    fn finalize(mut self, _payload: &VerifiedPayload<Authentic>) -> rugix_bundle::BundleResult<()> {
         info!("waiting on custom update handler to finalize");
         let stdin = self
             .child

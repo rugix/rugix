@@ -53,11 +53,10 @@
 //!         println!("consumed {}", progress.bytes_read);
 //!     })?;
 //!     println!("installed {}", decoded.payload.size());
-//!     payloads.push(decoded.payload.into_payload()?);
+//!     payloads.push(decoded.payload);
 //! }
-//! // Proof that every payload of the bundle was verified.
-//! let verified = bundle.bundle().finish(&payloads)?;
-//! # let _ = verified;
+//! // Check that every payload of the bundle was verified.
+//! bundle.bundle().finish(&payloads)?;
 //! # Ok(())
 //! # }
 //! ```
@@ -157,7 +156,6 @@ use reportify::bail;
 use reportify::whatever;
 use rugix_bundle_core::AuthenticBundle;
 use rugix_bundle_core::DeltaOutputVerifier;
-use rugix_bundle_core::Finished;
 use rugix_bundle_core::InspectedBundle;
 use rugix_bundle_core::OpenedBundle;
 use rugix_bundle_core::Overrides;
@@ -166,6 +164,7 @@ use rugix_bundle_core::PayloadVerifier;
 use rugix_bundle_core::TrustConfig;
 #[doc(inline)]
 pub use rugix_bundle_core::VerifiedBlock;
+use rugix_bundle_core::VerifiedPayload;
 
 use crate::BUNDLE_HEADER_SIZE_LIMIT;
 use crate::BundleError;
@@ -264,9 +263,9 @@ impl BundleReader {
         self.cursor.progress()
     }
 
-    /// Unauthenticated metadata, for example whether the bundle is encrypted.
-    pub fn parsed(&self) -> &ParsedBundle {
-        &self.parsed
+    /// Inspect metadata while keeping the reader available for authentication.
+    pub fn inspect_metadata(&self) -> InspectedBundle {
+        self.parsed.clone().inspect()
     }
 
     /// Authenticate the bundle with the device's trust configuration and decrypt it.
@@ -469,7 +468,7 @@ impl<B: OpenedBundle> PayloadReader<'_, B> {
     }
 
     /// Verifier of the output of this delta payload, the content its patch produces.
-    pub fn delta_output(&self) -> BundleResult<DeltaOutputVerifier<B::Trust>> {
+    pub fn delta_output(&self) -> BundleResult<DeltaOutputVerifier> {
         self.reader.bundle.delta_output(self.idx)
     }
 
@@ -534,7 +533,7 @@ impl<B: OpenedBundle> PayloadReader<'_, B> {
 /// Fully consumed and finalized payload.
 pub struct DecodedPayload<T> {
     /// The verified content, or the verified patch of a delta payload.
-    pub payload: Finished<T>,
+    pub payload: VerifiedPayload<T>,
     /// Block index of the decoded blocks, derived from the verified block hashes.
     pub block_index: crate::block_encoding::block_index::BlockIndex,
 }
@@ -572,7 +571,7 @@ pub trait PayloadTarget<T>: Sized {
 
     /// Complete output once `payload` is verified. Files flush and synchronize here.
     #[expect(unused_variables)]
-    fn finalize(self, payload: &Finished<T>) -> BundleResult<()> {
+    fn finalize(self, payload: &VerifiedPayload<T>) -> BundleResult<()> {
         Ok(())
     }
 }
@@ -604,7 +603,7 @@ impl<T> PayloadTarget<T> for File {
         Ok(())
     }
 
-    fn finalize(mut self, _payload: &Finished<T>) -> BundleResult<()> {
+    fn finalize(mut self, _payload: &VerifiedPayload<T>) -> BundleResult<()> {
         self.flush().whatever("unable to flush payload target")?;
         self.sync_all()
             .whatever("unable to synchronize payload target")

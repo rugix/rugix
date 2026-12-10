@@ -35,6 +35,7 @@ pub use self::check::SignatureFailure;
 pub use self::check::UnmatchedSigner;
 pub(crate) use self::check::check_signatures;
 pub use self::check::exceeds_size_limit;
+pub use self::check::signed_header_hash;
 pub use self::check::validate_signatures;
 
 /// Signatures that a bundle must carry to satisfy a policy.
