@@ -23,7 +23,6 @@ use rugix_bundle_core::Authentic;
 use rugix_bundle_core::AuthenticBundle;
 use rugix_bundle_core::Finished;
 use rugix_bundle_core::VerifiedBlock;
-use rugix_bundle_core::VerifiedBundle;
 use rugix_bundle_core::VerifiedPayload;
 use tracing::info;
 use tracing::trace;
@@ -64,7 +63,7 @@ pub(crate) fn install_payloads(
     options: &BundleInstallOptions,
     keep_overlay: bool,
     events: &mut dyn EventSink<BundleInstallEvent>,
-) -> CtrlResult<(SystemRebootMode, VerifiedBundle)> {
+) -> CtrlResult<SystemRebootMode> {
     run_compatibility_check(options, BundleKind::System, events, |events| {
         check_system_update_compatibility(config, &bundle_reader, events)
     })?;
@@ -213,15 +212,15 @@ pub(crate) fn install_payloads(
     drop(progress);
     emit_progress(100.0, latest_bytes_read, latest_bytes_total);
 
-    let verified_bundle = bundle_reader
+    bundle_reader
         .bundle()
         .finish(&verified_payloads)
         .whatever("bundle was not installed completely")?;
-    let reboot_mode = prepare_boot(system, &verified_bundle, is_incremental, boot_group)?;
+    let reboot_mode = prepare_boot(system, is_incremental, boot_group)?;
     update_hooks
         .run_hooks("post-update", hook_vars, &Default::default())
         .whatever("error running `post-update` hooks")?;
-    Ok((reboot_mode, verified_bundle))
+    Ok(reboot_mode)
 }
 
 /// Prepare the boot flow to boot the updated boot group and decide whether to reboot.
@@ -229,7 +228,6 @@ pub(crate) fn install_payloads(
 /// Incremental updates change the running system in place and need no reboot.
 fn prepare_boot(
     system: &System,
-    bundle: &VerifiedBundle,
     is_incremental: bool,
     boot_group: Option<&BootGroup>,
 ) -> CtrlResult<SystemRebootMode> {
@@ -239,7 +237,7 @@ fn prepare_boot(
     let target = boot_group.ok_or_else(|| whatever!("full update requires a target boot group"))?;
     system
         .boot_flow()
-        .post_install(target, bundle)
+        .post_install(target)
         .whatever("error executing post-install step")?;
     Ok(SystemRebootMode::Yes)
 }
@@ -903,7 +901,6 @@ mod tests {
             true,
             &mut IgnoreEvents,
         )
-        .map(|(reboot_mode, _)| reboot_mode)
     }
 
     /// Verifies that an execute payload runs its handler with the verified payload.

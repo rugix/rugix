@@ -15,7 +15,6 @@ use xscript::read_str;
 use super::BootFlow;
 use super::BootFlowCapabilities;
 use super::BootFlowResult;
-use rugix_bundle_core::VerifiedBundle;
 
 use crate::system::boot_groups::BootGroup;
 
@@ -113,7 +112,7 @@ impl BootFlow for CustomBootFlow {
         self.run_on_group("pre_install", group)
     }
 
-    fn post_install(&self, group: &BootGroup, _bundle: &VerifiedBundle) -> BootFlowResult<()> {
+    fn post_install(&self, group: &BootGroup) -> BootFlowResult<()> {
         self.run_on_group("post_install", group)
     }
 
@@ -239,10 +238,7 @@ esac
         system_b.commit().unwrap();
         assert_eq!(system_b.default_boot_group().unwrap(), *b);
         system_b.boot_flow().pre_install(b).unwrap();
-        system_b
-            .boot_flow()
-            .post_install(b, &crate::trust::verified_bundle_for_tests())
-            .unwrap();
+        system_b.boot_flow().post_install(b).unwrap();
         system_b.boot_flow().mark_good(b).unwrap();
         let a = system_b.boot_group("a").unwrap();
         system_b

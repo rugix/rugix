@@ -18,7 +18,6 @@ use rugix_bundle_core::AuthenticBundle;
 use rugix_bundle_core::Finished;
 use rugix_bundle_core::TrustConfig;
 use rugix_bundle_core::VerifiedBlock;
-use rugix_bundle_core::VerifiedBundle;
 use serde::Deserialize;
 use serde::Serialize;
 use si_crypto_hashes::HashDigest;
@@ -191,7 +190,6 @@ enum TargetInstallOutput {
     Apps,
     System {
         target: Box<SystemTarget>,
-        bundle: VerifiedBundle,
         default_reboot: SystemRebootMode,
         /// The update lock, held until the boot selection is complete.
         _update_lock: nix::fcntl::Flock<fs::File>,
@@ -298,7 +296,7 @@ fn install_bundle(
                 if let Some(group) = target.boot_group() {
                     info!("installing update to boot group {:?}", group.name());
                 }
-                let (default_reboot, bundle) = system::install_payloads(
+                let default_reboot = system::install_payloads(
                     &target.system,
                     config,
                     bundle_reader,
@@ -309,7 +307,6 @@ fn install_bundle(
                 )?;
                 Ok(TargetInstallOutput::System {
                     target: Box::new(target),
-                    bundle,
                     default_reboot,
                     _update_lock: update_lock,
                 })
@@ -323,7 +320,6 @@ fn install_bundle(
             ResolvedInstallTarget::System { reboot, .. },
             TargetInstallOutput::System {
                 target,
-                bundle,
                 default_reboot,
                 _update_lock,
             },
@@ -341,18 +337,18 @@ fn install_bundle(
             match reboot.unwrap_or(default_reboot) {
                 SystemRebootMode::Yes => {
                     let boot_group = require_update_target(boot_group, "reboot")?;
-                    try_installed_group(system, boot_group, &bundle)?;
+                    try_installed_group(system, boot_group)?;
                     info!("rebooting");
                     system.reboot()?;
                 }
                 SystemRebootMode::No => {}
                 SystemRebootMode::Set => {
                     let boot_group = require_update_target(boot_group, "boot selection")?;
-                    try_installed_group(system, boot_group, &bundle)?;
+                    try_installed_group(system, boot_group)?;
                 }
                 SystemRebootMode::Deferred => {
                     let target = require_update_target(boot_group, "deferred reboot")?;
-                    set_deferred_reboot_target(target.name(), &bundle)?;
+                    set_deferred_reboot_target(target.name())?;
                 }
             }
             Ok(())
@@ -361,12 +357,8 @@ fn install_bundle(
     }
 }
 
-/// Schedule a trial boot of the boot group that `bundle` was installed to.
-fn try_installed_group(
-    system: &System,
-    boot_group: &BootGroup,
-    _bundle: &VerifiedBundle,
-) -> CtrlResult<()> {
+/// Schedule a trial boot of the updated boot group.
+fn try_installed_group(system: &System, boot_group: &BootGroup) -> CtrlResult<()> {
     info!(
         "instructing boot flow to try booting into {:?}",
         boot_group.name()

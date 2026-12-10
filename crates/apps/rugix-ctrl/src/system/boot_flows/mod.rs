@@ -7,7 +7,6 @@ use custom::CustomBootFlow;
 use reportify::Report;
 use reportify::ResultExt;
 use reportify::bail;
-use rugix_bundle_core::VerifiedBundle;
 
 use super::ConfigPartition;
 use super::boot_groups::BootGroup;
@@ -99,12 +98,9 @@ pub trait BootFlow: Debug + Send + Sync {
         Ok(())
     }
 
-    /// Called after installing `bundle` to the given boot group.
-    ///
-    /// Requiring the [`VerifiedBundle`] keeps the boot configuration of a group from
-    /// being prepared for content that was not completely verified.
+    /// Prepare the boot group after the installer verifies the complete bundle.
     #[allow(unused_variables)]
-    fn post_install(&self, group: &BootGroup, bundle: &VerifiedBundle) -> BootFlowResult<()> {
+    fn post_install(&self, group: &BootGroup) -> BootFlowResult<()> {
         Ok(())
     }
 

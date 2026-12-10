@@ -22,8 +22,9 @@
 //! payload target accepts. Once every block matches, it returns a [`Finished`] proof: a
 //! [`VerifiedPayload`] if the hash of the payload matches, or, for a delta payload, a
 //! [`VerifiedPatch`], whose output a [`DeltaOutputVerifier`] checks against the
-//! declared hash. Installers record or activate content only with a [`VerifiedBundle`],
-//! which needs a proof for every payload of the bundle.
+//! declared hash. Completing a bundle requires proof for every payload and returns
+//! a [`VerifiedBundle`]. Rugix Ctrl checks bundle completion before preparing a boot
+//! group and uses the proof to finalize app generations.
 //!
 //! - [`format`] defines the bundle format and decodes it.
 //! - [`signatures`] defines signature policies and checks signatures against them.

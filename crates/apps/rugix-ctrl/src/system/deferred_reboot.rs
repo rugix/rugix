@@ -4,7 +4,6 @@ use std::fs;
 use std::path::Path;
 
 use reportify::ResultExt;
-use rugix_bundle_core::VerifiedBundle;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -19,9 +18,8 @@ struct DeferredRebootTarget {
     boot_group: String,
 }
 
-/// Schedule a trial boot of the boot group that `bundle` was installed to for the next
-/// boot.
-pub fn set_deferred_reboot_target(boot_group: &str, _bundle: &VerifiedBundle) -> CtrlResult<()> {
+/// Record which boot group to try on the next boot.
+pub fn set_deferred_reboot_target(boot_group: &str) -> CtrlResult<()> {
     set_deferred_reboot_target_at(Path::new(DEFERRED_SPARE_REBOOT_FLAG), boot_group)
 }
 

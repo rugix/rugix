@@ -11,7 +11,6 @@ use super::BootFlow;
 use super::BootFlowResult;
 use super::rugix::RugixBootFlow;
 use super::rugix::Side;
-use rugix_bundle_core::VerifiedBundle;
 
 use crate::system::boot_groups::BootGroup;
 
@@ -112,7 +111,7 @@ impl BootFlow for RpiTryboot {
             .whatever("unable to make config partition mountable")?
     }
 
-    fn post_install(&self, group: &BootGroup, _bundle: &VerifiedBundle) -> BootFlowResult<()> {
+    fn post_install(&self, group: &BootGroup) -> BootFlowResult<()> {
         self.inner.patch_rpi_boot(group, self.overwrite_init)
     }
 }

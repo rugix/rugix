@@ -13,7 +13,6 @@ use super::fwenv::load_vars;
 use super::fwenv::set_vars;
 use super::rugix::RugixBootFlow;
 use crate::system::ConfigPartition;
-use rugix_bundle_core::VerifiedBundle;
 
 use crate::system::boot_groups::BootGroup;
 
@@ -69,7 +68,7 @@ impl BootFlow for RpiUboot {
             .whatever("unable to make config partition writable")?
     }
 
-    fn post_install(&self, group: &BootGroup, _bundle: &VerifiedBundle) -> BootFlowResult<()> {
+    fn post_install(&self, group: &BootGroup) -> BootFlowResult<()> {
         self.inner.patch_rpi_boot(group, self.overwrite_init)
     }
 }
