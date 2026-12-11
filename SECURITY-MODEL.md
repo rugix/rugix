@@ -1159,8 +1159,7 @@ input, the modules that may widen trust, compatibility and version checks, the
 privileged daemon, init, boot flows, state management, packaging, dependency
 declarations, advisory exceptions, the release workflow, and this document.
 [`CODEOWNERS`](.github/CODEOWNERS) lists the exact paths and requests the
-review of their owners; the repository's branch rules make the approval
-mandatory.
+review of their owners.
 
 ### Dependencies
 
