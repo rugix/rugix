@@ -528,9 +528,9 @@ Changes to the code that implements the protections in this document need a
 person's review; [`CODEOWNERS`](.github/CODEOWNERS) lists the paths. Lockfiles
 pin the dependencies of every release build, new direct dependencies need a
 code owner's review, and CI checks licenses and advisories with `cargo-deny`
-and `osv-scanner` on every pull request and every night. Every pull request
-also runs the unit tests, the system tests, Clippy with the trust lint, and a
-short run of each fuzz target.
+and `osv-scanner` on every pull request. Each pull request also runs unit tests,
+Clippy with the trust lint, and a short run of each fuzz target. The [system test schedule](tests/README.md#system-tests-in-ci)
+defines when CI runs the QEMU smoke tests and the full suite.
 
 CI builds releases from release tags and publishes them with `SHA256SUMS`,
 CycloneDX SBOMs, and, from Rugix 1.6.0 on, build provenance signed through

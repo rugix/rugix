@@ -59,6 +59,19 @@ least a 50% reduction and checks that the updated system boots. The comparison
 allows filesystem metadata to change between baked images without assuming a
 fixed number of changed blocks.
 
+## System Tests in CI
+
+Ready pull requests run a QEMU smoke suite covering signed installation
+through the daemon, authenticity refusals, and trial boot, rollback, and
+commit. Draft pull requests and changes limited to top-level Markdown or this
+README skip QEMU. The Rust and Python checks still run.
+
+Apply the `full-system-tests` label to run the full suite on a ready pull
+request. The full suite also runs for merge queue candidates, pushes to
+`main`, release tags, and manually dispatched builds. A
+repository that uses the merge queue can require the `Test` check to verify
+the queued revision before merge.
+
 ## Security Properties
 
 The system tests check each security property of Rugix Ctrl end to end: the VM
