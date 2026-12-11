@@ -40,9 +40,10 @@ keys that sign and encrypt the product's bundles; the Rugix project holds none
 of them. An **operator** delivers bundles to devices, for example through a
 fleet management service, an HTTP server, or a USB drive.
 
-On **embedded devices**, Rugix Ctrl is part of the system image and can use all
-of its functions. On **existing Linux systems**, it runs from its Debian package
-and only manages apps; the State Management part does not apply there. Devices
+A product uses the functions of Rugix Ctrl that it needs: system updates
+through redundant boot slots, incremental updates, apps, and state management.
+The protections of a function apply wherever the product uses it, and the
+threats to a function the product does not use are the product's own. Devices
 are often networked, physically accessible, unattended, and in service for ten
 years or longer. Rugix is designed for this: signature algorithms and trusted
 roots can be replaced with an update, and rollback protection keeps fixed
@@ -56,8 +57,9 @@ concrete steps.
 
 - **AS1:** Root on the device is fully trusted. Rugix does not defend against
   an attacker with root privileges.
-- **AS2:** Rugix's configuration comes from the integrator, as part of the
-  system image on embedded devices: `/etc/rugix/ctrl.toml`,
+- **AS2:** Rugix's configuration comes from the integrator and is protected
+  like the rest of the system, typically as part of the system image:
+  `/etc/rugix/ctrl.toml`,
   `/etc/rugix/daemon.toml`, the hooks, the system and state configuration, and
   the scripts of custom boot flows and data partition drivers.
 - **AS3:** The integrator keeps its signing keys and pre-shared keys secret and
