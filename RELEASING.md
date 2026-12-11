@@ -3,8 +3,10 @@
 Pushing a release tag runs the Build workflow. It runs formatting, lint, dependency,
 unit, packaging, and system-test checks and builds Linux binaries, macOS Rugix
 Bundler archives, Debian packages, and Debian source-package metadata. All checks
-and builds must succeed before CI creates a draft GitHub release. CI uploads the
-assets and `SHA256SUMS`, then publishes the release automatically.
+and builds must succeed before CI creates a draft GitHub release. CI writes
+`SHA256SUMS` for the assets and attests their build provenance, which records the
+workflow run and the commit that produced each asset. It then uploads the assets
+and `SHA256SUMS` and publishes the release automatically.
 
 Release tags use `vMAJOR.MINOR.PATCH`. Prereleases add `-alpha.N`, `-beta.N`,
 `-dev.N`, or `-rc.N`, for example `v1.5.0-rc.1`. CI marks these as GitHub
@@ -56,11 +58,30 @@ changes, or a checkout behind `origin/main`. The release version comes from the
 tag; no Cargo package version bump is needed.
 
 Watch the Build workflow until Publish Release succeeds. Check the notes and
-downloaded assets before announcing the release. Binary archive names remain
+downloaded assets before announcing the release, and verify one of them as described
+in [Verify a Release](#verify-a-release). Binary archive names remain
 unchanged, including the stable names used by download URLs. Linux archives
 include SBOMs.
 The Debian source package contains packaging metadata and dependency information;
 it is not a buildable copy of the Rugix sources.
+
+## Verify a Release
+
+The build provenance shows that an asset was built by the Build workflow of
+`rugix/rugix` from a release tag. Sigstore signs it with a certificate for the
+workflow's identity, and GitHub stores it as an attestation of the repository.
+Verify a downloaded asset with the GitHub CLI, for example:
+
+```sh
+gh attestation verify rugix-ctrl-musl_1.6.0_amd64.deb \
+  --repo rugix/rugix \
+  --signer-workflow rugix/rugix/.github/workflows/build.yml \
+  --source-ref refs/tags/v1.6.0
+```
+
+The command fails unless the asset's digest has an attestation signed for that
+workflow and tag. Releases before 1.6.0 have no attestations; check their assets
+against `SHA256SUMS`, which only detects damaged downloads.
 
 ## Recover a Failed Release
 

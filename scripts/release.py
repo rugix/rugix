@@ -1,4 +1,4 @@
-"""Preview, tag, validate, or publish a Rugix release."""
+"""Preview, tag, validate, checksum, or publish a Rugix release."""
 
 import argparse
 import hashlib
@@ -11,6 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = "rugix/rugix"
+CHECKSUMS = Path("build") / "SHA256SUMS"
 TAG = re.compile(
     r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
     r"(?:-(alpha|beta|dev|rc)\.(0|[1-9][0-9]*))?"
@@ -125,17 +126,15 @@ def publish(root: Path, tag: str) -> None:
         print(f"Release {tag} is already published; leaving it unchanged")
         return
     assets = release_assets(root)
+    checksum_file = root / CHECKSUMS
+    if checksum_file.read_text() != checksums(assets):
+        raise ValueError(
+            f"{CHECKSUMS} does not list the release assets; write it with the checksums command"
+        )
     notes = release.notes + "\n\n" + generated_notes(release)
     with tempfile.TemporaryDirectory() as temporary:
         notes_file = Path(temporary) / "notes.md"
         notes_file.write_text(notes)
-        checksum_file = Path(temporary) / "SHA256SUMS"
-        checksums = []
-        for asset in assets:
-            with asset.open("rb") as stream:
-                digest = hashlib.file_digest(stream, "sha256").hexdigest()
-            checksums.append(f"{digest}  {asset.name}\n")
-        checksum_file.write_text("".join(checksums))
         if existing is None:
             args = [
                 "release",
@@ -183,6 +182,21 @@ def publish(root: Path, tag: str) -> None:
         f"--prerelease={str(release.prerelease).lower()}",
         f"--latest={str(not release.prerelease).lower()}",
     )
+
+
+def write_checksums(root: Path, tag: str) -> None:
+    """Write the checksums of the release assets, which CI attests before publishing them."""
+    plan_release(root, tag, tag)
+    (root / CHECKSUMS).write_text(checksums(release_assets(root)))
+
+
+def checksums(assets: list[Path]) -> str:
+    lines = []
+    for asset in assets:
+        with asset.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        lines.append(f"{digest}  {asset.name}\n")
+    return "".join(lines)
 
 
 def release_assets(root: Path) -> list[Path]:
@@ -247,7 +261,9 @@ def gh(*args: str) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["preview", "tag", "validate", "publish"])
+    parser.add_argument(
+        "command", choices=["preview", "tag", "validate", "checksums", "publish"]
+    )
     parser.add_argument("tag")
     args = parser.parse_args()
     try:
@@ -260,6 +276,8 @@ def main() -> None:
         elif args.command == "validate":
             release = plan_release(ROOT, args.tag, args.tag)
             print(f"Validated {release.tag} of {release.commit}")
+        elif args.command == "checksums":
+            write_checksums(ROOT, args.tag)
         else:
             publish(ROOT, args.tag)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
