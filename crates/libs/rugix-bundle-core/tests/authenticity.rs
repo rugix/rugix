@@ -126,6 +126,74 @@ fn key_algorithm_restrictions_apply_to_replacement_roots() {
     assert_eq!(bundle.authentication(), Authentication::ReplacementRoot);
 }
 
+/// Verifies that configured CRLs reject the signatures of revoked signers, with roots,
+/// with policies, and with a replacement root, that a CRL of another CA with the same
+/// name does not, and that a CRL that cannot be loaded or that its configured issuer
+/// did not sign rejects every signature while a trusted hash still authenticates the
+/// header.
+#[test]
+fn crls_reject_signatures_of_revoked_signers() {
+    let authority = Authority::generate();
+    let other = Authority::generate();
+    let header = plain_header_raw();
+    let signatures = signatures_segment(vec![authority.sign(&header)]);
+    let with_issued_crl = |settings: &str, crl: &[u8], issuer: &str| {
+        trust(
+            &format!("{settings}[[revocation]]\ncrl = \"/root.crl\"\nissuer = \"{issuer}\"\n"),
+            &[
+                ("/root.crt", &authority.root_pem),
+                ("/other.crt", &other.root_pem),
+                ("/root.crl", crl),
+            ],
+            Vec::new(),
+        )
+    };
+    let with_crl = |settings: &str, crl: &[u8]| with_issued_crl(settings, crl, "/root.crt");
+    let roots = "roots = [\"/root.crt\"]\n";
+    let policies = "[[policies]]\nsigners = [{ roots = [\"/root.crt\"] }]\n";
+    let no_roots = "roots = []\n";
+    let authenticates = |trust: &TrustConfig, overrides: &Overrides| {
+        parse(&header, Some(&signatures), None)
+            .authenticate(trust, overrides, &[])
+            .is_ok()
+    };
+
+    for (crl, accepted) in [
+        (authority.crl(false), true),
+        (authority.crl(true), false),
+        (b"invalid".to_vec(), false),
+    ] {
+        for settings in [roots, policies] {
+            assert_eq!(
+                authenticates(&with_crl(settings, &crl), &Overrides::none()),
+                accepted,
+                "{settings}"
+            );
+        }
+        assert_eq!(
+            authenticates(
+                &with_crl(no_roots, &crl),
+                &replacing_roots(&authority.root_pem)
+            ),
+            accepted
+        );
+    }
+    assert!(authenticates(
+        &with_crl(roots, b"invalid"),
+        &trusting(HashAlgorithm::Sha256.hash(&header))
+    ));
+
+    let other_crl = other.crl(true);
+    assert!(!authenticates(
+        &with_crl(roots, &other_crl),
+        &Overrides::none()
+    ));
+    assert!(authenticates(
+        &with_issued_crl(roots, &other_crl, "/other.crt"),
+        &Overrides::none()
+    ));
+}
+
 /// Verifies that a replacement root cannot override explicit signature policies, even
 /// together with a trusted hash or a skipped check.
 #[test]

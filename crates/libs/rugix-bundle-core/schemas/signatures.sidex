@@ -3,7 +3,7 @@
 /// Signatures that Rugix Ctrl requires of bundles.
 ///
 /// Configure either `roots` and `algorithms`, which require one signature, or
-/// `policies`.
+/// `policies`. `revocation` applies to both.
 #[json(rename_all = "kebab-case")]
 record SignaturesConfig {
     /// Paths to root certificates.
@@ -21,6 +21,26 @@ record SignaturesConfig {
     /// A bundle is accepted when its signatures satisfy one of these policies.
     #[validate({ 1 <= _.size }, message = "The signature settings require at least one policy.")]
     policies?: [SignaturePolicy],
+    /// Certificate revocation lists (CRLs) with the certificates of the CAs that issued
+    /// them.
+    ///
+    /// A signature counts only through a chain to a root in which no certificate, other
+    /// than the root, is revoked by a CRL of its issuer. A CRL applies regardless of its
+    /// next update time. If a CRL cannot be loaded, no signature counts.
+    revocation?: [RevocationListConfig],
+}
+
+/// Certificate revocation list (CRL) and the certificate of the CA that issued it.
+#[json(rename_all = "kebab-case")]
+record RevocationListConfig {
+    /// Path to the CRL in PEM or DER encoding.
+    crl: string,
+    /// Path to the certificate of the CA that issued the CRL.
+    ///
+    /// The CRL must be signed with the key of this certificate and name its subject as
+    /// its issuer. It then applies to the certificates that this CA issued. The
+    /// certificate only authenticates the CRL and is not trusted as a root.
+    issuer: string,
 }
 
 /// Signatures that a bundle must carry.

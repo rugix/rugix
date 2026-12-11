@@ -177,8 +177,8 @@ pub enum UpdateCommand {
         insecure_allow_downgrade: bool,
         /// Root certificate to use for signature verification.
         ///
-        /// This replaces the configured root certificates. It cannot be used when
-        /// signature policies are configured.
+        /// This replaces the configured root certificates and keeps the configured
+        /// CRLs. It cannot be used when signature policies are configured.
         #[clap(long)]
         root_cert: Option<PathBuf>,
         /// Expected bundle hash.
@@ -390,8 +390,8 @@ pub enum AppsCommand {
         insecure_allow_downgrade: bool,
         /// Root certificate to use for signature verification.
         ///
-        /// This replaces the configured root certificates. It cannot be used when
-        /// signature policies are configured.
+        /// This replaces the configured root certificates and keeps the configured
+        /// CRLs. It cannot be used when signature policies are configured.
         #[clap(long)]
         root_cert: Option<PathBuf>,
         /// Expected bundle hash.

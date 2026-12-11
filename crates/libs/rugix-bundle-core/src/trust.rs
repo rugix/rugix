@@ -81,7 +81,9 @@ impl Overrides {
 
     /// Replace the configured roots with the PEM-encoded `root_cert` (`--root-cert`).
     ///
-    /// Authentication fails if the configuration declares explicit signature policies.
+    /// The configured CRLs still apply, and no signature counts if one of them cannot
+    /// be loaded. Authentication fails if the configuration declares explicit signature
+    /// policies.
     pub fn replace_roots(mut self, root_cert: Vec<u8>) -> Self {
         self.root_cert = Some(root_cert);
         self

@@ -37,7 +37,12 @@ use si_crypto_hashes::HashDigest;
 pub struct Authority {
     pub root_pem: Vec<u8>,
     pub signer: CmsSigner,
+    ca: rcgen::Certificate,
+    ca_key: rcgen::KeyPair,
 }
+
+/// Serial number of every signer certificate.
+const SIGNER_SERIAL: u64 = 2;
 
 impl Authority {
     pub fn generate() -> Self {
@@ -46,10 +51,9 @@ impl Authority {
         ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
         let ca = ca_params.self_signed(&ca_key).unwrap();
         let signer_key = rcgen::KeyPair::generate().unwrap();
-        let signer = rcgen::CertificateParams::new(["Test Signer".to_owned()])
-            .unwrap()
-            .signed_by(&signer_key, &ca, &ca_key)
-            .unwrap();
+        let mut signer_params = rcgen::CertificateParams::new(["Test Signer".to_owned()]).unwrap();
+        signer_params.serial_number = Some(SIGNER_SERIAL.into());
+        let signer = signer_params.signed_by(&signer_key, &ca, &ca_key).unwrap();
         Self {
             root_pem: ca.pem().into_bytes(),
             signer: CmsSigner::new(
@@ -57,7 +61,32 @@ impl Authority {
                 signer_key.serialize_pem().as_bytes(),
             )
             .unwrap(),
+            ca,
+            ca_key,
         }
+    }
+
+    /// PEM-encoded CRL of the root that revokes the signer if `revoke_signer` is set.
+    pub fn crl(&self, revoke_signer: bool) -> Vec<u8> {
+        let revoked = rcgen::RevokedCertParams {
+            serial_number: SIGNER_SERIAL.into(),
+            revocation_time: rcgen::date_time_ymd(2000, 1, 1),
+            reason_code: Some(rcgen::RevocationReason::KeyCompromise),
+            invalidity_date: None,
+        };
+        rcgen::CertificateRevocationListParams {
+            this_update: rcgen::date_time_ymd(2000, 1, 1),
+            next_update: rcgen::date_time_ymd(2100, 1, 1),
+            crl_number: 1u64.into(),
+            issuing_distribution_point: None,
+            revoked_certs: revoke_signer.then_some(revoked).into_iter().collect(),
+            key_identifier_method: rcgen::KeyIdMethod::Sha256,
+        }
+        .signed_by(&self.ca, &self.ca_key)
+        .unwrap()
+        .pem()
+        .unwrap()
+        .into_bytes()
     }
 
     /// CMS signature over the signed metadata of the stored header `header_raw`.
@@ -143,9 +172,9 @@ pub fn parse(header: &[u8], signatures: Option<&[u8]>, envelopes: Option<&[u8]>)
 }
 
 /// Trust configuration with signature settings `settings` in the TOML syntax of
-/// `/etc/rugix/ctrl.toml`, whose root paths name the PEM certificates in `roots`.
-pub fn trust(settings: &str, roots: &[(&str, &[u8])], keys: Vec<PreSharedKey>) -> TrustConfig {
-    trust_at(settings, roots, keys, SystemTime::now())
+/// `/etc/rugix/ctrl.toml`, whose paths name the root certificates and CRLs in `files`.
+pub fn trust(settings: &str, files: &[(&str, &[u8])], keys: Vec<PreSharedKey>) -> TrustConfig {
+    trust_at(settings, files, keys, SystemTime::now())
 }
 
 /// Trust configuration like [`trust`] whose certificates must be valid at `time`.
@@ -155,17 +184,17 @@ pub fn trust(settings: &str, roots: &[(&str, &[u8])], keys: Vec<PreSharedKey>) -
 )]
 pub fn trust_at(
     settings: &str,
-    roots: &[(&str, &[u8])],
+    files: &[(&str, &[u8])],
     keys: Vec<PreSharedKey>,
     time: SystemTime,
 ) -> TrustConfig {
     let settings = toml::from_str::<SignaturesConfig>(settings).unwrap();
-    let roots = roots
+    let files = files
         .iter()
-        .map(|(path, pem)| ((*path).to_owned(), pem.to_vec()))
+        .map(|(path, content)| ((*path).to_owned(), content.to_vec()))
         .collect::<BTreeMap<_, _>>();
     TrustConfig::from_device_configuration(
-        DeviceSignatures::from_settings(Some(&settings), &roots).unwrap(),
+        DeviceSignatures::from_settings(Some(&settings), &files).unwrap(),
         keys,
         time,
     )

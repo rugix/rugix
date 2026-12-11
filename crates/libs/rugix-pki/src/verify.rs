@@ -36,6 +36,7 @@ use der::asn1::UtcTime;
 use rustls_pki_types::CertificateDer;
 use rustls_pki_types::UnixTime;
 use webpki::EndEntityCert;
+use webpki::VerifiedPath;
 use webpki::anchor_from_trusted_cert;
 use x509_cert::Certificate;
 use x509_cert::ext::pkix::BasicConstraints;
@@ -54,12 +55,16 @@ use crate::RsaPssParams;
 use crate::compute_digest;
 use crate::ml_dsa::MlDsaParameterSet;
 use crate::pem;
+use crate::revocation::RevocationList;
+use crate::revocation::check_revocation;
 
 /// A CMS verifier that validates signatures against a trusted root certificate.
 pub struct CmsVerifier {
     root_cert: Certificate,
     /// Key algorithms allowed for all signatures, or `None` to allow every supported one.
     allowed_key_algorithms: Option<Vec<KeyAlgorithm>>,
+    /// Lists of revoked certificates that the chain is checked against.
+    revocation_lists: Vec<RevocationList>,
 }
 
 impl CmsVerifier {
@@ -77,6 +82,7 @@ impl CmsVerifier {
         Ok(Self {
             root_cert,
             allowed_key_algorithms: None,
+            revocation_lists: Vec::new(),
         })
     }
 
@@ -90,13 +96,21 @@ impl CmsVerifier {
         self
     }
 
+    /// Reject chains with a certificate that one of `lists` revokes.
+    ///
+    /// See [`RevocationList`] for which lists apply to a certificate.
+    pub fn with_revocation_lists(mut self, lists: &[RevocationList]) -> Self {
+        self.revocation_lists = lists.to_vec();
+        self
+    }
+
     /// Verify a DER-encoded CMS signature.
     ///
     /// This method:
     ///
     /// 1. Parses the CMS structure
-    /// 2. Extracts and validates the certificate chain
-    /// 3. Verifies the signature
+    /// 2. Verifies the signature with the signer certificate
+    /// 3. Builds a certificate chain to the root without revoked certificates
     /// 4. Returns the encapsulated content if verification succeeds
     ///
     /// The certificates must be valid at `time`, which the caller provides, so that this
@@ -319,13 +333,9 @@ fn verify_signer_certificate(
     verify_cms_signature(content, signer_info, signer_cert)?;
 
     let chain_der = match policy {
-        VerificationPolicy::TrustedRoot(verifier, time) => validate_certificate_chain(
-            &signer_cert_der,
-            embedded_certs,
-            &verifier.root_cert,
-            verifier.allowed_key_algorithms.as_deref(),
-            time,
-        )?,
+        VerificationPolicy::TrustedRoot(verifier, time) => {
+            validate_certificate_chain(&signer_cert_der, embedded_certs, verifier, time)?
+        }
         VerificationPolicy::SignerCertificate(expected) => {
             if signer_cert != expected {
                 return Err(PkiError::SignatureVerification(
@@ -435,18 +445,19 @@ fn signer_certificates<'a>(
     Ok(matching)
 }
 
-/// Build the certificate chain from signer to root.
+/// Build a certificate chain from signer to the root of `verifier` that the verifier's
+/// revocation lists do not revoke.
 ///
-/// With `allowed_key_algorithms`, every certificate signature in the chain must be made
+/// With allowed key algorithms, every certificate signature in the chain must be made
 /// with a key of one of these algorithms.
 fn validate_certificate_chain(
     signer_cert_der: &[u8],
     embedded_certs: &[Certificate],
-    root_cert: &Certificate,
-    allowed_key_algorithms: Option<&[KeyAlgorithm]>,
+    verifier: &CmsVerifier,
     time: UnixTime,
 ) -> PkiResult<Vec<Vec<u8>>> {
-    let root_der = root_cert
+    let root_der = verifier
+        .root_cert
         .to_der()
         .map_err(|e| PkiError::DerParse(e.to_string()))?;
 
@@ -468,12 +479,14 @@ fn validate_certificate_chain(
         const_oid::db::rfc5280::ID_KP_CODE_SIGNING.as_bytes(),
     );
 
-    let verification_algorithms = match allowed_key_algorithms {
+    let verification_algorithms = match verifier.allowed_key_algorithms.as_deref() {
         Some(allowed) => KeyAlgorithm::chain_verification_algorithms(allowed),
         None => webpki::ALL_VERIFICATION_ALGS.to_vec(),
     };
 
     let trust_anchors = [trust_anchor];
+    let reject_revoked =
+        |path: &VerifiedPath<'_>| check_revocation(&verifier.revocation_lists, path);
     let verified_path = end_entity
         .verify_for_usage(
             &verification_algorithms,
@@ -482,7 +495,7 @@ fn validate_certificate_chain(
             time,
             usage,
             None,
-            None,
+            Some(&reject_revoked),
         )
         .map_err(|e| PkiError::ChainValidation(format!("chain validation failed: {e:?}")))?;
 

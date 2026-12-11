@@ -3,7 +3,8 @@
 A header is authentic if its signatures satisfy the configured signature settings,
 if it has the hash given with ``--bundle-hash``, or if root explicitly skips the
 check of an unencrypted bundle. Signer certificates must be valid at the time of
-installation. Refused bundles leave the boot selection unchanged.
+installation and must not be revoked by a configured CRL. Refused bundles leave the
+boot selection unchanged.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from rugix_testkit import BakeryBuilder, Bundler, RugixCtrl, VMHandle
 from rugix_testkit.locks import exclusive_lock
 
 from support import (
+    TEST_ROOT_CONFIG,
     UPDATE_PAGE,
     assert_boot_unchanged,
     bundle_hash,
@@ -25,6 +27,7 @@ from support import (
     spare_partitions,
     trust_test_root,
     web_page,
+    write_ctrl_config,
 )
 
 WRONG_BUNDLE_HASH = "sha512-256:" + "0" * 64
@@ -65,6 +68,17 @@ def foreign_update(
 
 
 @pytest.fixture(scope="module")
+def root_crls(update_keys: Path) -> Path:
+    """Directory with CRLs of the test root: ``empty.crl`` revokes nothing and
+    ``revoked.crl`` revokes ``signer.crt``."""
+    crls = update_keys / "revocation"
+    with exclusive_lock(update_keys / ".lock"):
+        if not (crls / "revoked.crl").exists():
+            _issue_root_crls(crls)
+    return crls
+
+
+@pytest.fixture(scope="module")
 def modified_update(signed_update: Path, rugix_project: Path) -> Path:
     """The signed update bundle with a modified header.
 
@@ -89,12 +103,14 @@ def test_unauthentic_bundles_are_refused(
     signed_update: Path,
     foreign_update: Path,
     modified_update: Path,
+    root_crls: Path,
     bundle_url: Callable[[Path], str],
 ) -> None:
     """Unsigned bundles, bundles signed under an untrusted root, bundles with a
     modified header, and bundles without the given hash are refused before they
     write the spare partitions or change the next boot. The same applies when
-    the caller explicitly supplies an unrelated root."""
+    the caller explicitly supplies an unrelated root, when a configured CRL
+    revokes the signer, and when a configured CRL cannot be read."""
     trust_test_root(vm)
     spare = spare_partitions(vm)
     install = ["rugix-ctrl", "update", "install", "--reboot", "set"]
@@ -117,6 +133,12 @@ def test_unauthentic_bundles_are_refused(
         vm, [*install, "--bundle-hash", WRONG_BUNDLE_HASH, bundle_url(update_bundle)]
     )
     assert "invalid header hash" in stderr
+
+    vm.upload(root_crls / "revoked.crl", "/etc/rugix/root.crl")
+    for crl in ("/etc/rugix/root.crl", "/etc/rugix/missing.crl"):
+        write_ctrl_config(vm, _crl_config(crl))
+        stderr = refused(vm, [*install, bundle_url(signed_update)])
+        assert "bundle verification failed" in stderr, crl
     assert spare_partitions(vm) == spare
     assert_boot_unchanged(vm, rugix)
 
@@ -127,11 +149,14 @@ def test_authentic_bundles_are_installed(
     bundler: Bundler,
     update_bundle: Path,
     signed_update: Path,
+    root_crls: Path,
     bundle_url: Callable[[Path], str],
 ) -> None:
-    """A bundle signed under the configured root, a bundle with the given hash,
-    and, as root, an unsigned bundle with an explicitly skipped check install."""
-    trust_test_root(vm)
+    """A bundle signed under the configured root, also with a configured CRL
+    that does not revoke its signer, a bundle with the given hash, and, as root,
+    an unsigned bundle with an explicitly skipped check install."""
+    vm.upload(root_crls / "empty.crl", "/etc/rugix/root.crl")
+    write_ctrl_config(vm, _crl_config("/etc/rugix/root.crl"))
     rugix.install_and_reboot(bundle_url(signed_update), insecure=False)
     rugix.assert_boot(default="a", active="b")
     assert UPDATE_PAGE in web_page(vm)
@@ -179,6 +204,29 @@ def test_signer_certificates_must_be_valid(
         vm.run(["date", "--set", f"@{int(time.time())}"], hide=True)
     assert spare_partitions(vm) == spare
     assert_boot_unchanged(vm, rugix)
+
+
+def _crl_config(crl: str) -> str:
+    """Rugix Ctrl configuration that verifies bundles with the test root and checks
+    them against *crl*, which the test root issued."""
+    return (
+        f'{TEST_ROOT_CONFIG}[[signatures.revocation]]\ncrl = "{crl}"\n'
+        'issuer = "/etc/rugix/root.crt"\n'
+    )
+
+
+def _issue_root_crls(crls: Path) -> None:
+    crls.mkdir(exist_ok=True)
+    (crls / "ca.cnf").write_text(
+        "[ca]\ndefault_ca = root\n[root]\ndatabase = index.txt\n"
+        "crlnumber = crlnumber\ncertificate = ../root.crt\nprivate_key = ../root.key\n"
+        "default_md = sha256\ndefault_crl_days = 30\n"
+    )
+    (crls / "index.txt").write_text("")
+    (crls / "crlnumber").write_text("01\n")
+    openssl(crls, "ca", "-config", "ca.cnf", "-gencrl", "-out", "empty.crl")
+    openssl(crls, "ca", "-config", "ca.cnf", "-revoke", "../signer.crt")
+    openssl(crls, "ca", "-config", "ca.cnf", "-gencrl", "-out", "revoked.crl")
 
 
 def _issue_foreign_signer(keys: Path) -> None:
