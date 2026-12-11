@@ -96,6 +96,23 @@
   satisfied when each signer is matched by a signature. A bundle is accepted when
   its signatures satisfy one policy. `--root-cert` cannot replace configured policies.
 
+- `signatures.crls` lists certificate revocation lists (CRLs) in PEM or DER encoding.
+  Each CRL must be signed by a configured root or by a CA certificate that
+  `signatures.crl-issuers` lists, for example an intermediate CA, and applies to the
+  certificates that this CA's key issued, so that CAs with the same name are told
+  apart. A signature counts only through a chain to a root in which no certificate,
+  other than the root, is revoked by such a CRL. A CRL applies regardless of its next
+  update time, so that devices that stay offline keep accepting updates. If a
+  configured CRL cannot be loaded or no configured certificate signed it, no
+  signature counts, while `--bundle-hash` still works. Chains to a root given with
+  `--root-cert` are checked against the CRLs as well. `rugix-bundler signatures
+  verify` applies the CRLs of a configuration file and accepts CRLs with `--crl` and
+  their issuers with `--crl-issuer`.
+
+  **Upgrade guidance:** Rugix Ctrl 1.5.1 and earlier ignore `signatures.crls`, also
+  when a device falls back to an image with such a version. They accept otherwise
+  valid signatures that a configured CRL would reject.
+
 - A bundle signature can be up to 64 KiB, so that post-quantum signatures with
   certificate chains fit, for example, ML-DSA-87 with three intermediate certificates.
   Previously, the limit was 16 KiB, which only fit ML-DSA-87 without intermediate

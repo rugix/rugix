@@ -7,8 +7,11 @@
 //! algorithms it accepts.
 //!
 //! [`DeviceSignatures::from_settings`] turns the signature settings of a device
-//! configuration and the root certificates they name into policies. It performs no I/O:
-//! the caller reads the certificate files listed by [`DeviceSignatures::root_paths`].
+//! configuration and the root certificates, certificate revocation lists (CRLs), and
+//! CRL issuer certificates they name into policies. It performs no I/O: the caller reads
+//! the files listed by [`DeviceSignatures::file_paths`]. Each CRL is bound to the root
+//! or CRL issuer that signed it, and the chains to every root are checked against all
+//! CRLs.
 //!
 //! Signatures larger than [`MAX_CMS_SIGNATURE_SIZE`] are ignored with a warning, so that
 //! the limit can be raised later without making bundles that carry larger signatures
@@ -20,6 +23,7 @@ use reportify::ResultExt;
 use reportify::bail;
 use rugix_pki::CmsVerifier;
 use rugix_pki::KeyAlgorithm;
+use rugix_pki::RevocationList;
 use sidex::decode::PathSegment;
 use tracing::warn;
 
@@ -75,30 +79,41 @@ pub struct DeviceSignatures {
     explicit_policies: bool,
     /// Key algorithms that the `roots` setting allows, which a replacement root keeps.
     root_algorithms: Option<Vec<SignatureKeyAlgorithm>>,
+    /// CRLs that the chains to every root, including a replacement root, are checked
+    /// against, or `None` if a configured CRL cannot be loaded, which makes every root
+    /// unusable.
+    revocation_lists: Option<Vec<RevocationList>>,
 }
 
 impl DeviceSignatures {
-    /// Policies of signature settings, with the PEM-encoded root certificates in `roots`
-    /// by the paths that the settings name.
+    /// Policies of signature settings, with the root certificates, CRLs, and CRL issuer
+    /// certificates in `files` by the paths that the settings name.
     ///
-    /// Roots that are missing from `roots` or cannot be parsed are skipped with a
-    /// warning, so a signer without usable roots matches no signature. Without settings,
-    /// there are no policies and no bundle is accepted by its signatures.
+    /// Roots that are missing from `files` or cannot be parsed are skipped with a
+    /// warning, so a signer without usable roots matches no signature. Each CRL must be
+    /// signed by a root or a CRL issuer with the CRL's issuer name. If a CRL is missing,
+    /// cannot be parsed, or is not signed by such a certificate, every root is skipped,
+    /// so that no signature counts without the check that the CRL would make. Without
+    /// settings, there are no policies and no bundle is accepted by its signatures.
     pub fn from_settings(
         settings: Option<&SignaturesConfig>,
-        roots: &BTreeMap<String, Vec<u8>>,
+        files: &BTreeMap<String, Vec<u8>>,
     ) -> BundleResult<Self> {
         let Some(settings) = settings else {
             return Ok(Self::none());
         };
         check_settings(settings)?;
+        let revocation_lists = load_revocation_lists(settings, files);
         let load = |paths: &[sidex::types::Str], algorithms: Option<&[SignatureKeyAlgorithm]>| {
+            let Some(revocation_lists) = &revocation_lists else {
+                return Vec::new();
+            };
             paths
                 .iter()
                 .filter_map(|path| {
                     let path: &str = path;
-                    let verifier = match roots.get(path) {
-                        Some(pem) => root_verifier(pem, algorithms),
+                    let verifier = match files.get(path) {
+                        Some(pem) => root_verifier(pem, algorithms, revocation_lists),
                         None => Err(reportify::whatever!("root certificate is not available")),
                     };
                     verifier
@@ -143,6 +158,7 @@ impl DeviceSignatures {
             policies,
             explicit_policies: settings.policies.is_some(),
             root_algorithms: settings.algorithms.as_deref().map(<[_]>::to_vec),
+            revocation_lists,
         })
     }
 
@@ -152,23 +168,17 @@ impl DeviceSignatures {
             policies: Vec::new(),
             explicit_policies: false,
             root_algorithms: None,
+            revocation_lists: Some(Vec::new()),
         }
     }
 
-    /// Paths of the root certificates that the settings name.
-    pub fn root_paths(settings: &SignaturesConfig) -> Vec<&str> {
-        let mut paths = settings
-            .roots
-            .iter()
-            .flatten()
-            .map(|path| &**path)
-            .collect::<Vec<&str>>();
-        for policy in settings.policies.iter().flatten() {
-            for signer in &policy.signers {
-                paths.extend(signer.roots.iter().map(|path| &**path));
-            }
-        }
-        paths
+    /// Paths of the root certificates, CRLs, and CRL issuer certificates that the
+    /// settings name.
+    pub fn file_paths(settings: &SignaturesConfig) -> Vec<&str> {
+        root_paths(settings)
+            .chain(settings.crls.iter().flatten().map(|path| &**path))
+            .chain(settings.crl_issuers.iter().flatten().map(|path| &**path))
+            .collect()
     }
 
     /// The declared policies.
@@ -183,11 +193,15 @@ impl DeviceSignatures {
 
     /// Policies with the configured roots replaced by `root_pem`.
     ///
-    /// The replacement keeps the key algorithms of the `roots` setting. Fails if the
-    /// settings declare explicit policies, which may require several signatures.
+    /// The replacement keeps the key algorithms of the `roots` setting and the CRLs.
+    /// Fails if the settings declare explicit policies, which may require several
+    /// signatures, or if a configured CRL cannot be loaded.
     pub(crate) fn with_replaced_root(&self, root_pem: &[u8]) -> BundleResult<Vec<SignaturePolicy>> {
         self.check_root_replacement()?;
-        let root = root_verifier(root_pem, self.root_algorithms.as_deref())
+        let Some(revocation_lists) = &self.revocation_lists else {
+            bail!("a configured CRL cannot be loaded");
+        };
+        let root = root_verifier(root_pem, self.root_algorithms.as_deref(), revocation_lists)
             .whatever("invalid root certificate")?;
         Ok(vec![SignaturePolicy::single_signer(vec![root])])
     }
@@ -201,20 +215,77 @@ impl DeviceSignatures {
     }
 }
 
-/// Create a verifier for a PEM-encoded root certificate.
+/// Create a verifier for a PEM-encoded root certificate that checks chains against
+/// `revocation_lists`.
 ///
 /// With `algorithms`, the verifier accepts only signatures with these key algorithms.
 pub fn root_verifier(
     cert_pem: &[u8],
     algorithms: Option<&[SignatureKeyAlgorithm]>,
+    revocation_lists: &[RevocationList],
 ) -> BundleResult<CmsVerifier> {
-    let verifier = CmsVerifier::new(cert_pem).whatever("unable to parse root certificate")?;
+    let verifier = CmsVerifier::new(cert_pem)
+        .whatever("unable to parse root certificate")?
+        .with_revocation_lists(revocation_lists);
     Ok(match algorithms {
         Some(algorithms) => verifier.with_allowed_key_algorithms(
             &algorithms.iter().map(pki_key_algorithm).collect::<Vec<_>>(),
         ),
         None => verifier,
     })
+}
+
+/// Paths of the root certificates of the `roots` setting and of all policies.
+fn root_paths(settings: &SignaturesConfig) -> impl Iterator<Item = &str> {
+    let policy_roots = settings
+        .policies
+        .iter()
+        .flatten()
+        .flat_map(|policy| &policy.signers)
+        .flat_map(|signer| &signer.roots);
+    settings
+        .roots
+        .iter()
+        .flatten()
+        .chain(policy_roots)
+        .map(|path| &**path)
+}
+
+/// Parse the CRLs of `settings` from `files` and authenticate them with the roots and
+/// CRL issuers, or `None` with a warning if a CRL is missing or cannot be loaded.
+fn load_revocation_lists(
+    settings: &SignaturesConfig,
+    files: &BTreeMap<String, Vec<u8>>,
+) -> Option<Vec<RevocationList>> {
+    for path in settings.crl_issuers.iter().flatten() {
+        let path: &str = path;
+        // Unusable roots are reported when their verifiers are created.
+        if let Some(cert) = files.get(path)
+            && let Err(error) = CmsVerifier::new(cert)
+        {
+            warn!(crl_issuer = %path, ?error, "unable to parse CRL issuer certificate");
+        }
+    }
+    let issuers = root_paths(settings)
+        .chain(settings.crl_issuers.iter().flatten().map(|path| &**path))
+        .filter_map(|path| files.get(path).map(Vec::as_slice))
+        .collect::<Vec<_>>();
+    settings
+        .crls
+        .iter()
+        .flatten()
+        .map(|path| {
+            let path: &str = path;
+            let list: BundleResult<RevocationList> = match files.get(path) {
+                Some(crl) => RevocationList::new(crl, &issuers).whatever("unable to load CRL"),
+                None => Err(reportify::whatever!("CRL is not available")),
+            };
+            list.inspect_err(|error| {
+                warn!(crl = %path, ?error, "unable to load CRL, no signature counts");
+            })
+            .ok()
+        })
+        .collect()
 }
 
 /// Validate the signature settings of a Rugix Ctrl configuration.

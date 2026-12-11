@@ -18,6 +18,7 @@ use rugix_bundle::signature::load_device_signatures;
 use rugix_bundle::signature::parse_ctrl_signatures_config;
 use rugix_bundle::signature::signed_metadata;
 use rugix_pki::CmsVerifier;
+use rugix_pki::RevocationList;
 
 use crate::args::SignaturesCmd;
 
@@ -81,16 +82,30 @@ pub(crate) fn run(cmd: SignaturesCmd) -> BundleResult<()> {
         }
         SignaturesCmd::Verify {
             algorithms,
+            crls,
+            crl_issuers,
             config,
             bundle,
             certs,
         } => {
             let policies = match config {
                 Some(config) => load_config_policies(&config)?,
-                None => vec![SignaturePolicy::single_signer(load_root_verifiers(
-                    &certs,
-                    &algorithms,
-                )?)],
+                None => {
+                    let issuers = certs
+                        .iter()
+                        .chain(&crl_issuers)
+                        .map(|path| {
+                            std::fs::read(path)
+                                .whatever_with(|_| format!("unable to read certificate {path:?}"))
+                        })
+                        .collect::<BundleResult<Vec<_>>>()?;
+                    let revocation_lists = load_revocation_lists(&crls, &issuers)?;
+                    vec![SignaturePolicy::single_signer(load_root_verifiers(
+                        &certs,
+                        &algorithms,
+                        &revocation_lists,
+                    )?)]
+                }
             };
             let source = BundleSource::from_seekable(
                 File::open(&bundle).whatever("unable to open bundle")?,
@@ -134,17 +149,20 @@ fn load_config_policies(path: &Path) -> BundleResult<Vec<SignaturePolicy>> {
     Ok(policies)
 }
 
-/// Create verifiers for root certificates, restricted to `algorithms` unless empty.
+/// Create verifiers for root certificates, restricted to `algorithms` unless empty, that
+/// check chains against `revocation_lists`.
 fn load_root_verifiers(
     certs: &[PathBuf],
     algorithms: &[rugix_pki::KeyAlgorithm],
+    revocation_lists: &[RevocationList],
 ) -> BundleResult<Vec<CmsVerifier>> {
     let mut roots = Vec::new();
     for cert in certs {
         let cert_pem = std::fs::read(cert)
             .whatever_with(|_| format!("unable to read root certificate {cert:?}"))?;
         let verifier = CmsVerifier::new(&cert_pem)
-            .whatever_with(|_| format!("unable to parse root certificate {cert:?}"))?;
+            .whatever_with(|_| format!("unable to parse root certificate {cert:?}"))?
+            .with_revocation_lists(revocation_lists);
         roots.push(if algorithms.is_empty() {
             verifier
         } else {
@@ -152,4 +170,22 @@ fn load_root_verifiers(
         });
     }
     Ok(roots)
+}
+
+/// Load the certificate revocation lists at `paths` and authenticate them with
+/// `issuers`, the PEM-encoded certificates of the CAs that may have issued them.
+fn load_revocation_lists(
+    paths: &[PathBuf],
+    issuers: &[Vec<u8>],
+) -> BundleResult<Vec<RevocationList>> {
+    let issuers = issuers.iter().map(Vec::as_slice).collect::<Vec<_>>();
+    paths
+        .iter()
+        .map(|path| {
+            let crl =
+                std::fs::read(path).whatever_with(|_| format!("unable to read CRL {path:?}"))?;
+            RevocationList::new(&crl, &issuers)
+                .whatever_with(|_| format!("unable to load CRL {path:?}"))
+        })
+        .collect()
 }

@@ -17,7 +17,7 @@
 //! - Create CMS SignedData structures with embedded content
 //! - Inspect encapsulated content and claimed signer subjects without verification
 //! - Verify CMS signatures against a trusted root certificate
-//! - Certificate chain validation
+//! - Certificate chain validation, optionally against certificate revocation lists
 //! - Restriction of all signatures, including those in the certificate chain, to selected
 //!   key algorithms, for example, to require post-quantum ML-DSA
 //! - Support for ECDSA (P-256, P-384), RSA PKCS#1 v1.5, RSA-PSS, Ed25519, and ML-DSA
@@ -65,6 +65,7 @@ mod inspect;
 mod key_algorithm;
 mod ml_dsa;
 mod pem;
+mod revocation;
 mod sign;
 mod verify;
 
@@ -72,6 +73,7 @@ pub use inspect::CmsInspection;
 pub use inspect::inspect_cms;
 pub use key_algorithm::KeyAlgorithm;
 pub use key_algorithm::UnknownKeyAlgorithmError;
+pub use revocation::RevocationList;
 pub use sign::CmsSigner;
 pub use sign::CmsSignerBuilder;
 pub use sign::RsaHashAlgorithm;
@@ -97,6 +99,10 @@ pub enum PkiError {
     /// Failed to parse a certificate.
     #[error("failed to parse certificate: {0}")]
     CertificateParse(String),
+
+    /// A certificate revocation list is invalid or not signed by a given CA.
+    #[error("invalid certificate revocation list: {0}")]
+    InvalidRevocationList(String),
 
     /// Failed to parse a private key.
     #[error("failed to parse private key: {0}")]

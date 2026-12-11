@@ -9,7 +9,8 @@
 //!
 //! External signers sign the [`signed_metadata`] of a bundle. [`check_matches_bundle`]
 //! checks that a signature signs a given bundle and [`add_signature`] appends it.
-//! [`load_device_signatures`] reads the root certificates that signature settings name.
+//! [`load_device_signatures`] reads the root certificates, certificate revocation lists
+//! (CRLs), and CRL issuer certificates that signature settings name.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -29,26 +30,27 @@ use crate::format::Bytes;
 use crate::format::SignedMetadata;
 use crate::metadata::rewrite_optional_metadata;
 
-/// Read the root certificates that `settings` name and create the device's policies.
+/// Read the root certificates, CRLs, and CRL issuer certificates that `settings` name
+/// and create the device's policies.
 ///
-/// Roots that cannot be read are skipped with a warning, see
+/// Files that cannot be read are treated as missing, see
 /// [`DeviceSignatures::from_settings`].
 pub fn load_device_signatures(
     settings: Option<&SignaturesConfig>,
 ) -> BundleResult<DeviceSignatures> {
-    let mut roots = BTreeMap::new();
+    let mut files = BTreeMap::new();
     for path in settings
-        .map(DeviceSignatures::root_paths)
+        .map(DeviceSignatures::file_paths)
         .unwrap_or_default()
     {
         match std::fs::read(path) {
-            Ok(pem) => {
-                roots.insert(path.to_owned(), pem);
+            Ok(content) => {
+                files.insert(path.to_owned(), content);
             }
-            Err(error) => warn!(root = %path, ?error, "unable to read signature root"),
+            Err(error) => warn!(%path, ?error, "unable to read signature settings file"),
         }
     }
-    DeviceSignatures::from_settings(settings, &roots)
+    DeviceSignatures::from_settings(settings, &files)
 }
 
 /// Read the signature settings of a Rugix Ctrl configuration file and validate them.

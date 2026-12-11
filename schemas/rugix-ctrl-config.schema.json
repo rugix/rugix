@@ -57,7 +57,7 @@
     },
     "rugix_bundle_core.signatures.SignaturesConfig": {
       "type": "object",
-      "description": "Signatures that Rugix Ctrl requires of bundles.\n\nConfigure either `roots` and `algorithms`, which require one signature, or\n`policies`.",
+      "description": "Signatures that Rugix Ctrl requires of bundles.\n\nConfigure either `roots` and `algorithms`, which require one signature, or\n`policies`. `crls` and `crl-issuers` apply to both.",
       "properties": {
         "roots": {
           "type": "array",
@@ -75,6 +75,18 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/rugix_bundle_core.signatures.SignaturePolicy"
+          }
+        },
+        "crls": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "crl-issuers": {
+          "type": "array",
+          "items": {
+            "type": "string"
           }
         }
       },

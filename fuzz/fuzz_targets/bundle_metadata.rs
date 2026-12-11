@@ -22,7 +22,7 @@ use rugix_bundle_core::signatures::root_verifier;
 /// Policy accepting signatures that chain to the fixture root.
 static POLICY: LazyLock<[SignaturePolicy; 1]> = LazyLock::new(|| {
     [SignaturePolicy::single_signer(vec![
-        root_verifier(include_bytes!("../fixtures/cms-root.pem"), None)
+        root_verifier(include_bytes!("../fixtures/cms-root.pem"), None, &[])
             .expect("the root is valid"),
     ])]
 });
