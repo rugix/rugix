@@ -221,9 +221,11 @@ overrides of root or of a permitted daemon request. A Clippy lint in
 
 **Limits.** A signing key that satisfies a policy authorizes any bundle, and
 any bundle can run code as root, so a stolen key is as powerful as root. Rugix
-does not check certificate revocation; short-lived signer certificates,
-policies that require independent keys, and replacing a compromised root with
-an update limit the damage. Certificates without extended key usage are
+does not check certificate revocation; the limited validity of signer
+certificates, policies that require independent keys, and replacing a
+compromised root with an update limit the damage. Because devices check a
+certificate's validity at installation, not at signing, a shorter validity
+also means signing bundles again more often. Certificates without extended key usage are
 accepted, because the root decides what a certificate may sign, so devices
 should trust only a CA dedicated to update signing. An attacker who can set the
 device clock back can make an expired certificate valid again. Key custody and
@@ -321,7 +323,8 @@ allows. This addresses [T12](#t12) and [T13](#t13).
 and applies the checks described above; command line options let root replace
 or skip a check explicitly. When any other user runs it, `rugix-ctrl` forwards
 the operation to the daemon. Only members of the daemon's socket group can
-connect, and the daemon identifies them by their peer credentials.
+connect. The daemon applies the same policy to every client and logs each
+request with the user and the process that sent it.
 
 By default, a client can query the system and install bundles that pass the
 checks above, from a stream or from a URL. Installing an app activates it, and
@@ -484,9 +487,9 @@ explains each step.
   bundle hash only if it comes from an authenticated source.
 - Use a CA dedicated to update signing and a separate root per product or
   product line. Keep signing keys in an HSM or a protected CI environment,
-  protect every key that satisfies a policy alike, issue short-lived signer
-  certificates, and plan root rotation and recovery from a key compromise
-  before devices ship.
+  protect every key that satisfies a policy alike, limit the validity of signer
+  certificates to how long their bundles stay in distribution, and plan root
+  rotation and recovery from a key compromise before devices ship.
 - Declare the version and products of every bundle, configure the device's
   product and minimum versions, and raise the minimums in the update that
   fixes a vulnerability.
@@ -504,19 +507,18 @@ explains each step.
   the product's updates, monitor Rugix's advisories and SBOMs, harden the
   operating system, and do not ship example images or development installers.
 
-With state management, the integrator also:
+With state management, the integrator also does the following:
 
-- ships Rugix's configuration and hooks in the system image, does not declare
-  their paths as persistent, keeps the overlay in its default mode, and treats
-  files in persistent paths as written by the services that can write them,
-- where physical access is a threat, enables secure boot with a verified root
-  filesystem and a locked kernel command line, encrypts the data partition with
-  `luks2-tpm2`, adds integrity protection where needed, and leaves the init
-  error shell off,
-- keeps pre-shared keys on the data partition rather than in the system image,
-  and
-- wipes the data partition before a device is decommissioned or transferred,
-  confirms that the wipe completed, and erases other data by platform-specific
+- Ship Rugix's configuration and hooks in the system image, and do not declare
+  their paths as persistent. Keep the overlay in its default mode, and treat
+  files in persistent paths as written by the services that can write them.
+- Where physical access is a threat, enable secure boot with a verified root
+  filesystem and a locked kernel command line, encrypt the data partition with
+  `luks2-tpm2`, add integrity protection where needed, and leave the init error
+  shell off.
+- Keep pre-shared keys on the data partition rather than in the system image.
+- Wipe the data partition before a device is decommissioned or transferred,
+  confirm that the wipe completed, and erase other data by platform-specific
   means.
 
 ## Development and Release
