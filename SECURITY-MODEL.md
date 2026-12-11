@@ -127,33 +127,27 @@ integrity, or authenticate the users of app services.
 
 ```mermaid
 flowchart LR
-    subgraph build["Build environment (integrator)"]
-        K["Signing and content keys"]
-        B["Rugix Bundler"]
+    subgraph outside["Outside the device"]
+        direction TB
+        U["Releases and<br/>dependencies"]
+        B["Build environment<br/>(keys, Rugix Bundler)"]
+        D["Delivery<br/>(fleet manager, HTTP, USB)"]
+        X["Networks"]
+        H["Console and storage"]
     end
-    subgraph delivery["Delivery (untrusted)"]
-        D["Fleet manager, HTTP, USB"]
-    end
-    H["Console, storage"]
     subgraph device["Device"]
-        subgraph root["Root"]
-            C["Trusted core"]
-            R["Rugix Ctrl"]
-        end
+        direction TB
+        R["Rugix Ctrl<br/>(root)"]
         L["Local clients"]
-        W["App workloads, services"]
-        P["Data partition"]
+        W["App workloads<br/>and services"]
     end
-    X["Networks"]
-    U["Releases and dependencies"]
-    K -- "TB3: signatures" --> B --> D
-    D -- "TB1" --> C --> R
-    H -- "TB4" --> root
-    L -- "TB2: daemon socket" --> R
-    W --> P -- "TB7" --> R
-    X -- "TB5: tools acting on exports" --> W
     U -- "TB6" --> B
-    U -- "TB6" --> R
+    B -- "TB3" --> D
+    D -- "TB1" --> R
+    L -- "TB2" --> R
+    W -- "TB7" --> R
+    X -- "TB5" --> W
+    H -- "TB4" --> R
 ```
 
 - **TB1:** Bundle delivery to the trusted core, crossed by every bundle and key
