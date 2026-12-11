@@ -269,11 +269,13 @@ entry points accept input from parties that may be attackers.
   - Controls: Rugix's management state on it is writable only by root (AS7).
     Blocks reused from it for delta updates pass O2, and the store detects
     corrupted chunks.
-- **App exports** (untrusted)
-  - Used by: Tools that make app services reachable.
-  - Controls: Exports carry no authentication. The tool that makes an export
-    reachable decides who may reach it, and the workload authenticates its
-    users.
+- **App exports** (metadata for other tools)
+  - Used by: Tools that make app services reachable, such as remote access or
+    fleet management tools.
+  - Controls: Rugix Ctrl only reports the services that an app declares; it
+    exposes nothing itself. Integrators should assume that tools on the device
+    expose these services. The tool decides who may reach a service, and the
+    workload authenticates its users.
 - **Bundle input of Rugix Bundler** (untrusted)
   - Used by: Users who inspect, verify, unpack, or create deltas from bundles.
   - Controls: The same trusted core and limits as Rugix Ctrl.
@@ -314,7 +316,7 @@ flowchart LR
     C --> R --> S
     L -- "TB2: daemon socket" --> R
     W --> P -- "TB7" --> R
-    X -- "TB5: exports" --> W
+    X -- "TB5: tools acting on exports" --> W
     U -- "TB6" --> B
     U -- "TB6" --> R
 ```
@@ -326,7 +328,8 @@ flowchart LR
   on the device decide what crosses it.
 - **TB4:** Physical access to the device: console, kernel command line, and
   storage.
-- **TB5:** Networks to app services, through exports.
+- **TB5:** Networks to app services, through tools that make the services
+  declared as exports reachable.
 - **TB6:** Silitics' releases and third-party dependencies to the integrator's
   build.
 - **TB7:** Data that workloads and services can write to the root processes
@@ -821,11 +824,13 @@ fuzz targets. Other system tests are named by file in [`tests/`](tests).
 
 ### App Exports (TB5)
 
-- **T20: Reach app services without authorization through exports.**
+- **T20: Reach app services without authorization after a tool exposes them
+  based on their exports.**
   - STRIDE: Spoofing, elevation of privilege. Actors: TA1. Assets: AT1, AT5.
   - Likelihood: Low. Impact: Medium.
-  - Mitigations: Exports carry no authentication. With R8, services are bound
-    to `127.0.0.1` and reachable only through tools that authenticate users.
+  - Mitigations: Rugix Ctrl exposes no app services; exports are metadata that
+    other tools act on. With R8, services are bound to `127.0.0.1` and exposed
+    only by tools that authenticate users.
   - Verification: Not testable in Rugix: access control belongs to the
     exposing tool and the workload.
 
@@ -918,7 +923,7 @@ remains and why it is acceptable.
 | T15 | A compromised service changes files in persistent paths it can write, which survive until a factory reset. | Criterion 2: Rugix discards all other changes on boot, its own state is protected (AS7), and R4 keeps its configuration out of persistent paths. |
 | T16 | An attacker with physical access modifies the data partition offline. | Criterion 2: boot integrity is the platform's, and R9 requires it where physical access is a threat. Data partition integrity is added where the product needs it. |
 | T18 | An attacker with physical access reads unencrypted storage, or old data after a wipe on plain flash. | Criterion 2: Rugix provides TPM-bound encryption and data wipe, and R9, R11, R13, and R14 tell integrators where to use them. |
-| T20 | Exports have no authentication of their own. | Criterion 2: R8 requires an authenticating tool. |
+| T20 | Services declared as exports have no authentication from Rugix, and tools may expose them. | Criterion 2: R8 requires that only authenticating tools expose them. |
 
 All residual risks meet the acceptance criteria.
 
@@ -962,8 +967,8 @@ contains Rugix.
     installations, verification failures, skipped checks, and the identity of
     daemon clients.
   - Evidence: T1, T13.
-  - Product: Device accounts, the socket group (R7), exports (R8), and
-    reporting of unauthorized access.
+  - Product: Device accounts, the socket group (R7), the tools that expose app
+    services (R8), and reporting of unauthorized access.
 - **(2)(e) Confidentiality.** Applies: Yes.
   - Rugix: Encrypts bundles end to end and the data partition at rest.
   - Evidence: T5, T6, T18.
@@ -994,7 +999,8 @@ contains Rugix.
   - Rugix: Has no network listener; the daemon socket is local and optional,
     and options that weaken checks are explicit.
   - Evidence: [Entry Points](#entry-points).
-  - Product: Disabling unneeded daemon features and exports.
+  - Product: Disabling unneeded daemon features and exposing only the app
+    services that are needed.
 - **(2)(k) Exploitation mitigation.** Applies: Yes.
   - Rugix: Memory-safe implementation, a trusted core without `unsafe` code,
     input limits, fuzzing, and a read-only system.
@@ -1065,8 +1071,9 @@ explains how to meet each of them.
   servers.
 - **R7:** Add only trusted users and services to the daemon's socket group, and
   enable daemon features only where the device's workflow needs them.
-- **R8:** Bind exported services to `127.0.0.1` and make them reachable only
-  through tools that authenticate users.
+- **R8:** Assume that tools on the device expose the services that apps declare
+  as exports. Bind these services to `127.0.0.1` and let only tools that
+  authenticate users expose them.
 - **R9:** Where physical access is a threat, enable secure boot with a verified
   root filesystem and a locked kernel command line, encrypt the data partition
   with `luks2-tpm2` bound to PCRs that reflect secure boot, add integrity
@@ -1169,7 +1176,7 @@ described here, please report it privately anyway.
   policies.
 - Effects of an incorrect device clock (T12).
 - Bundle sizes, payload counts, and delta download ranges of encrypted bundles
-  (T8), and unauthenticated exports (T20).
+  (T8), and app services that tools expose without authentication (T20).
 - Offline attacks on devices without boot integrity or storage encryption
   (T16, T18).
 - The development installer in [`installer/`](installer).
