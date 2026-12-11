@@ -11,11 +11,11 @@ cybersecurity risks that remain. It is written for three groups of readers:
   [risk assessment](#risk-assessment) for their own. The
   [security guide](https://rugix.org/docs/ctrl/next/integration/security) explains how to
   configure a product accordingly.
-- **Security researchers** can tell a vulnerability from intended behavior
-  before they
-  [report an issue](https://github.com/rugix/.github/blob/main/SECURITY.md).
+- **Security researchers** can tell a vulnerability from intended behavior.
   [What Is Not a Vulnerability](#what-is-not-a-vulnerability) summarizes the
-  limits.
+  limits. Report vulnerabilities privately, as the
+  [security policy](https://github.com/rugix/.github/blob/main/SECURITY.md#reporting-a-vulnerability)
+  describes.
 
 The model covers the code in this repository as of the next release: Rugix
 Ctrl, Rugix Bundler, the bundle format, and the libraries they share. Rugix
@@ -31,9 +31,11 @@ Rugix Ctrl installs authenticated system and app updates on embedded Linux
 devices, recovers from failed updates, and manages the device's state. It is a
 component of the integrator's product and runs as root, optionally as the
 system's init process. The operating system, its hardening, and its other
-services come from the integrator. Rugix Ctrl delivers no bundles itself and
-talks to no backend: it installs a bundle that it is given if the bundle passes
-verification.
+services come from the integrator. Rugix Ctrl has no backend of its own: it
+installs bundles from files, streams, or HTTP(S) URLs that it is given, but it
+does not choose update servers, poll for updates, or report to a service.
+Update servers and fleet management services belong to the integrator or the
+operator, and Rugix treats them as untrusted.
 
 Rugix Bundler builds, signs, encrypts, and inspects bundles on build hosts and
 in CI.
@@ -88,12 +90,13 @@ Reasonably foreseeable misuse, each addressed by a
 ### Expected Time in Use
 
 Devices that contain Rugix are typically networked, physically accessible to
-their users, often unattended, and in service for ten years or longer. Rugix is
-designed for this time: signature algorithms and trusted roots can be replaced
+their users, and often unattended. This assessment assumes that they stay in
+service for ten years or longer, as industrial and infrastructure devices
+commonly do. Rugix is designed for this time: signature algorithms and trusted roots can be replaced
 with an update, policies can require post-quantum signatures, and rollback
 protection keeps fixed vulnerabilities from returning. Over this time, devices
-receive several Rugix releases through the integrator's updates;
-[Support](#support) describes how Silitics maintains them.
+need several Rugix releases through the integrator's updates;
+[Support](#support) describes which releases receive security fixes.
 
 ### Assumptions
 
@@ -108,11 +111,14 @@ concrete steps.
 - **AS2:** The device's Rugix configuration comes from the integrator:
   `/etc/rugix/ctrl.toml` with its signature settings, decryption keys, product,
   and minimum versions, `/etc/rugix/daemon.toml`, the hooks in
-  `/etc/rugix/hooks`, and the component declarations in `/etc/rugix/components`
-  and `/usr/lib/rugix/components`. On embedded devices, these files are part of
-  the system image. Components that boot scripts write to
-  `/run/rugix/components` are trusted code of the image as well. Components
-  declared by an app come from its authenticated app bundle.
+  `/etc/rugix/hooks`, the system and state configuration in
+  `/etc/rugix/system.toml`, `/etc/rugix/state.toml`, and `/etc/rugix/state`,
+  the scripts of custom boot flows and data partition drivers, and the
+  component declarations in `/etc/rugix/components` and
+  `/usr/lib/rugix/components`. On embedded devices, these files are part of the
+  system image. Components that boot scripts write to `/run/rugix/components`
+  are trusted code of the image as well. Components declared by an app come
+  from its authenticated app bundle.
 - **AS3:** The integrator keeps its signing keys and pre-shared keys secret and
   controls who can sign bundles.
 - **AS4:** The device clock is approximately correct. Certificate validity is
@@ -124,6 +130,11 @@ concrete steps.
   provides boot integrity, for example secure boot with a verified root
   filesystem and a bootloader that does not allow changes to the kernel command
   line, so that offline changes to the system partitions are detected.
+- **AS7:** Only root can write Rugix's management state: the app generations
+  and their recorded versions, the units that Rugix restores for apps, the
+  payload database, and the flags and markers on the data and configuration
+  partitions that control resets, wipes, overlays, and reboots. Workloads and
+  services write only their own data.
 
 ## Security Objectives
 
@@ -141,28 +152,37 @@ try to defeat them.
   its hash in the authentic header. The output of a delta payload is recorded
   and selected for booting only after it matches its declared hash.
 - **O3: Confidentiality.** The content of an encrypted bundle is readable only
-  with a pre-shared key for which the bundle has a key envelope. Rugix Ctrl
-  decrypts a bundle only after its header is authentic.
+  with its content key, which devices obtain from a key envelope for one of
+  their pre-shared keys. Rugix Ctrl decrypts a bundle only after its header is
+  authentic.
 - **O4: Admission.** Rugix Ctrl installs an update only if the device's
-  installed components stay consistent with it, unless root explicitly skips
-  the check.
-- **O5: Rollback protection.** With a configured product and minimum versions,
-  Rugix Ctrl refuses bundles for other products and below the minimum before
-  it reads any payload, and checks app generations again when it switches to
-  them.
+  installed components stay consistent with the components that the bundle
+  declares, unless root explicitly skips the check. With
+  `require-bundle-components`, it also refuses bundles that declare none.
+- **O5: Rollback protection.** With a configured product, Rugix Ctrl refuses
+  system bundles that do not list it and app bundles whose product list
+  excludes it. With a configured minimum, it refuses system bundles, full or
+  incremental, below the system minimum, and app bundles below their app's
+  minimum. It checks both before it reads any payload, and checks an app
+  generation again when it is explicitly activated or rolled back to.
 - **O6: Recoverable system updates.** A failed or interrupted full system
-  update leaves the device booting its previously committed system.
+  update leaves the device booting its previously committed system. Changes
+  that update handlers make outside the target slot are not undone.
 - **O7: Least privilege for local clients.** By default, an unprivileged client
   of the privileged daemon can query the system and install bundles that pass
-  O1 to O5, and nothing more. No client can change what the device trusts.
+  O1 to O5, and nothing more. No client can replace or skip a check that
+  decides what the device trusts. Installing an authentic system update that
+  changes the trust configuration is intended.
 - **O8: Known-good state.** With state management, the system is read-only,
   changes outside declared persistent paths are discarded on every boot, and a
   factory reset or a data wipe returns the device to a defined state.
 - **O9: Data at rest.** The data partition can be encrypted with a key sealed by
   a TPM 2.0, so that its content is unreadable when the storage is removed.
-- **O10: Bounded input handling.** Malformed or oversized input from untrusted
-  sources causes an error with bounded memory and time, before Rugix allocates
-  in proportion to it.
+- **O10: Bounded input handling.** Malformed input from untrusted sources
+  causes an error. The size, count, and nesting of bundle metadata,
+  signatures, and key envelopes are limited before Rugix allocates for them,
+  decompressed blocks are limited by the payload's largest block, and daemon
+  requests, concurrent downloads, and idle waits have limits.
 
 Rugix does not aim to:
 
@@ -202,9 +222,10 @@ entry points accept input from parties that may be attackers.
 
 - **Bundle input of Rugix Ctrl** (untrusted)
   - Used by: Anyone who can deliver a file, a stream, or an HTTP(S) URL.
-  - Controls: The trusted core authenticates the header before it decodes
-    anything else (O1), verifies every block (O2), and limits metadata size,
-    count, and nesting (O10).
+  - Controls: The trusted core parses the framing, the stored header, the
+    signatures, and the key envelopes within fixed limits (O10). It
+    authenticates the stored header before it decrypts or interprets the
+    manifest (O1) and verifies every block (O2).
 - **Key envelopes** (untrusted)
   - Used by: Anyone who can pass a `.rugixk` file or embed an envelope in a
     bundle.
@@ -224,7 +245,8 @@ entry points accept input from parties that may be attackers.
 - **Privileged daemon socket** (partially trusted)
   - Used by: Members of the configured socket group.
   - Controls: Socket permissions, peer credentials, and a policy with feature
-    flags. See [Privileged Daemon](#privileged-daemon).
+    flags. A client can make the device download from any HTTP(S) URL that the
+    device can reach. See [Privileged Daemon](#privileged-daemon).
 - **Configuration and components** (trusted)
   - Used by: Integrator.
   - Controls: Parsed against schemas and validated when loaded. Unknown
@@ -233,7 +255,8 @@ entry points accept input from parties that may be attackers.
 - **Pre-shared keys** (secret)
   - Used by: Rugix Ctrl, from the files that `ctrl.toml` names.
   - Controls: Read for each operation and kept in memory only while it runs.
-    Their files must be readable by root only.
+    Rugix Ctrl warns if others can access a key file, but protecting the file
+    is the integrator's task (R13).
 - **Hooks and update handlers** (trusted)
   - Used by: Integrator.
   - Controls: Run as root. A failing pre-commit hook prevents a commit. An
@@ -247,10 +270,16 @@ entry points accept input from parties that may be attackers.
   - Used by: Bootloader and Rugix Ctrl.
   - Controls: Parsers reject malformed environments and are fuzzed. Rugix Ctrl
     writes the environment to switch slots.
+- **Configuration partition** (trusted)
+  - Used by: Bootloader and Rugix Ctrl.
+  - Controls: Holds the bootloader environment and the bootstrap and wipe
+    markers that early init reads. Rugix Ctrl makes it writable only while it
+    changes it. Protected by AS6 and AS7.
 - **Data partition** (partially trusted)
   - Used by: Rugix Ctrl, app workloads, and services that persist state.
-  - Controls: Blocks reused from it for delta updates pass O2. The store
-    detects corrupted chunks.
+  - Controls: Rugix's management state on it is writable only by root (AS7).
+    Blocks reused from it for delta updates pass O2, and the store detects
+    corrupted chunks.
 - **App exports** (untrusted)
   - Used by: Tools that make app services reachable.
   - Controls: Exports carry no authentication. The tool that makes an export
@@ -278,6 +307,7 @@ flowchart LR
     subgraph delivery["Delivery (untrusted)"]
         D["Fleet manager, HTTP, USB"]
     end
+    H["Console, storage"]
     subgraph device["Device"]
         subgraph root["Root"]
             C["Trusted core"]
@@ -290,9 +320,9 @@ flowchart LR
     end
     X["Networks"]
     U["Releases and dependencies"]
-    K --> B
-    B -- "TB3" --> D
+    K -- "TB3: signatures" --> B --> D
     D -- "TB1" --> C
+    H -- "TB4" --> root
     C --> R --> S
     L -- "TB2: daemon socket" --> R
     W --> P -- "TB7" --> R
@@ -311,15 +341,18 @@ flowchart LR
 - **TB5:** Networks to app services, through exports.
 - **TB6:** Silitics' releases and third-party dependencies to the integrator's
   build.
-- **TB7:** Files that workloads and services can write to the root processes
-  that read them, such as blocks reused for delta updates and the store.
+- **TB7:** Data that workloads and services can write to the root processes
+  that read the same storage, such as blocks reused for delta updates and
+  files in persistent state. Rugix's own management state lies behind this
+  boundary (AS7).
 
 ### Update Flow
 
 ```mermaid
 flowchart LR
     B["Build and sign<br/>(integrator, Rugix Bundler)"] -->|bundle| D["Delivery<br/>(fleet manager, HTTP, USB)"]
-    D -->|untrusted bytes| A["Authenticate header<br/>(signatures or bundle hash)"]
+    D -->|untrusted bytes| P["Parse metadata<br/>(within limits)"]
+    P --> A["Authenticate header<br/>(signatures or bundle hash)"]
     A -->|authentic header| E["Decrypt<br/>(if encrypted)"]
     E --> M["Admit<br/>(compatibility, product,<br/>minimum versions)"]
     M --> S["Stream payloads<br/>(per-block hash check)"]
@@ -329,13 +362,14 @@ flowchart LR
     R -->|reboot without commit| O["Roll back"]
     S -->|incremental update| N["Install payloads in place<br/>(no trial boot)"]
     S -->|app update| G["Write app generation"]
-    G --> V["Activate<br/>(restore previous on failure)"]
+    G --> V["Activate<br/>(try to restore previous on failure)"]
 ```
 
-Everything before authentication, including the fleet manager and the network,
-can be under an attacker's control without affecting what Rugix Ctrl installs,
-provided that authentication relies on signatures or on a bundle hash from a
-trusted source.
+Delivery, including the fleet manager and the network, can be under an
+attacker's control without affecting the integrity of what Rugix Ctrl
+installs, provided that authentication relies on signatures or on a bundle
+hash from a trusted source. An attacker there can still withhold bundles (T7)
+or choose which authentic and admissible bundle a device receives (T4).
 
 Only full system updates get the protection of redundant slots. Incremental
 updates change the running system in place, without a trial boot or a commit.
@@ -362,13 +396,15 @@ selects a trial boot, records a deferred reboot, or marks an app generation
 complete, the authentic bundle checks that every payload was verified in the
 order of its index.
 
-Only two places in Rugix Ctrl may create values that widen trust:
+Only two modules of Rugix Ctrl create values that widen trust:
 `src/trust.rs` builds the trust configuration from `/etc/rugix/ctrl.toml` and
 reads the clock, and `src/operations/install/overrides.rs` converts the
 overrides of root or of an admitted daemon request. A workspace Clippy lint in
-[`clippy.toml`](clippy.toml) denies these constructors elsewhere, a CI check
-rejects local exceptions, and compile-fail tests check that the decoder stays
-private and that inspected blocks cannot reach installers.
+[`clippy.toml`](clippy.toml) denies these constructors elsewhere. Any other
+call needs an `#[expect(clippy::disallowed_methods)]` attribute with a reason,
+which makes it visible in review; outside these modules, only tests use one.
+Compile-fail tests check that the decoder stays private and that inspected
+blocks cannot reach installers.
 
 ### Bundle Authentication
 
@@ -383,17 +419,18 @@ Rugix Ctrl authenticates the header before it installs anything, in one of
 three ways:
 
 - **Signatures.** The bundle's CMS signatures must satisfy one of the signature
-  policies in `/etc/rugix/ctrl.toml`. Without signature settings, Rugix Ctrl
-  refuses to install. Root can replace the configured roots with `--root-cert`,
-  unless the configuration defines explicit policies.
+  policies in `/etc/rugix/ctrl.toml`. Without signature settings, signatures
+  authenticate nothing, so only the two overrides below remain. Root can
+  replace the configured roots with `--root-cert`, unless the configuration
+  defines explicit policies.
 - **Bundle hash.** The header must match a bundle hash given with
   `--bundle-hash`. An expected hash replaces the signature policies, including
   policies that require several signatures, so the hash must come from a source
   that an attacker cannot influence, such as a backend that authenticates
   itself to the device independently of bundle delivery.
-- **Skipped verification.** Root can skip authentication of an unencrypted
-  bundle with `--insecure-skip-bundle-verification`. The option does not apply
-  to encrypted bundles.
+- **Skipped verification.** Root can override authentication of an
+  unencrypted bundle with `--insecure-skip-bundle-verification`. The override
+  does not apply to encrypted bundles.
 
 Signature verification works as follows:
 
@@ -405,7 +442,10 @@ Signature verification works as follows:
   time of installation, which Rugix Ctrl reads from the device clock just
   before it authenticates the header. The signer certificate must not be a CA
   certificate, it must permit digital signatures if it declares key usage, and
-  its extended key usage must include code signing.
+  it must permit code signing if it declares extended key usage. Certificates
+  without extended key usage are accepted: the root that a certificate chains
+  to decides what it may sign, and every certificate of a dedicated update CA
+  is meant for signing updates.
 - The configuration can restrict the accepted key algorithms, for example to
   ML-DSA, and can define several signature policies. A bundle is accepted if
   it satisfies one policy, which means that a signature matches each of the
@@ -430,7 +470,9 @@ one signed bundle serves any number of audiences. The signed header contains a
 commitment to the content key. Rugix Ctrl decrypts a bundle only after its
 header is authentic and accepts a content key only if it matches the
 commitment. A forged or corrupted envelope can therefore only make an
-installation fail.
+installation fail. Rugix Bundler can also decrypt a bundle for inspection or
+unpacking when it is given the content key itself, so the content key is as
+sensitive as the content.
 
 ### Payload Integrity
 
@@ -465,18 +507,26 @@ whether the bundle may be installed:
   installation against the device's installed components. A full system update
   replaces the system's components, an incremental update replaces the
   components with the same IDs, and an app update replaces the components of
-  its app.
+  its app. A bundle that declares no components is admitted unless
+  `require-bundle-components = true` is set under `[compatibility]`. Without
+  it, a component requirement protects only against bundles that declare
+  their components.
 - **Product and minimum versions.** If `/etc/rugix/ctrl.toml` sets a product,
-  system bundles must list it, and app bundles that list products must include
-  it. If it sets `minimum-system` or a minimum for an app, the bundle must
-  declare a version at or above it.
+  system bundles must list it, and app bundles must either list it or list no
+  products. `minimum-system` applies to full and incremental system bundles,
+  and `minimum-apps` sets a minimum per app. A bundle under a minimum must
+  declare a version at or above it. `--insecure-allow-downgrade` waives the
+  minimums but not the product check.
 
 Rugix Ctrl records the version and products of each app generation and checks
-them against the current configuration whenever it switches to a generation,
-including rollbacks. A device's minimum versions are part of its system image;
-installing a higher version does not raise them. The checks do not govern the
-bootloader's fallback to the previous slot after a failed trial boot, which
-boots the previous system with its own configuration.
+them against the current configuration when a generation is explicitly
+activated or rolled back to. An active generation keeps running after a
+minimum is raised above its version, and Rugix Ctrl can restore it after a
+failed switch, so that a failed update does not leave the app stopped. A
+device's minimum versions are part of its system image; installing a higher
+version does not raise them. The checks do not govern the bootloader's fallback
+to the previous slot after a failed trial boot, which boots the previous system
+with its own configuration.
 
 ### Privileged Daemon
 
@@ -487,11 +537,14 @@ clients by their peer credentials, and clients refuse daemons that are neither
 root nor themselves. It reads `ctrl.toml` for each request and loads root
 certificates and pre-shared keys for each operation.
 
-By default, a client can query the system and install bundles that pass
-authentication, admission, and rollback protection, from a stream or from a URL
-of its choice, with key envelopes. Installing has effects beyond writing data:
-an app installation activates the app, and a full system installation reboots
-into the update unless the client chooses otherwise. Explicit reboots, commits,
+By default, a client can query the system, its apps, and its components, and
+install bundles that pass authentication, admission, and rollback protection,
+from a stream or from a URL of its choice, with key envelopes. Installing has
+effects beyond writing data: an app installation activates the app unless the
+client stages it, and a full system installation reboots into the update
+unless the client chooses otherwise, even without the `system-reboot` feature.
+A URL can name any destination that the device can reach, so clients can make
+requests from the device's network position. Explicit reboots, commits,
 factory resets, and other app lifecycle operations each require a feature flag
 in `/etc/rugix/daemon.toml`. Every option that replaces or skips a check,
 including a client-supplied bundle hash or root certificate, requires
@@ -511,16 +564,19 @@ protections that require configuration.
 | Compatibility and version checks | Enforced | Root option, or `dangerously-insecure` for daemon clients |
 | Optional daemon operations | Disabled | Feature flag in `daemon.toml` |
 | Init error shell | Off | `rugix.init.shell_on_error` on the kernel command line |
-| Root overlay | Discarded on each boot | `persist` overlay mode or `force-persist-overlay` flag |
-| Signature settings | None, so nothing installs | Configure roots or policies |
+| Root overlay, with state management | Discarded on each boot | `persist` overlay mode or `force-persist-overlay` flag |
+| Component declarations in bundles | Optional | `require-bundle-components = true` |
+| Signature settings | None, so only root-authorized bundles install | Configure roots or policies |
 | Product and minimum versions | None | Configure in `ctrl.toml` |
 | Bundle encryption | Off | Encrypt when building, configure keys on devices |
 | Data partition encryption | Off | Configure the `luks2-tpm2` driver |
 
-Rugix cannot choose secure values for the last four rows: roots, versions,
-products, and keys are specific to each product, and data partition encryption
-needs a TPM. Rugix Ctrl therefore refuses to install anything until signature
-settings exist, and the integrator configures the rest (R1, R3, R9, R14).
+Rugix cannot choose values for the last five rows on the product's behalf.
+Whether bundles declare components depends on whether the product uses
+compatibility checks at all; roots, versions, products, and keys are specific
+to each product; and data partition encryption needs a TPM. Without signature
+settings, Rugix Ctrl installs only bundles that root explicitly authorizes.
+The integrator configures the rest (R1, R3, R9, R14).
 
 ## Threat Model
 
@@ -592,7 +648,11 @@ fuzz targets per objective. Other system tests are named by file in
   - Mitigations: O2. Rejected blocks are fetched again or the installation
     aborts, update handlers receive only verified blocks, and invalid range
     responses end the download.
-  - Verification: [Integrity](tests/README.md#integrity).
+  - Verification: [Integrity](tests/README.md#integrity), and the unit tests
+    `rejected_downloaded_block_is_retried`,
+    `rejected_local_block_uses_a_priority_fallback`,
+    `invalid_range_responses_are_terminal`, and
+    `corrupted_chunks_are_detected`.
 - **T3: Exploit the parsers of bundles, signatures, envelopes, or bootloader
   environments with malformed input, for example to corrupt memory or exhaust
   resources.**
@@ -616,12 +676,15 @@ fuzz targets per objective. Other system tests are named by file in
     AT4. Boundaries: also TB2.
   - Likelihood: Low. Impact: High.
   - Mitigations: O4 and O5 with R3. The checks run on the authentic header
-    before any payload is read, and app generations are checked again on every
-    switch. Skipping them requires root or `dangerously-insecure`. Separate
-    roots per product keep bundles for other products out entirely (R2). A
+    before any payload is read, and app generations are checked again when
+    they are explicitly activated or rolled back to. Skipping them requires
+    root or `dangerously-insecure`. Separate roots per product keep bundles for
+    other products out entirely (R2). Some exposure remains by design: a
     vulnerable version stays installable until the integrator raises the
-    minimum, and the bootloader's fallback after a failed trial boot is not
-    governed by the checks.
+    minimum, an active app keeps running below a raised minimum until it is
+    updated, bundles without component declarations pass the compatibility
+    check unless the device requires them, and the bootloader's fallback after
+    a failed trial boot is not governed by the checks.
   - Verification: [Admission](tests/README.md#admission) and
     [Rollback Protection](tests/README.md#rollback-protection).
 - **T5: Read the content of an encrypted bundle, for example proprietary
@@ -653,9 +716,10 @@ fuzz targets per objective. Other system tests are named by file in
   from the byte ranges a delta update requests.**
   - STRIDE: Information disclosure. Actors: TA1. Assets: AT7.
   - Likelihood: High. Impact: Low.
-  - Mitigations: None; hiding sizes and access patterns is a non-goal.
-    Integrators whose release structure is sensitive deliver bundles over
-    authenticated channels.
+  - Mitigations: None; hiding sizes and access patterns is a non-goal. HTTPS
+    hides the requested ranges from observers on the network path, but not
+    from the server that delivers the bundle. The content of the blocks stays
+    encrypted either way.
   - Verification: Not applicable.
 
 ### Signing (TB3)
@@ -664,11 +728,16 @@ fuzz targets per objective. Other system tests are named by file in
   CA certificate or a certificate issued for another purpose.**
   - STRIDE: Spoofing. Actors: TA4. Assets: AT1.
   - Likelihood: Low. Impact: High.
-  - Mitigations: Signer certificates must not be CAs, must allow digital
-    signatures if they declare key usage, and must include code signing in
-    their extended key usage. Rugix Bundler refuses to sign with other
-    certificates. A dedicated update CA keeps other certificates from chaining
-    to a trusted root at all (R2).
+  - Mitigations: The control is the trusted root: with a dedicated update CA
+    (R2), only certificates issued for update signing chain to a root that
+    devices trust. Key usage checks add defense in depth: signer certificates
+    must not be CAs, must allow digital signatures if they declare key usage,
+    and must allow code signing if they declare extended key usage. Rugix
+    Bundler refuses to sign with other certificates. Certificates without
+    extended key usage are accepted, so a general-purpose CA as a trusted root
+    would authorize every valid end-entity certificate it issues that permits
+    digital signatures and does not restrict its extended key usage to other
+    purposes.
   - Verification: Unit tests in `crates/libs/rugix-pki/tests/security.rs`.
 - **T10: Exploit a weak or broken signature algorithm, including a future
   attack by quantum computers.**
@@ -685,14 +754,20 @@ fuzz targets per objective. Other system tests are named by file in
   - STRIDE: Spoofing, elevation of privilege. Actors: TA4. Assets: AT1, AT3.
   - Likelihood: Low. Impact: High.
   - Mitigations: The likelihood rates the theft of a key that the integrator
-    protects as R2 requires. A key that satisfies a policy on its own makes its
-    bundles verify like genuine ones, for every type of bundle, so a key meant
-    only for apps is as powerful as any other. Rugix limits the damage:
-    short-lived signer certificates expire, policies can require signatures
-    from independent keys, keys can stay in an HSM through external signing,
-    and trusted roots can be replaced with an update. Without revocation
-    checks, a stolen signer stays usable until its certificate expires or its
-    root is removed.
+    keeps in an HSM or a protected CI environment, as R2 requires. A key that
+    satisfies a policy on its own makes its bundles verify like genuine ones,
+    for every type of bundle, so a key meant only for apps is as powerful as
+    any other. Rugix limits the damage: short-lived signer certificates
+    expire, policies can require signatures from independent keys, keys can
+    stay in an HSM through external signing, and trusted roots can be replaced
+    with an update. Without revocation checks, a stolen signer stays usable
+    until its certificate expires or its root is removed. Requiring
+    independent keys limits what one stolen key can sign but blocks recovery
+    if a required key is lost; the
+    [security guide](https://rugix.org/docs/ctrl/next/integration/security#recovering-from-a-key-compromise)
+    describes how integrators plan for both. Devices that installed a
+    malicious bundle ran the attacker's code as root and need recovery
+    beyond removing the root.
   - Verification: Key custody cannot be tested by Rugix. Unit tests show that a
     device can trust an old and a new root at once and that a policy demands a
     matching signature for each signer requirement.
@@ -711,22 +786,29 @@ fuzz targets per objective. Other system tests are named by file in
 ### Local Clients (TB2) and Writable State (TB7)
 
 - **T13: Use the privileged daemon for operations that a local client should
-  not perform, such as weakening checks, rebooting, or resetting the device.**
+  not perform, such as weakening checks, rebooting, or resetting the device,
+  or to send requests from the device's network position.**
   - STRIDE: Elevation of privilege. Actors: TA2. Assets: AT1, AT2, AT4.
   - Likelihood: Low. Impact: Medium.
   - Mitigations: O7 with R7. Only members of the socket group can connect, and
     the daemon refuses socket directories that others can change. A client can
-    make the device fetch a URL of its choice, within bounded HTTP settings.
+    make the device send HTTP(S) requests to a destination of its choice,
+    including destinations that only the device can reach, within bounded
+    HTTP settings; the responses are used only as bundles. Products that
+    separate networks restrict the group accordingly (R7).
   - Verification: `test_ctrl_daemon.py` and unit tests of the daemon policy,
     the socket, and peer checks.
 - **T14: Block updates by holding the daemon or the update lock, for example
   with slow or oversized requests.**
   - STRIDE: Denial of service. Actors: TA2. Assets: AT4.
-  - Likelihood: Medium. Impact: Low.
+  - Likelihood: Low. Impact: Medium.
   - Mitigations: Requests have size limits checked before allocation and
     deadlines for reading. Only a client with an authenticated bundle holds the
-    update lock, streams must make progress, and closed connections cancel
-    their operation.
+    update lock, streams must send at least 64 KiB per `stream-idle-timeout`,
+    and closed connections cancel their operation. A client with an authentic
+    bundle that keeps making slow progress can still delay other updates,
+    because a verified download has no overall deadline; R7 limits who can do
+    so.
   - Verification: Unit tests of the daemon's request reader, deadlines, and
     cancellation.
 - **T15: Keep unwanted changes on a device, for example after a service was
@@ -734,7 +816,9 @@ fuzz targets per objective. Other system tests are named by file in
   - STRIDE: Tampering. Actors: TA2. Assets: AT1. Boundaries: TB7.
   - Likelihood: Medium. Impact: Medium.
   - Mitigations: O8 with R4. Only paths that the integrator declares persist,
-    and a factory reset returns all state to defaults.
+    and a factory reset returns all state to defaults. A compromised service
+    can still change files in the persistent paths it can write; services
+    that read them treat them as written by that service (R4).
   - Verification: `test_state.py`.
 
 ### Physical Access (TB4)
@@ -746,8 +830,9 @@ fuzz targets per objective. Other system tests are named by file in
   - Mitigations: The product's boot integrity (AS6, R9) covers the system
     partitions. It does not cover the data partition, which holds installed
     apps and persisted state. LUKS2 encryption keeps it confidential but does
-    not detect modified ciphertext; integrators who need integrity of the data
-    partition add it with a custom driver, for example with dm-integrity.
+    not detect modified ciphertext. Integrators who need integrity of the data
+    partition against deliberate modification add it with a custom driver, for
+    example with dm-integrity in a keyed mode.
   - Verification: Boot and storage integrity belong to the product and cannot
     be tested here.
 - **T17: Get a root shell through the console when initialization fails.**
@@ -760,16 +845,20 @@ fuzz targets per objective. Other system tests are named by file in
   decommissioned or transferred device.**
   - STRIDE: Information disclosure. Actors: TA3. Assets: AT5, AT7.
   - Likelihood: Medium. Impact: High.
-  - Mitigations: O9 with R9, R11, and R14. Encryption with `luks2-tpm2` bound
-    to PCRs that reflect secure boot keeps the data partition, including
+  - Mitigations: O9 with R9, R11, R13, and R14. Encryption with `luks2-tpm2`
+    bound to PCRs that reflect secure boot keeps the data partition, including
     pre-shared keys stored there, unreadable when the storage is removed.
-    `rugix-ctrl data wipe` destroys the key of an encrypted partition. On plain
-    partitions, flash storage may still hold old data after a wipe. A key
-    extracted from one device decrypts every bundle wrapped for it, so separate
-    keys per product line or customer limit the exposure.
+    `rugix-ctrl data wipe --yes` schedules a wipe for the next boot, which
+    destroys the key of a partition encrypted by a built-in LUKS2 driver,
+    assuming that LUKS2 erases its key slots from the storage. A custom driver
+    wipes with its own script. On plain partitions, flash storage may still
+    hold old data after a wipe. A key extracted from one device decrypts every
+    bundle wrapped for it, so separate keys per product line or customer limit
+    the exposure.
   - Verification: `test_data_encryption.py` and `test_data_encryption_tpm.py`
-    show that a wipe creates a new volume and key and that a TPM-sealed key
-    survives updates. Whether old data is unrecoverable depends on the storage.
+    show that a wipe creates a new volume whose old state is gone and that a
+    TPM-sealed key survives updates. Whether old data is unrecoverable depends
+    on the storage and cannot be tested here.
 
 ### Device Availability
 
@@ -780,8 +869,9 @@ fuzz targets per objective. Other system tests are named by file in
   - Likelihood: Low. Impact: High.
   - Mitigations: O6 with R10. A full system update writes the spare slot, boots
     it once on trial, and returns to the previous slot unless the update is
-    committed; pre-commit hooks can block a commit. Incremental updates and
-    update handlers change the system without this protection.
+    committed; pre-commit hooks block a commit when their checks fail.
+    Incremental updates and update handlers change the system without this
+    protection.
   - Verification: `test_update_bundle.py` and `test_update_interruption.py`.
 
 ### App Exports (TB5)
@@ -801,10 +891,12 @@ fuzz targets per objective. Other system tests are named by file in
   - STRIDE: Tampering. Actors: TA5. Assets: AT1, AT6.
   - Likelihood: Low. Impact: High.
   - Mitigations: See [Development and Release](#development-and-release).
-    Lockfiles pin all dependencies, new direct dependencies need a code owner's
-    review, and CI checks advisories on every pull request and every night.
-    Releases are built by CI from tags and carry build provenance that
+    Lockfiles pin the dependencies of every build, new direct dependencies are
+    reviewed by a code owner, and CI checks advisories on every pull request
+    and every night. From Rugix 1.6.0 on, releases carry build provenance that
     integrators verify before they build Rugix into their products (R12).
+    Without it, a release's integrity rests on the security of Rugix's GitHub
+    organization and CI.
   - Verification: The `Check and Lint` workflow and the release workflow.
 
 ### Layers of Protection
@@ -815,8 +907,8 @@ fuzz targets per objective. Other system tests are named by file in
 - **AT2:** Configuration in the system image, read-only system, rejection of
   unknown settings, trust widening confined to two audited modules, a daemon
   that cannot change trust.
-- **AT3:** Integrator key custody, dedicated update CA, code-signing extended
-  key usage, short-lived signer certificates, policies that require
+- **AT3:** Integrator key custody, dedicated update CA, key usage checks,
+  short-lived signer certificates, policies that require
   independent keys.
 - **AT4:** A/B slots with trial boot and rollback, pre-commit hooks, bounded
   network and daemon resources.
@@ -847,8 +939,10 @@ planned work are not reasons to accept a risk.
 1. **No exceptions** apply to O1 (authenticity), O2 (integrity), the rule of O3
    that decryption follows authentication, O6 (recoverable system updates),
    and O7 (least privilege for local clients). These must hold by design under
-   the assumptions and be verified by tests that try to defeat them. A way to
-   violate one of them is a vulnerability.
+   the assumptions and be verified by tests that try to defeat them: the tests
+   that `tests/README.md` names for O1 to O3, and those named under T13 and
+   T19. A release requires them to pass. A way to violate one of these
+   objectives is a vulnerability.
 2. **Other residual risks** are acceptable if:
    - their likelihood or their impact is low,
    - their treatment depends on the product's environment or configuration,
@@ -864,22 +958,25 @@ The Product Owner reviews this assessment before each minor or major release.
 
 ### Residual Risks
 
-With the integrator requirements met, all threats except T7, T15, T16, and T18
-have a low likelihood or a low impact. The table records how these four, and
-the other risks that rest on integrator requirements, meet criterion 2.
+The ratings in the threat model assume that integrators meet the requirements
+that each threat names. Under this assumption, all threats except T7, T15,
+T16, and T18 have a low likelihood or a low impact. The table states, for these
+four and for the other risks that rest on integrator requirements, what
+remains and why it is acceptable.
 
-| Threat | Residual risk | Treatment |
+| Threat | What remains | Acceptance |
 | --- | --- | --- |
-| T4 | A vulnerable version stays installable until its minimum is raised; fallback after a failed trial boot is not checked. | Rugix provides product and version checks; R3 tells integrators to declare versions and raise minimums with fixes. |
-| T7 | Withheld updates go unnoticed by the device. | Non-goal; detecting them is the fleet manager's task. |
-| T11 | A stolen key signs bundles that devices accept until its certificate expires or its root is removed. | Rugix supports HSMs, short-lived certificates, multi-signature policies, and root rotation; R2 requires their use. |
-| T13 | Members of the socket group can install authentic bundles, which reboots or activates them. | R7 restricts the group and the enabled features. |
-| T15 | A compromised service changes files in declared persistent paths, which survive reboots until a factory reset. | Rugix discards all other changes on boot; R4 keeps Rugix's configuration out of persistent paths. |
-| T16 | Offline modification of storage, including the data partition. | Rugix does not provide boot or storage integrity; R9 requires them where physical access is a threat, and the intended purpose excludes physically exposed devices without them. |
-| T18 | Data or pre-shared keys on unencrypted storage, and old data on flash after a wipe. | Rugix provides TPM-bound encryption and data wipe; R9, R11, and R14 require them where data must stay confidential. |
-| T20 | Unauthenticated exports. | R8 requires an authenticating tool. |
+| T4 | A vulnerable version stays installable until its minimum is raised, and fallback after a failed trial boot is not checked. | Criterion 2: which versions are vulnerable is the product's knowledge. Rugix provides the checks, and R3 tells integrators to raise minimums with fixes. |
+| T7 | An attacker who controls delivery can withhold updates from a device. | Criterion 2: a device cannot know which release exists. The fleet manager detects stale devices from the versions they report. |
+| T9 | A trusted general-purpose CA would authorize its other certificates. | Criterion 2: the trusted root is the control, and R2 requires a dedicated update CA. |
+| T11 | A stolen key signs bundles that devices accept until its certificate expires or its root is removed. | Criterion 2: low likelihood with keys in an HSM or protected CI (R2). Rugix provides short-lived certificates, multi-signature policies, and root rotation to limit the damage. |
+| T13, T14 | Members of the socket group can install authentic bundles, which reboots or activates them, can delay other updates, and can make the device send requests. | Criterion 2: low likelihood when only trusted users and services are members (R7). |
+| T15 | A compromised service changes files in persistent paths it can write, which survive until a factory reset. | Criterion 2: Rugix discards all other changes on boot, its own state is protected (AS7), and R4 keeps its configuration out of persistent paths. |
+| T16 | An attacker with physical access modifies the data partition offline. | Criterion 2: boot integrity is the platform's, and R9 requires it where physical access is a threat. Data partition integrity is added where the product needs it. |
+| T18 | An attacker with physical access reads unencrypted storage, or old data after a wipe on plain flash. | Criterion 2: Rugix provides TPM-bound encryption and data wipe, and R9, R11, R13, and R14 tell integrators where to use them. |
+| T20 | Exports have no authentication of their own. | Criterion 2: R8 requires an authenticating tool. |
 
-No residual risk is open.
+All residual risks meet the acceptance criteria.
 
 ### Essential Requirements
 
@@ -895,9 +992,11 @@ contains Rugix.
   - Product: Its own risk assessment, which can build on this one.
 - **(2)(a) No known exploitable vulnerabilities.** Applies: Yes.
   - Rugix: Dependencies are checked against advisory databases on every pull
-    request and every night. A release is published only after these checks
-    pass, with exceptions and their reasons recorded in `deny.toml` and
-    `osv-scanner.toml`, together with SBOMs for further monitoring.
+    request and every night, and a release is published only after these
+    checks pass. A known vulnerability is either fixed or assessed as not
+    exploitable in Rugix, and the assessment is recorded with its exception in
+    `deny.toml` or `osv-scanner.toml`. Releases include SBOMs for further
+    monitoring.
   - Evidence: T21, [Development and Release](#development-and-release).
   - Product: Keeping Rugix up to date (R12).
 - **(2)(b) Secure by default, reset to original state.** Applies: Yes.
@@ -963,8 +1062,10 @@ contains Rugix.
   - Evidence: [Privileged Daemon](#privileged-daemon).
   - Product: Collecting and monitoring logs, and the user's option to opt out.
 - **(2)(m) Secure removal of data and settings.** Applies: Yes.
-  - Rugix: Wipes the data partition, with cryptographic erasure for encrypted
-    partitions, and resets state.
+  - Rugix: `rugix-ctrl data wipe` replaces the data partition, with
+    cryptographic erasure for partitions of the built-in LUKS2 drivers.
+    `rugix-ctrl state reset` returns state to defaults but keeps the
+    partition and its key.
   - Evidence: T18.
   - Product: Removing data outside the data partition, using encryption where
     data must be unrecoverable, and transferring data securely where
@@ -981,9 +1082,8 @@ Silitics maintains Rugix rather than its functions:
   GitHub security advisories for fixed vulnerabilities.
 - **Components:** Every release includes CycloneDX SBOMs, and CI monitors
   dependencies against advisory databases (T21).
-- **Fixes:** Security fixes are released free of charge in the newest minor
-  release line, as described in [Support](#support), with release notes that
-  name them.
+- **Fixes:** Security fixes are released as described in
+  [Support](#support), with release notes and advisories that name them.
 - **Distribution:** Releases carry build provenance that integrators can
   verify (T21). Products distribute updates that contain Rugix through their
   own authenticated channels, typically Rugix itself.
@@ -1002,15 +1102,18 @@ explains how to meet each of them.
 - **R2:** Use a dedicated CA for update signing and a separate root per product
   or product line. Keep signing keys in an HSM or a protected CI environment,
   protect every key that satisfies a policy alike, whatever bundles it is meant
-  for, and issue short-lived signer certificates with code-signing extended key
-  usage. Consider policies that require signatures from independent keys, and
-  plan root rotation and recovery from key compromise before devices ship.
+  for, and issue short-lived signer certificates, preferably with code-signing
+  extended key usage. Consider policies that require signatures from
+  independent keys, and plan root rotation and recovery from key compromise
+  before devices ship.
 - **R3:** Declare the version and products of every bundle, configure the
   device's product and minimum versions, and raise the minimums in the update
   that fixes a vulnerability.
 - **R4:** Ship Rugix's configuration, components, and hooks as part of the
-  system image, do not persist the paths that contain them, and keep the
-  overlay in its default `discard` mode in production.
+  system image, and do not persist the paths that contain them. Keep the
+  overlay in its default `discard` mode in production, without the
+  `force-persist-overlay` flag. Treat files in persistent paths as written by
+  the services that can write them.
 - **R5:** Keep the device clock correct, for example with authenticated time
   synchronization or a real-time clock.
 - **R6:** Install and maintain the CA certificates needed for HTTPS update
@@ -1029,8 +1132,10 @@ explains how to meet each of them.
   and update handlers safe to repeat and their side effects recoverable,
   because they bypass the trial boot.
 - **R11:** Before decommissioning or transferring a device, run
-  `rugix-ctrl data wipe`, and erase data outside the data partition with
-  platform-specific means.
+  `rugix-ctrl data wipe --yes`, let the device complete the wipe on its next
+  boot, and erase data outside the data partition with platform-specific
+  means. Use a built-in LUKS2 driver, or a custom driver with a wipe script,
+  where old data must be unrecoverable.
 - **R12:** Build products from verified Rugix releases, ship fixed versions of
   Rugix in the product's updates, and monitor Rugix's security advisories and
   SBOMs. Harden the operating system, and do not ship development or example
@@ -1053,13 +1158,17 @@ review: the trusted core and signature verification, parsers of untrusted
 input, the modules that may widen trust, compatibility and version checks, the
 privileged daemon, init, boot flows, state management, packaging, dependency
 declarations, advisory exceptions, the release workflow, and this document.
-[`CODEOWNERS`](.github/CODEOWNERS) lists the exact paths and their reviewers.
+[`CODEOWNERS`](.github/CODEOWNERS) lists the exact paths and requests the
+review of their owners; the repository's branch rules make the approval
+mandatory.
 
 ### Dependencies
 
-Lockfiles pin all dependencies, and builds use them unchanged. New direct
-dependencies change a `Cargo.toml` and thus need a code owner's review, while
-updates of existing ones change only `Cargo.lock`. CI checks licenses,
+Lockfiles pin the dependencies of every build, and builds use them unchanged.
+The system tests are the exception: they build their virtual machines with
+the current Rugix Bakery image, which does not enter release artifacts. New
+direct dependencies change a `Cargo.toml` and thus need a code owner's review,
+while updates of existing ones change only `Cargo.lock`. CI checks licenses,
 sources, and advisories with `cargo-deny` and `osv-scanner` on every pull
 request and every night. Each advisory exception in `deny.toml` or
 `osv-scanner.toml` states its reason.
@@ -1068,16 +1177,17 @@ request and every night. Each advisory exception in `deny.toml` or
 
 Every pull request runs the unit tests, Clippy with the trust lint, the
 compile-fail tests of the trusted core, the dependency checks, and each fuzz
-target for 30 seconds. The system tests run Rugix Ctrl in virtual machines and
-check every security objective end to end, as
-[`tests/README.md`](tests/README.md) describes.
+target for 30 seconds. The system tests run Rugix Ctrl in virtual machines.
+They check O1 to O5 end to end, as [`tests/README.md`](tests/README.md)
+describes, and the daemon, update recovery, state management, and init in
+the tests named in the threat model.
 
 ### Releases
 
 CI builds every release from a release tag after all checks and system tests
-pass. It publishes the release with `SHA256SUMS`, CycloneDX SBOMs, and build
-provenance, which shows that each asset was built by the release workflow from
-the tag. The provenance is signed through Sigstore with a certificate for the
+pass. It publishes the release with `SHA256SUMS`, CycloneDX SBOMs, and, from
+Rugix 1.6.0 on, build provenance, which shows that each asset was built by the
+release workflow from the tag. The provenance is signed through Sigstore with a certificate for the
 workflow's identity, so Silitics holds no long-lived release signing key.
 [`RELEASING.md`](RELEASING.md#verify-a-release) explains how to verify a
 release.
@@ -1087,11 +1197,11 @@ this repository are for tests only.
 
 ### Support
 
-Silitics releases security fixes for the newest minor release line of Rugix
-Ctrl and Rugix Bundler, free of charge. Upgrading to it is the way to receive
-fixes; the changelog states any action that an upgrade requires. Silitics
-announces the end of maintenance of a major version at least twelve months in
-advance.
+The [security policy](https://github.com/rugix/.github/blob/main/SECURITY.md#supported-versions)
+states which releases receive security fixes: the newest minor release line.
+Upgrading to it is the way to receive fixes, and the changelog states any
+action that an upgrade requires. This model makes no further commitment about
+how long releases are supported.
 
 ## What Is Not a Vulnerability
 
@@ -1111,6 +1221,8 @@ described here, please report it privately anyway.
   minimum version, or component requirement forbids (T4).
 - Accepting a signer whose certificate was compromised but has not expired
   (T11).
+- Accepting a signer certificate without extended key usage that chains to a
+  trusted root (T9).
 - Accepting a bundle that satisfies any one of several configured signature
   policies.
 - Effects of an incorrect device clock (T12).
