@@ -13,6 +13,7 @@ use der::asn1::OctetString;
 use rugix_pki::CmsSigner;
 use rugix_pki::CmsSignerBuilder;
 use rugix_pki::CmsVerifier;
+use rugix_pki::PkiError;
 use rugix_pki::RsaHashAlgorithm;
 use rugix_pki::RsaSignatureMode;
 use rugix_pki::SignatureAlgorithm;
@@ -994,12 +995,12 @@ fn signing_rejects_mismatched_private_keys() {
     ] {
         let key = Command::new("openssl").args(key_args).output().unwrap();
         assert!(key.status.success(), "{key_args:?}");
-        let error = CmsSigner::new(certificate, &key.stdout)
-            .err()
-            .expect("accepted a private key that does not match the signer");
         assert!(
-            error.to_string().contains("does not match"),
-            "{key_args:?}: {error}"
+            matches!(
+                CmsSigner::new(certificate, &key.stdout),
+                Err(PkiError::KeyMismatch)
+            ),
+            "expected a key mismatch for {key_args:?}"
         );
     }
 }
