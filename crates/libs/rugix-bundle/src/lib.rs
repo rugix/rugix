@@ -153,6 +153,7 @@ mod tests {
         assert!(largest < NumBytes::mebibytes(258));
     }
 
+    /// A failed output writer preserves an existing destination file.
     #[test]
     fn failed_atomic_output_preserves_existing_file() {
         let tempdir = tempfile::tempdir().unwrap();
@@ -168,6 +169,7 @@ mod tests {
         assert!(paths_refer_to_same_file(&output, &output).unwrap());
     }
 
+    /// A failed output rename preserves the existing destination.
     #[test]
     fn failed_atomic_output_rename_preserves_existing_destination() {
         let tempdir = tempfile::tempdir().unwrap();

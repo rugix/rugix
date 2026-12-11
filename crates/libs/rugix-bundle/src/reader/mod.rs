@@ -833,6 +833,7 @@ mod tests {
         assert!(output.len() <= 1024 + 16);
     }
 
+    /// The bundle reader enforces resource limits on signature metadata.
     #[test]
     fn signature_metadata_resource_limits() {
         let max_size = crate::signature::MAX_CMS_SIGNATURE_SIZE;
@@ -922,6 +923,7 @@ mod tests {
         );
     }
 
+    /// Opening a bundle requires the expected root segment.
     #[test]
     fn bundle_reader_requires_the_bundle_root_segment() {
         let mut bytes = Vec::new();
@@ -936,6 +938,7 @@ mod tests {
         );
     }
 
+    /// Each declared payload must have its corresponding segment.
     #[test]
     fn bundle_reader_requires_each_payload_segment() {
         let payload_header = format::PayloadHeader {
@@ -1030,6 +1033,7 @@ mod tests {
         assert!(format!("{error:?}").contains("has no block encoding"));
     }
 
+    /// Reading a bundle rejects payloads absent from its header.
     #[test]
     fn bundle_reader_rejects_more_payloads_than_the_header_declares() {
         let mut bytes = Vec::new();
@@ -1047,6 +1051,7 @@ mod tests {
         assert!(reader.next_payload().is_err());
     }
 
+    /// Unknown tags are accepted only when the format marks them optional.
     #[test]
     fn optional_tags_are_skipped_but_unknown_required_tags_are_rejected() {
         fn bundle_with_metadata(tag: crate::format::stlv::Tag) -> Vec<u8> {
@@ -1083,6 +1088,8 @@ mod tests {
         );
     }
 
+    /// The reader returns errors for malformed and truncated inputs across bundle
+    /// segments.
     #[test]
     fn malformed_and_truncated_bundle_corpus_returns_errors() {
         fn read_all(bytes: &[u8]) -> crate::BundleResult<()> {

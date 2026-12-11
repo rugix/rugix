@@ -496,6 +496,8 @@ mod tests {
         table.validate().unwrap();
     }
 
+    /// The last usable GPT block moves with disk growth and leaves room for the backup
+    /// table.
     #[test]
     fn gpt_last_usable_tracks_disk_size() {
         let mut table = PartitionTable::new(

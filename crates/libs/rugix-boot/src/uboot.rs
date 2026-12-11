@@ -146,10 +146,16 @@ fn crc32(data: &[u8]) -> [u8; 4] {
 mod tests {
     use super::*;
 
+    /// The shipped U-Boot environments decode to the partition for their boot group.
     #[test]
-    fn test_decode_env() {
-        UBootEnv::from_bytes(include_bytes!("../assets/bootpart.a.env")).unwrap();
-        UBootEnv::from_bytes(include_bytes!("../assets/bootpart.b.env")).unwrap();
+    fn shipped_environments_select_their_boot_partitions() {
+        for (encoded, slot) in [
+            (include_bytes!("../assets/bootpart.a.env").as_slice(), "2"),
+            (include_bytes!("../assets/bootpart.b.env").as_slice(), "3"),
+        ] {
+            let environment = UBootEnv::from_bytes(encoded).unwrap();
+            assert_eq!(environment.get("bootpart"), Some(slot));
+        }
     }
 
     /// Verifies that environments round-trip and reject entries they cannot hold.

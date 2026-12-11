@@ -1064,6 +1064,8 @@ mod tests {
         assert!(read_reset_request(&directory.path().join("missing")).is_err());
     }
 
+    /// Persistent state accepts a leading root while rejecting unsafe relative
+    /// components.
     #[test]
     fn persistent_state_paths_are_validated_after_stripping_one_root() {
         assert_eq!(
@@ -1077,6 +1079,7 @@ mod tests {
         }
     }
 
+    /// State backup names cannot refer to nested files or parent directories.
     #[test]
     fn state_backup_names_are_single_components() {
         assert!(validated_profile_name("default.20260713").is_ok());
@@ -1085,6 +1088,8 @@ mod tests {
         }
     }
 
+    /// The data mount policy decides when failure is fatal and when to continue with
+    /// ephemeral data.
     #[test]
     fn data_mount_policy_covers_normal_failure_and_ephemeral_modes() {
         assert_eq!(data_mount_error_policy::<&str>(Ok(()), false), Ok(None));
@@ -1098,6 +1103,7 @@ mod tests {
         );
     }
 
+    /// Deferred boot requires a known recorded target or an unambiguous legacy spare.
     #[test]
     fn recorded_and_legacy_deferred_targets_are_resolved_safely() {
         let groups = ["a", "b"];

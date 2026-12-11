@@ -945,6 +945,7 @@ mod tests {
         assert_eq!(value, 42);
     }
 
+    /// Visual height counts wrapped lines, empty lines, and trailing newlines.
     #[test]
     fn test_measure_visual_height() {
         assert_eq!(VisualHeight::measure("", VisualWidth(5)), VisualHeight(1));

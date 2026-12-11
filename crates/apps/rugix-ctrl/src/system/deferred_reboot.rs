@@ -58,6 +58,7 @@ mod tests {
     use super::read_deferred_reboot_target_at;
     use super::set_deferred_reboot_target_at;
 
+    /// The deferred reboot marker records a versioned target and accepts legacy markers.
     #[test]
     fn deferred_reboot_targets_are_versioned_and_legacy_markers_remain_readable() {
         let tempdir = tempfile::tempdir().unwrap();
@@ -72,6 +73,7 @@ mod tests {
         assert_eq!(read_deferred_reboot_target_at(&marker).unwrap(), None);
     }
 
+    /// Readers reject deferred reboot markers with an unsupported version.
     #[test]
     fn unknown_deferred_reboot_marker_versions_are_rejected() {
         let tempdir = tempfile::tempdir().unwrap();

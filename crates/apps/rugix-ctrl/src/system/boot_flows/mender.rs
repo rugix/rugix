@@ -446,6 +446,8 @@ mod tests {
     use super::usable_mender_grub_envs;
     use super::validate_mender_layout;
 
+    /// Mender reports the committed group throughout trial, commit, and fallback
+    /// transitions.
     #[test]
     fn default_group_covers_stable_trial_commit_and_rollback_states() {
         let cases = [
@@ -468,12 +470,14 @@ mod tests {
         }
     }
 
+    /// Mender rejects environment variables that identify unconfigured partitions.
     #[test]
     fn unknown_boot_partitions_are_rejected() {
         assert!(mender_default_group(4, false, 2, 3).is_err());
         assert!(mender_default_group(4, true, 2, 3).is_err());
     }
 
+    /// Mender requires two boot groups with distinct partition numbers.
     #[test]
     fn layout_requires_two_groups_and_distinct_partitions() {
         assert!(validate_mender_layout(2, 2, 3).is_ok());
@@ -482,6 +486,8 @@ mod tests {
         assert!(validate_mender_layout(2, 2, 2).is_err());
     }
 
+    /// Mender writes the environment values required for trial boot, commit, and
+    /// rollback.
     #[test]
     fn state_values_cover_trial_commit_and_rollback_transitions() {
         let values = |group, trial| {
@@ -507,6 +513,7 @@ mod tests {
         assert_eq!(rolled_back_a, stable_a);
     }
 
+    /// A failed Mender GRUB environment write propagates to its caller.
     #[test]
     fn grub_redundancy_write_failures_are_propagated() {
         let tempdir = tempfile::tempdir().unwrap();

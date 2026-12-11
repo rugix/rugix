@@ -300,6 +300,8 @@ mod tests {
         assert!(result.is_err());
     }
 
+    /// Parallel block encoding fails when the source becomes shorter than its advertised
+    /// length.
     #[test]
     fn payload_truncation_during_parallel_encoding_returns_an_error() {
         let tempdir = tempfile::tempdir().unwrap();

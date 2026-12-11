@@ -184,6 +184,8 @@ mod tests {
         )
     }
 
+    /// The custom boot controller reports stable and trial states and handles commit,
+    /// rollback, and invalid responses.
     #[test]
     fn controller_protocol_covers_stable_trial_commit_rollback_and_invalid_states() {
         let tempdir = tempfile::tempdir().unwrap();

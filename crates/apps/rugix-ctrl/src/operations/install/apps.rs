@@ -883,6 +883,7 @@ mod tests {
         assert_eq!(stored, content);
     }
 
+    /// App bundle destinations must stay within the generation directory.
     #[test]
     fn app_bundle_paths_are_validated_before_installation() {
         let valid = [
@@ -925,6 +926,7 @@ mod tests {
         assert!(format!("{error:?}").contains("more than one app"));
     }
 
+    /// App archive extraction refuses paths that could escape or redirect writes.
     #[test]
     fn app_archive_validation_rejects_escaping_and_redirected_paths() {
         fn archive_with<F>(build: F) -> tempfile::NamedTempFile

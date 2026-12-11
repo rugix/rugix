@@ -681,6 +681,7 @@ mod tests {
         assert!(tar_append_dir(&mut archive, "files", &src).is_err());
     }
 
+    /// App archives reject includes that collide with reserved paths or other entries.
     #[test]
     fn app_archive_includes_reject_reserved_and_duplicate_paths() {
         let tempdir = tempfile::tempdir().unwrap();
@@ -723,6 +724,7 @@ mod tests {
         assert!(result.is_err());
     }
 
+    /// Packing an app carries its component declarations into the bundle.
     #[test]
     fn app_bundle_includes_component_files() {
         let tempdir = tempfile::tempdir().unwrap();

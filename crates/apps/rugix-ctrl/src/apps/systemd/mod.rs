@@ -85,6 +85,7 @@ mod tests {
 
     use super::run_with;
 
+    /// A failed systemctl invocation propagates to the app orchestrator.
     #[test]
     fn systemctl_failures_are_not_reported_as_success() {
         assert!(

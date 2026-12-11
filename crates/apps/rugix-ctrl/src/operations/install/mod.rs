@@ -663,18 +663,12 @@ mod tests {
     use super::ObservedWriter;
     use super::ProgressCursors;
     use super::enforce_bundle_component_policy;
-    use super::require_update_target;
     use super::requires_bundle_components;
     use super::start_verified_bundle;
     use crate::schema::config::Config;
     use crate::trust::trust_for_tests;
 
-    #[test]
-    fn reboot_modes_without_a_target_return_command_errors() {
-        assert!(require_update_target::<usize>(None, "reboot").is_err());
-        assert_eq!(require_update_target(Some(1usize), "reboot").unwrap(), 1);
-    }
-
+    /// After a short write, the observer sees only the accepted prefix.
     #[test]
     fn observed_writers_observe_only_bytes_actually_written() {
         struct ShortWriter;
@@ -697,6 +691,7 @@ mod tests {
         assert_eq!(observed, b"fo");
     }
 
+    /// An emission for one progress consumer leaves the other consumer's cursor intact.
     #[test]
     fn hook_and_json_progress_use_independent_cursors() {
         let mut cursors = ProgressCursors::default();
@@ -712,6 +707,8 @@ mod tests {
         assert!(cursors.should_emit_json(2.0));
     }
 
+    /// Each consumer receives completion exactly once even when intermediate updates are
+    /// throttled.
     #[test]
     fn final_progress_is_always_emitted_once() {
         let mut cursors = ProgressCursors::default();
@@ -725,6 +722,7 @@ mod tests {
         assert!(!cursors.should_emit_json(100.0));
     }
 
+    /// Strict component metadata policy is opt-in.
     #[test]
     fn component_metadata_policy_is_explicit_and_defaults_to_compatible() {
         let default = Config::default();

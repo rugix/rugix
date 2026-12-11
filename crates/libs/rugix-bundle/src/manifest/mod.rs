@@ -190,6 +190,7 @@ mod tests {
         )
     }
 
+    /// A bundle manifest accepts only payload paths confined to the source directory.
     #[test]
     fn manifest_payload_paths_are_confined() {
         let valid = BundleManifest::new(UpdateType::Full, vec![slot_payload("system.img")].into());

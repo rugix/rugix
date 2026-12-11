@@ -331,6 +331,7 @@ pub(crate) fn validate_names<'n>(
 mod tests {
     use super::validate_names;
 
+    /// Slot names must be safe relative paths with no overlapping destinations.
     #[test]
     fn names_must_be_disjoint_relative_paths() {
         assert!(validate_names("slot", ["system-a", "system/a", "system/b"]).is_ok());

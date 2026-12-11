@@ -128,6 +128,7 @@ mod tests {
     use crate::schema::output::StateInfoOutput;
     use crate::schema::output::SystemInfoOutput;
 
+    /// System info omits the boot field when no boot information is available.
     #[test]
     fn system_info_without_boot_omits_boot_field() {
         let output = SystemInfoOutput::new(Default::default(), StateInfoOutput::Disabled);

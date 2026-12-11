@@ -699,6 +699,7 @@ mod tests {
         }
     }
 
+    /// Both range reads and sequential reads reconstruct the encoded payload.
     #[test]
     fn encoded_payloads_work_with_ranged_and_streaming_inputs() {
         for chunker in ["fixed-16", "casync-16"] {

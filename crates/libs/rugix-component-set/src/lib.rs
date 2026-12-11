@@ -728,29 +728,24 @@ impl fmt::Display for CapabilityId {
 mod tests {
     use super::*;
 
+    /// The capability listing attributes both implicit and explicit capabilities to the
+    /// provider.
     #[test]
-    fn ids_are_typed_but_remain_ergonomic() {
-        let component_id = ComponentId::from("app.gateway");
-        let capability_id = CapabilityId::from("service.modbus");
-        let claim_id = ClaimId::from("network.tcp.502");
-        let component = Component::new(component_id.clone())
-            .with_provided_capability(Capability::new(capability_id.clone()))
-            .with_claim(Claim::new(claim_id.clone()));
-        let set = ComponentSet::new(vec![component]);
-
-        assert_eq!(set.components()[0].id(), &component_id);
-        assert_eq!(set.components()[0].provides()[0].id(), &capability_id);
-        assert_eq!(set.components()[0].claims()[0].id(), &claim_id);
+    fn listed_capabilities_identify_their_provider() {
+        let set = ComponentSet::new(vec![
+            Component::new("app.gateway")
+                .with_provided_capability(Capability::new("service.modbus")),
+        ]);
 
         let provided = set.provided_capabilities();
-        assert_eq!(provided[0].provider, component_id);
-        assert_eq!(
-            provided[0].capability.id(),
-            &CapabilityId::from("app.gateway")
-        );
-        assert_eq!(provided[1].capability.id(), &capability_id);
+        assert_eq!(provided.len(), 2);
+        for (entry, id) in provided.iter().zip(["app.gateway", "service.modbus"]) {
+            assert_eq!(entry.provider.as_str(), "app.gateway");
+            assert_eq!(entry.capability.id().as_str(), id);
+        }
     }
 
+    /// A requirement can match a component's own ID and version as a capability.
     #[test]
     fn requirement_selectors_match_implicit_component_capabilities() {
         let app = Component::versioned("app.analytics", "1.0.0")
@@ -761,6 +756,7 @@ mod tests {
         assert!(set.check().is_consistent());
     }
 
+    /// A requirement can match hardware capabilities independently of the component's ID.
     #[test]
     fn requirement_selectors_can_match_hardware_capabilities() {
         let os = system("5.2.0")
@@ -773,6 +769,7 @@ mod tests {
         assert!(set.check().is_consistent());
     }
 
+    /// A missing capability is reported with the requirement that could not be satisfied.
     #[test]
     fn unsatisfied_requirement_selector_is_reported() {
         let app = Component::new("app.analytics").with_requirement(
@@ -788,6 +785,7 @@ mod tests {
         ));
     }
 
+    /// A conflict selector reports the installed component whose capability matches.
     #[test]
     fn conflict_selectors_are_reported() {
         let first = Component::new("app.gateway-a")
@@ -805,6 +803,7 @@ mod tests {
         ));
     }
 
+    /// A component set detects declarations with the same component ID.
     #[test]
     fn duplicate_component_ids_are_reported() {
         let set = ComponentSet::new(vec![system("5.1.0"), system("5.2.0")]);
@@ -816,6 +815,7 @@ mod tests {
         ));
     }
 
+    /// A component set detects claims to the same resource from different components.
     #[test]
     fn duplicate_claims_are_reported() {
         let first = Component::new("app.gateway-a").with_claim(Claim::new("network.tcp.502"));
@@ -833,6 +833,7 @@ mod tests {
         ));
     }
 
+    /// Repeating a claim within one component does not introduce a conflict.
     #[test]
     fn duplicate_claims_within_one_component_are_ignored() {
         let component = Component::new("app.gateway")
@@ -843,6 +844,7 @@ mod tests {
         assert!(set.check().is_consistent());
     }
 
+    /// A resource claim cannot satisfy a capability requirement.
     #[test]
     fn claims_do_not_satisfy_requirements() {
         let provider = Component::new("app.gateway").with_claim(Claim::new("network.tcp.502"));
@@ -857,6 +859,8 @@ mod tests {
         ));
     }
 
+    /// Install admission reports requirements of the added component that would remain
+    /// unsatisfied.
     #[test]
     fn install_check_reports_new_component_requirement_selectors() {
         let set = ComponentSet::new(vec![system("5.2.0")]);
@@ -868,6 +872,7 @@ mod tests {
         assert!(!report.is_consistent());
     }
 
+    /// Removal admission reports dependents that would lose a required capability.
     #[test]
     fn remove_check_reports_broken_dependents() {
         let runtime = Component::versioned("runtime.docker-compose", "2.29.0").unwrap();
@@ -884,6 +889,8 @@ mod tests {
         ));
     }
 
+    /// Replacement admission detects a downgrade that would break an app's OS
+    /// requirement.
     #[test]
     fn replace_check_detects_os_downgrade_breaking_an_app() {
         let app = Component::new("app.analytics")
@@ -897,6 +904,7 @@ mod tests {
         assert!(upgrade.is_consistent());
     }
 
+    /// Repeating an ID in a replacement request leaves the resulting set unchanged.
     #[test]
     fn replace_check_allows_duplicate_remove_ids() {
         let set = ComponentSet::new(vec![system("5.2.0")]);
@@ -905,6 +913,7 @@ mod tests {
         assert!(report.is_consistent());
     }
 
+    /// Removing a missing ID is valid when the remaining set is consistent.
     #[test]
     fn remove_check_ignores_missing_component_id() {
         let set = ComponentSet::new(vec![system("5.2.0")]);
@@ -914,6 +923,7 @@ mod tests {
         assert_eq!(set.components().len(), 1);
     }
 
+    /// Installing an ID already present in the set reports a duplicate.
     #[test]
     fn install_check_reports_duplicate_component_id() {
         let set = ComponentSet::new(vec![system("5.2.0")]);

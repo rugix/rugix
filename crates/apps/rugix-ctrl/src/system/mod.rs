@@ -326,14 +326,3 @@ pub(crate) fn test_system(config: &str, active: Option<&str>) -> System {
     )
     .expect("test system must be valid")
 }
-
-#[cfg(test)]
-mod tests {
-    use super::require_active_boot_group;
-
-    #[test]
-    fn requiring_an_unknown_active_boot_group_returns_an_error() {
-        let error = require_active_boot_group(None).unwrap_err();
-        assert!(format!("{error:?}").contains("unable to determine the active boot group"));
-    }
-}

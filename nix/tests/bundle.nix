@@ -22,6 +22,7 @@ let
         }
         {
           filename = "second";
+          block-encoding.chunker = "fixed-64";
           delivery = {
             type = "slot";
             slot = "custom-boot";
@@ -41,7 +42,10 @@ pkgs.runCommand "bundle-round-trip"
     nativeBuildInputs = bundle.nativeBuildInputs ++ [ pkgs.python3 ];
   }
   ''
-    test "$(cat ${bundle}/test-update.rugixb-hash)" = "$(rugix-bundler hash ${bundle}/test-update.rugixb)"
+    expected_hash=$(cat ${bundle}/test-update.rugixb-hash)
+    actual_hash=$(rugix-bundler hash ${bundle}/test-update.rugixb)
+    test -n "$expected_hash"
+    test "$actual_hash" = "$expected_hash"
     rugix-bundler unpack ${bundle}/test-update.rugixb unpacked
     cmp ${first} 'unpacked/payloads/nested/first payload'
     cmp ${second} unpacked/payloads/second

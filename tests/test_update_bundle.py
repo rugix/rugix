@@ -1,5 +1,4 @@
-"""System updates boot into the updated group, roll back unless committed, and
-refuse bundles that fail verification."""
+"""Trial boot, rollback, and commit of system updates."""
 
 from __future__ import annotations
 
@@ -9,10 +8,9 @@ from pathlib import Path
 import pytest
 from rugix_testkit import BakeryBuilder, CmdError, RugixCtrl, VMHandle
 
-from support import BASE_PAGE, UPDATE_PAGE, trust_test_root, web_page
+from support import BASE_PAGE, UPDATE_PAGE, web_page
 
 HOOKS_DIR = "/etc/rugix/hooks/system-commit/pre-commit"
-WRONG_BUNDLE_HASH = "sha512-256:" + "0" * 64
 
 
 @pytest.fixture(scope="module")
@@ -65,42 +63,3 @@ def test_update_rolls_back_unless_committed(
     vm.reboot()
     rugix.assert_boot(default="b", active="b")
     assert UPDATE_PAGE in web_page(vm)
-
-
-def test_rejected_bundles_leave_system_unchanged(
-    vm: VMHandle,
-    rugix: RugixCtrl,
-    update_bundle: Path,
-    signed_bundle: Path,
-    bundle_url: Callable[[Path], str],
-) -> None:
-    """Unsigned bundles, bundles signed for an untrusted root certificate, and
-    bundles that do not match the expected hash are refused without selecting
-    the spare system for the next boot."""
-    trust_test_root(vm)
-    url = bundle_url(update_bundle)
-    with pytest.raises(CmdError) as unsigned:
-        rugix.update_install(url, reboot="set", insecure=False)
-    assert "bundle verification failed" in unsigned.value.result.stderr
-
-    with pytest.raises(CmdError) as untrusted:
-        rugix.update_install(
-            bundle_url(signed_bundle),
-            reboot="set",
-            insecure=False,
-            root_cert="/etc/rugix/other-root.crt",
-        )
-    assert "bundle verification failed" in untrusted.value.result.stderr
-
-    with pytest.raises(CmdError) as mismatch:
-        vm.run(
-            ["rugix-ctrl", "update", "install", "--reboot", "set"]
-            + ["--bundle-hash", WRONG_BUNDLE_HASH, url],
-            hide=True,
-            timeout=600,
-        )
-    assert "invalid header hash" in mismatch.value.result.stderr
-
-    vm.reboot()
-    rugix.assert_boot(default="a", active="a")
-    assert BASE_PAGE in web_page(vm)

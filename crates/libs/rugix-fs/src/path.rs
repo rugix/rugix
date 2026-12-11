@@ -146,6 +146,7 @@ mod tests {
     use super::ValidatedRelativePath;
     use super::ensure_no_symlink_components;
 
+    /// Portable file paths must contain at least one normal component and stay relative.
     #[test]
     fn accepts_only_nonempty_normal_relative_paths() {
         for path in ["file", "directory/file", "a-b_c/123"] {
@@ -153,6 +154,7 @@ mod tests {
         }
     }
 
+    /// Path validation rejects traversal and names that are unsafe on supported hosts.
     #[test]
     fn rejects_unsafe_and_nonportable_paths() {
         for path in [
@@ -173,6 +175,7 @@ mod tests {
         }
     }
 
+    /// Checking an output path detects symlinks in existing parent components.
     #[cfg(unix)]
     #[test]
     fn rejects_nested_existing_symlink_components() {

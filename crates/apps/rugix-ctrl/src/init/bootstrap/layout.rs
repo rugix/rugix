@@ -138,9 +138,10 @@ mod tests {
     use super::generic_efi_partition_schema;
     use super::generic_mbr_partition_schema;
 
-    /// Verifies that a typical MBR image is repartitioned into the default layout.
+    /// The default MBR layout preserves the first system partition's start and adds
+    /// the second system partition and data partition inside the extended partition.
     #[test]
-    fn test_repart_mbr() {
+    fn default_mbr_layout_places_system_and_data_in_extended_partition() {
         let mut old_table = PartitionTable::new(
             DiskId::Mbr(MbrId::new(0x123456)),
             // 16 GiB in 512-byte blocks, within the 2 TiB that MBR can address.
@@ -182,11 +183,27 @@ mod tests {
             bootable: false,
         });
         old_table.validate().unwrap();
-        repart(
+        let new_table = repart(
             &old_table,
             &generic_mbr_partition_schema(NumBytes::gibibytes(4)),
         )
+        .unwrap()
         .unwrap();
+        new_table.validate().unwrap();
+        let [_, _, _, extended, system_a, system_b, data] = new_table.partitions.as_slice() else {
+            panic!("expected three boot partitions and four extended layout entries");
+        };
+        assert_eq!(extended.ty, mbr_types::EXTENDED);
+        assert_eq!(system_a.start, old_table.partitions[4].start);
+        for (number, partition) in [(5, system_a), (6, system_b), (7, data)] {
+            assert_eq!(partition.number, number);
+            assert_eq!(partition.ty, mbr_types::LINUX);
+            assert!(partition.start >= extended.start && partition.end() <= extended.end());
+        }
+        let system_blocks = NumBlocks::new(4 * 1024 * 1024 * 1024 / 512);
+        assert_eq!(system_a.size, system_blocks);
+        assert_eq!(system_b.size, system_blocks);
+        assert_eq!(data.end(), extended.end());
     }
 
     /// Verifies that a typical GPT image is repartitioned into the default layout and

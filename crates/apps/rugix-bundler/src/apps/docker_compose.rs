@@ -924,6 +924,7 @@ mod tests {
         serde_yaml_ng::from_str(content).expect("test compose should parse")
     }
 
+    /// Compose image plans distinguish registry sources from images supplied locally.
     #[test]
     fn plans_registry_and_local_sources() {
         let compose = load_test_compose(
@@ -950,6 +951,7 @@ services:
         assert_eq!(images[1].source_ref, "localhost/example/local:latest");
     }
 
+    /// Packaging applies Compose build settings and points services at packaged images.
     #[test]
     fn plans_builds_from_compose_and_rewrites_packaged_services() {
         let mut compose = load_test_compose(
@@ -1001,6 +1003,7 @@ services:
         assert!(!rendered.contains("x-rugix:"));
     }
 
+    /// Disabling pinning preserves the image reference from the Compose file.
     #[test]
     fn disable_pinning_keeps_original_image_reference() {
         let mut compose = load_test_compose(

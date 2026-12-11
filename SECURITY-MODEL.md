@@ -210,9 +210,9 @@ overrides of root or of a permitted daemon request. A Clippy lint in
 
 - System tests: `tests/test_security_authenticity.py` refuses unsigned bundles,
   untrusted roots, modified headers, wrong bundle hashes, and expired or not
-  yet valid signer certificates, and checks that the device stays unchanged.
-  `tests/test_update_bundle.py` checks that refused bundles do not select the
-  spare slot.
+  yet valid signer certificates. It checks that refused bundles preserve the
+  spare partitions and the boot selection, including when `--root-cert`
+  selects an unrelated root.
 - Unit tests: `crates/libs/rugix-bundle-core/tests/authenticity.rs` for
   policies and overrides, `crates/libs/rugix-pki/tests/` for certificate checks
   and ML-DSA, and the compile-fail tests in

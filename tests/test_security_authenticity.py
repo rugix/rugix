@@ -86,26 +86,35 @@ def test_unauthentic_bundles_are_refused(
     vm: VMHandle,
     rugix: RugixCtrl,
     update_bundle: Path,
+    signed_update: Path,
     foreign_update: Path,
     modified_update: Path,
     bundle_url: Callable[[Path], str],
 ) -> None:
     """Unsigned bundles, bundles signed under an untrusted root, bundles with a
     modified header, and bundles without the given hash are refused before they
-    write the spare partitions."""
+    write the spare partitions or change the next boot. The same applies when
+    the caller explicitly supplies an unrelated root."""
     trust_test_root(vm)
     spare = spare_partitions(vm)
+    install = ["rugix-ctrl", "update", "install", "--reboot", "set"]
     for bundle in (update_bundle, foreign_update, modified_update):
-        stderr = refused(
-            vm,
-            ["rugix-ctrl", "update", "install", "--reboot", "set", bundle_url(bundle)],
-        )
+        stderr = refused(vm, [*install, bundle_url(bundle)])
         assert "bundle verification failed" in stderr, bundle.name
 
     stderr = refused(
         vm,
-        ["rugix-ctrl", "update", "install", "--reboot", "set"]
-        + ["--bundle-hash", WRONG_BUNDLE_HASH, bundle_url(update_bundle)],
+        [
+            *install,
+            "--root-cert",
+            "/etc/rugix/other-root.crt",
+            bundle_url(signed_update),
+        ],
+    )
+    assert "bundle verification failed" in stderr
+
+    stderr = refused(
+        vm, [*install, "--bundle-hash", WRONG_BUNDLE_HASH, bundle_url(update_bundle)]
     )
     assert "invalid header hash" in stderr
     assert spare_partitions(vm) == spare
