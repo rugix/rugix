@@ -528,7 +528,7 @@ Changes to the code that implements the protections in this document need a
 person's review; [`CODEOWNERS`](.github/CODEOWNERS) lists the paths. Lockfiles
 pin the dependencies of every release build, new direct dependencies need a
 code owner's review, and CI checks licenses and advisories with `cargo-deny`
-and `osv-scanner` on every pull request and every night. Every pull request
+and `osv-scanner` on every pull request and in the weekly build. Every pull request
 also runs the unit tests, the system tests, Clippy with the trust lint, and a
 short run of each fuzz target.
 

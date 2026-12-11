@@ -68,7 +68,7 @@ README skip QEMU. The Rust and Python checks still run.
 
 Apply the `full-system-tests` label to run the full suite on a ready pull
 request. The full suite also runs for merge queue candidates, pushes to
-`main`, nightly builds, release tags, and manually dispatched builds. A
+`main`, weekly builds, release tags, and manually dispatched builds. A
 repository that uses the merge queue can require the `Test` check to verify
 the queued revision before merge.
 

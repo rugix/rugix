@@ -2,8 +2,8 @@ name: Build
 
 on:
   schedule:
-    # This builds the nightly version of Rugix.
-    - cron: "0 0 * * *"
+    # Run a full scheduled build each Monday at 00:00 UTC.
+    - cron: "0 0 * * 1"
   # Pull requests cover other branches, so that their pushes do not run twice.
   push:
     branches:
