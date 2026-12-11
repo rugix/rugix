@@ -1,25 +1,31 @@
 # Code whose changes need a person's review because it implements the
 # protections described in SECURITY-MODEL.md.
 
-# Bundle format, signatures, and parsers of untrusted input.
+# The trusted core, signatures, and parsers of untrusted input.
+/crates/libs/rugix-bundle-core/ @koehlma
 /crates/libs/rugix-bundle/ @koehlma
 /crates/libs/rugix-pki/ @koehlma
 /crates/libs/rugix-boot/ @koehlma
 
-# The store, compatibility checks, and disk operations.
+# The store, compatibility and version checks, and disk operations.
 /crates/libs/rugix-store/ @koehlma
 /crates/libs/rugix-component-set/ @koehlma
+/crates/libs/rugix-version/ @koehlma
 /crates/libs/rugix-disk/ @koehlma
 
 # Rugix Ctrl runs as root.
 /crates/apps/rugix-ctrl/ @koehlma
 
-# Signing in Rugix Bundler.
+# Signing and encryption in Rugix Bundler.
 /crates/apps/rugix-bundler/src/signatures.rs @koehlma
+/crates/apps/rugix-bundler/src/encryption.rs @koehlma
 
-# Installation and packaging.
-/installer/ @koehlma
+# The lint that confines trust-widening constructors to audited modules.
+/clippy.toml @koehlma
+
+# Packaging and releases.
 /packaging/ @koehlma
+/scripts/release.py @koehlma
 
 # Dependency declarations, advisory exceptions, fuzzing, and CI.
 Cargo.toml @koehlma
