@@ -23,19 +23,25 @@ Bakery and Rugix Admin have their own trust boundaries and are covered
 separately. The installer in [`installer/`](installer) sets up development and
 evaluation systems and is not covered.
 
+The model has two parts. The main part covers updates and apps, which every
+product that uses Rugix relies on. [State Management](#state-management)
+covers the optional functions with which Rugix Ctrl manages a device's state,
+data partition, and early boot; it applies only to products that use them. The
+context, the threat actors, and the risk assessment are shared.
+
 ## Security Context
 
 ### Intended Purpose
 
 Rugix Ctrl installs authenticated system and app updates on embedded Linux
-devices, recovers from failed updates, and manages the device's state. It is a
-component of the integrator's product and runs as root, optionally as the
-system's init process. The operating system, its hardening, and its other
-services come from the integrator. Rugix Ctrl has no backend of its own: it
-installs bundles from files, streams, or HTTP(S) URLs that it is given, but it
-does not choose update servers, poll for updates, or report to a service.
-Update servers and fleet management services belong to the integrator or the
-operator, and Rugix treats them as untrusted.
+devices, recovers from failed updates, and optionally manages the device's
+state. It is a component of the integrator's product and runs as root,
+optionally as the system's init process. The operating system, its hardening,
+and its other services come from the integrator. Rugix Ctrl has no backend of
+its own: it installs bundles from files, streams, or HTTP(S) URLs that it is
+given, but it does not choose update servers, poll for updates, or report to a
+service. Update servers and fleet management services belong to the integrator
+or the operator, and Rugix treats them as untrusted.
 
 Rugix Bundler builds, signs, encrypts, and inspects bundles on build hosts and
 in CI.
@@ -62,8 +68,8 @@ written for this environment.
 **Existing Linux systems** can run Rugix Ctrl from its Debian package to manage
 apps. There, Rugix Ctrl neither updates the system, nor runs as init, nor
 manages state. The protections for app bundles apply, assumptions AS2 and AS6
-depend on how the system's administrator maintains it, and the threats to boot
-and state management are the system's responsibility.
+depend on how the system's administrator maintains it, and the
+[State Management](#state-management) part does not apply.
 
 **Build environments** run Rugix Bundler. They hold the integrator's signing and
 content keys or reach them through an HSM or an external signing service.
@@ -133,9 +139,25 @@ concrete steps.
   and the flags and markers that control resets, wipes, overlays, and reboots.
   Workloads and services write only their own data.
 
+### Threat Actors
+
+- **TA1:** Network attacker: controls the network path, an update server, a
+  fleet management service, or removable media.
+- **TA2:** Local unprivileged user or process on the device, including members
+  of the daemon's socket group and compromised services.
+- **TA3:** Physical attacker with access to the device, its console, or its
+  storage.
+- **TA4:** Attacker who targets the integrator's signing process, for example
+  to steal a signing key or to obtain a certificate that devices trust.
+- **TA5:** Supply-chain attacker who targets Rugix's dependencies, build, or
+  releases.
+
+Root on the device is out of scope (AS1).
+
 ## Security Objectives
 
-These are the guarantees that Rugix makes under the assumptions above. The
+These are the guarantees that Rugix makes for updates and apps under the
+assumptions above. [State Management](#state-objectives) adds two more. The
 threat model and the risk assessment refer to them, and
 [`tests/README.md`](tests/README.md) lists, for the first four, the tests that
 try to defeat them.
@@ -166,12 +188,7 @@ try to defeat them.
   O1 to O4, and nothing more. No client can replace or skip a check that
   decides what the device trusts. Installing an authentic system update that
   changes the trust configuration is intended.
-- **O7: Known-good state.** With state management, the system is read-only,
-  changes outside declared persistent paths are discarded on every boot, and a
-  factory reset or a data wipe returns the device to a defined state.
-- **O8: Data at rest.** The data partition can be encrypted with a key sealed by
-  a TPM 2.0, so that its content is unreadable when the storage is removed.
-- **O9: Bounded input handling.** Malformed input from untrusted sources
+- **O7: Bounded input handling.** Malformed input from untrusted sources
   causes an error. Bundle metadata, signatures, and key envelopes have size,
   count, and nesting limits that apply before Rugix allocates for them,
   decompressed blocks cannot exceed the payload's largest block, and the
@@ -184,7 +201,6 @@ Rugix does not aim to:
 - hide the size of a bundle, its number of payloads, or which blocks a delta
   update downloads,
 - check whether a signer certificate was revoked,
-- detect offline modification of the data partition,
 - provide boot integrity itself, or
 - authenticate the users of app services.
 
@@ -193,8 +209,8 @@ Rugix does not aim to:
 ### Components
 
 - **Rugix Ctrl:** Device-side command line tool, init process, and privileged
-  daemon. Installs bundles, manages boot slots, state, and the store for app
-  files, and runs app workloads.
+  daemon. Installs bundles, manages boot slots, the store for app files, and,
+  optionally, state, and runs app workloads.
 - **Rugix Bundler:** Build-side tool. Creates, signs, and encrypts bundles,
   attaches external signatures and key envelopes, verifies signatures, and
   inspects and unpacks bundles.
@@ -210,12 +226,13 @@ Rugix does not aim to:
 ### Entry Points
 
 Each entry point lists who can use it and the controls that apply. Untrusted
-entry points accept input from parties that may be attackers.
+entry points accept input from parties that may be attackers. The entry points
+of state management are listed in its [own part](#state-entry-points).
 
 - **Bundle input of Rugix Ctrl** (untrusted)
   - Used by: Anyone who can deliver a file, a stream, or an HTTP(S) URL.
   - Controls: The trusted core parses the framing, the stored header, the
-    signatures, and the key envelopes within fixed limits (O9). It
+    signatures, and the key envelopes within fixed limits (O7). It
     authenticates the stored header before it decrypts or interprets the
     manifest (O1) and verifies every block (O2).
 - **Key envelopes** (untrusted)
@@ -254,21 +271,13 @@ entry points accept input from parties that may be attackers.
   - Controls: Run as root. A failing pre-commit hook prevents a commit. An
     update handler receives only verified blocks and is killed if its payload
     fails verification.
-- **Kernel command line** (trusted)
-  - Used by: Bootloader.
-  - Controls: The init error shell is off unless `rugix.init.shell_on_error`
-    is set.
-- **Bootloader environment and configuration partition** (trusted)
+- **Bootloader environment** (trusted)
   - Used by: Bootloader and Rugix Ctrl.
-  - Controls: The partition holds the bootloader environment and the bootstrap
-    and wipe markers that early init reads, and Rugix Ctrl makes it writable
-    only while it changes it. Parsers reject malformed environments and are
-    fuzzed. Protected by AS6 and AS7.
-- **Data partition** (partially trusted)
-  - Used by: Rugix Ctrl, app workloads, and services that persist state.
-  - Controls: Rugix's management state on it is writable only by root (AS7).
-    Blocks reused from it for delta updates pass O2, and the store detects
-    corrupted chunks.
+  - Controls: Rugix Ctrl writes it to switch slots. Parsers reject malformed
+    environments and are fuzzed.
+- **Local data for delta updates** (partially trusted)
+  - Used by: Rugix Ctrl, which reuses blocks from slots and installed apps.
+  - Controls: Reused blocks pass O2, and the store detects corrupted chunks.
 - **App exports** (metadata for other tools)
   - Used by: Tools that make app services reachable, such as remote access or
     fleet management tools.
@@ -336,6 +345,9 @@ flowchart LR
   that read the same storage, such as blocks reused for delta updates and
   files in persistent state. Rugix's own management state lies behind this
   boundary (AS7).
+
+TB4 and TB7 matter most for state management and are discussed in its
+[own part](#state-threats).
 
 ### Update Flow
 
@@ -531,24 +543,21 @@ with an authenticated bundle holds the update lock.
 
 Rugix's defaults are the secure choice wherever a choice does not depend on the
 product. The table lists the settings that weaken a protection and the
-protections that require configuration.
+protections that require configuration. State management has
+[its own defaults](#state-defaults).
 
 | Setting | Default | To weaken or enable |
 | --- | --- | --- |
 | Bundle authentication | Required | Root option, or `dangerously-insecure` for daemon clients |
 | Version and product checks | Enforced when configured | Root option, or `dangerously-insecure` for daemon clients |
 | Optional daemon operations | Disabled | Feature flag in `daemon.toml` |
-| Init error shell | Off | `rugix.init.shell_on_error` on the kernel command line |
-| Root overlay, with state management | Discarded on each boot | `persist` overlay mode or `force-persist-overlay` flag |
 | Signature settings | None, so only root-authorized bundles install | Configure roots or policies |
 | Product and minimum versions | None | Configure in `ctrl.toml` |
 | Bundle encryption | Off | Encrypt when building, configure keys on devices |
-| Data partition encryption | Off | Configure the `luks2-tpm2` driver |
 
-Rugix cannot choose values for the last four rows on the product's behalf:
-roots, versions, products, and keys are specific to each product, and data
-partition encryption needs a TPM. The integrator configures them (R1, R3, R9,
-R14).
+Rugix cannot choose values for the last three rows on the product's behalf:
+roots, versions, products, and keys are specific to each product. The
+integrator configures them (R1, R3, R14).
 
 ## Threat Model
 
@@ -567,21 +576,6 @@ R14).
   products.
 - **AT7:** Confidentiality of encrypted bundle content and of the pre-shared
   keys that decrypt it.
-
-### Threat Actors
-
-- **TA1:** Network attacker: controls the network path, an update server, a
-  fleet management service, or removable media.
-- **TA2:** Local unprivileged user or process on the device, including members
-  of the daemon's socket group and compromised services.
-- **TA3:** Physical attacker with access to the device, its console, or its
-  storage.
-- **TA4:** Attacker who targets the integrator's signing process, for example
-  to steal a signing key or to obtain a certificate that devices trust.
-- **TA5:** Supply-chain attacker who targets Rugix's dependencies, build, or
-  releases.
-
-Root on the device is out of scope (AS1).
 
 ### Method
 
@@ -627,7 +621,7 @@ fuzz targets. Other system tests are named by file in [`tests/`](tests).
   - STRIDE: Elevation of privilege, denial of service. Actors: TA1, TA2.
     Assets: AT1, AT4.
   - Likelihood: Low. Impact: High.
-  - Mitigations: O9. Rugix is written in Rust, and the trusted core forbids
+  - Mitigations: O7. Rugix is written in Rust, and the trusted core forbids
     `unsafe` code; the few `unsafe` blocks elsewhere are confined to ioctls,
     process handling, and the environment and do not parse untrusted input.
   - Verification: Fuzz targets in [`fuzz/`](fuzz) for bundle metadata, bundle
@@ -737,7 +731,7 @@ fuzz targets. Other system tests are named by file in [`tests/`](tests).
     certificates that are not yet or no longer valid. The device's time source
     cannot be tested by Rugix.
 
-### Local Clients (TB2) and Writable State (TB7)
+### Local Clients (TB2)
 
 - **T13: Use the privileged daemon for operations that a local client should
   not perform, such as weakening checks, rebooting, or resetting the device,
@@ -762,55 +756,10 @@ fuzz targets. Other system tests are named by file in [`tests/`](tests).
     updates; R7 limits who can do so.
   - Verification: Unit tests of the daemon's request reader, deadlines, and
     cancellation.
-- **T15: Keep unwanted changes on a device, for example after a service was
-  compromised.**
-  - STRIDE: Tampering. Actors: TA2. Assets: AT1. Boundaries: TB7.
-  - Likelihood: Medium. Impact: Medium.
-  - Mitigations: O7 with R4. Only paths that the integrator declares persist,
-    and a factory reset returns all state to defaults. A compromised service
-    can still change files in the persistent paths it can write; services
-    that read them treat them as written by that service (R4).
-  - Verification: `test_state.py`.
-
-### Physical Access (TB4)
-
-- **T16: Change the device's software, trust configuration, or data offline by
-  modifying its storage.**
-  - STRIDE: Tampering. Actors: TA3. Assets: AT1, AT2, AT5.
-  - Likelihood: Medium. Impact: High.
-  - Mitigations: The product's boot integrity (AS6, R9) covers the system
-    partitions. It does not cover the data partition, which holds installed
-    apps and persisted state. LUKS2 encryption keeps it confidential but does
-    not detect modified ciphertext. Integrators who need integrity of the data
-    partition against deliberate modification add it with a custom driver.
-  - Verification: Boot and storage integrity belong to the product and cannot
-    be tested here.
-- **T17: Get a root shell through the console when initialization fails.**
-  - STRIDE: Elevation of privilege. Actors: TA3. Assets: AT1.
-  - Likelihood: Low. Impact: High.
-  - Mitigations: The init error shell is off by default. Attackers who can edit
-    the kernel command line are excluded by AS6.
-  - Verification: `test_init.py`.
-- **T18: Extract pre-shared keys or data from a device's storage, or from a
-  decommissioned or transferred device.**
-  - STRIDE: Information disclosure. Actors: TA3. Assets: AT5, AT7.
-  - Likelihood: Medium. Impact: High.
-  - Mitigations: O8 with R9, R11, R13, and R14. Encryption with `luks2-tpm2`
-    bound to PCRs that reflect secure boot keeps the data partition, including
-    pre-shared keys stored there, unreadable when the storage is removed. A
-    data wipe destroys the key of a partition encrypted by a built-in LUKS2
-    driver; a custom driver wipes with its own script. On plain partitions,
-    flash storage may still hold old data after a wipe. A key extracted from
-    one device decrypts every bundle wrapped for it, so separate keys per
-    product line or customer limit the exposure.
-  - Verification: `test_data_encryption.py` and `test_data_encryption_tpm.py`
-    show that a wipe creates a new volume whose old state is gone and that a
-    TPM-sealed key survives updates. Whether old data is unrecoverable depends
-    on the storage and cannot be tested here.
 
 ### Device Availability
 
-- **T19: Make a device unbootable through a faulty update or an interrupted
+- **T15: Make a device unbootable through a faulty update or an interrupted
   installation.**
   - STRIDE: Denial of service. Actors: TA1, as well as faulty updates and
     power loss. Assets: AT4.
@@ -824,7 +773,7 @@ fuzz targets. Other system tests are named by file in [`tests/`](tests).
 
 ### App Exports (TB5)
 
-- **T20: Reach app services without authorization after a tool exposes them
+- **T16: Reach app services without authorization after a tool exposes them
   based on their exports.**
   - STRIDE: Spoofing, elevation of privilege. Actors: TA1. Assets: AT1, AT5.
   - Likelihood: Low. Impact: Medium.
@@ -837,7 +786,7 @@ fuzz targets. Other system tests are named by file in [`tests/`](tests).
 
 ### Supply Chain (TB6)
 
-- **T21: Ship malicious code through a compromised dependency or a manipulated
+- **T17: Ship malicious code through a compromised dependency or a manipulated
   Rugix release.**
   - STRIDE: Tampering. Actors: TA5. Assets: AT1, AT6.
   - Likelihood: Low. Impact: High.
@@ -853,32 +802,145 @@ fuzz targets. Other system tests are named by file in [`tests/`](tests).
 ### Layers of Protection
 
 - **AT1:** Header authentication, per-block verification, rollback protection,
-  daemon feature flags, trial boot with commit, read-only system with
-  discarded overlay, the product's boot integrity.
-- **AT2:** Configuration in the system image, read-only system, rejection of
-  unknown settings, trust widening confined to two audited modules, a daemon
-  that cannot change trust.
+  daemon feature flags, trial boot with commit, the product's boot integrity,
+  and, with state management, a read-only system with discarded overlay.
+- **AT2:** Configuration in the system image, rejection of unknown settings,
+  trust widening confined to two audited modules, a daemon that cannot change
+  trust.
 - **AT3:** Integrator key custody, dedicated update CA, key usage checks,
   short-lived signer certificates, policies that require independent keys.
 - **AT4:** A/B slots with trial boot and rollback, pre-commit hooks, bounded
   network and daemon resources.
-- **AT5:** Data partition encryption bound to secure boot, data wipe.
+- **AT5:** With state management, data partition encryption bound to secure
+  boot and data wipe.
 - **AT6:** Pinned and reviewed dependencies, advisory checks, CI-built releases
   with build provenance and SBOMs.
 - **AT7:** Random content keys, authentication before decryption, key
   commitment, separate pre-shared keys per audience, data partition encryption.
 
+## State Management
+
+With state management, Rugix Ctrl runs as the system's init process. It mounts
+the system read-only with an overlay, keeps only declared paths across boots,
+and manages the data partition, which it can encrypt, reset, and wipe. This
+part applies to products that use these functions; products that use Rugix
+only for updates and apps can skip it. It shares the context, assumptions, and
+threat actors of the main part, and its risks are assessed in the shared
+[risk assessment](#risk-assessment).
+
+### State Objectives
+
+- **O8: Known-good state.** The system is read-only, changes outside declared
+  persistent paths are discarded on every boot, and a factory reset or a data
+  wipe returns the device to a defined state.
+- **O9: Data at rest.** The data partition can be encrypted with a key sealed by
+  a TPM 2.0, so that its content is unreadable when the storage is removed.
+
+State management does not aim to detect offline modification of the data
+partition.
+
+### State Design
+
+On every boot, Rugix Ctrl's init sets up the root filesystem from the active
+system slot, read-only, with an overlay for changes. By default, the overlay is
+discarded on each boot, so that only paths that the integrator declares as
+persistent survive. The `persist` overlay mode and the `force-persist-overlay`
+flag keep it instead, which is meant for development.
+
+The data partition holds persistent state, installed apps, and Rugix's
+management state. A driver mounts it: plain ext4, LUKS2 with a passphrase, or
+LUKS2 with a key that a TPM 2.0 seals to PCRs, or a custom driver with the
+integrator's scripts. `rugix-ctrl state reset` returns state to its defaults
+but keeps the partition and its key. `rugix-ctrl data wipe` marks the data
+partition for wiping, and init wipes and recreates it on the next boot: the
+built-in LUKS2 drivers destroy the old key, and a custom driver wipes with its
+own script.
+
+If initialization fails, init does not start the system. An error shell for
+debugging is available only if the kernel command line enables it.
+
+### State Entry Points
+
+- **Kernel command line** (trusted)
+  - Used by: Bootloader.
+  - Controls: The init error shell is off unless `rugix.init.shell_on_error`
+    is set. Protected by AS6.
+- **Configuration partition** (trusted)
+  - Used by: Bootloader and Rugix Ctrl.
+  - Controls: Holds the bootloader environment and the bootstrap and wipe
+    markers that init reads. Rugix Ctrl makes it writable only while it
+    changes it. Protected by AS6 and AS7.
+- **Data partition** (partially trusted)
+  - Used by: Rugix Ctrl, app workloads, and services that persist state.
+  - Controls: Rugix's management state on it is writable only by root (AS7).
+    Workloads and services can write their own data and declared persistent
+    paths (TB7).
+
+### State Defaults
+
+| Setting | Default | To weaken or enable |
+| --- | --- | --- |
+| Init error shell | Off | `rugix.init.shell_on_error` on the kernel command line |
+| Root overlay | Discarded on each boot | `persist` overlay mode or `force-persist-overlay` flag |
+| Data partition encryption | Off | Configure the `luks2-tpm2` driver |
+
+Data partition encryption needs a TPM, so the integrator enables it (R9).
+
+### State Threats
+
+- **T18: Keep unwanted changes on a device, for example after a service was
+  compromised.**
+  - STRIDE: Tampering. Actors: TA2. Assets: AT1. Boundaries: TB7.
+  - Likelihood: Medium. Impact: Medium.
+  - Mitigations: O8 with R4. Only paths that the integrator declares persist,
+    and a factory reset returns all state to defaults. A compromised service
+    can still change files in the persistent paths it can write; services
+    that read them treat them as written by that service (R4).
+  - Verification: `test_state.py`.
+- **T19: Change the device's software, trust configuration, or data offline by
+  modifying its storage.**
+  - STRIDE: Tampering. Actors: TA3. Assets: AT1, AT2, AT5. Boundaries: TB4.
+  - Likelihood: Medium. Impact: High.
+  - Mitigations: The product's boot integrity (AS6, R9) covers the system
+    partitions. It does not cover the data partition, which holds installed
+    apps and persisted state. LUKS2 encryption keeps it confidential but does
+    not detect modified ciphertext. Integrators who need integrity of the data
+    partition against deliberate modification add it with a custom driver.
+  - Verification: Boot and storage integrity belong to the product and cannot
+    be tested here.
+- **T20: Get a root shell through the console when initialization fails.**
+  - STRIDE: Elevation of privilege. Actors: TA3. Assets: AT1. Boundaries: TB4.
+  - Likelihood: Low. Impact: High.
+  - Mitigations: The init error shell is off by default. Attackers who can edit
+    the kernel command line are excluded by AS6.
+  - Verification: `test_init.py`.
+- **T21: Extract pre-shared keys or data from a device's storage, or from a
+  decommissioned or transferred device.**
+  - STRIDE: Information disclosure. Actors: TA3. Assets: AT5, AT7.
+    Boundaries: TB4.
+  - Likelihood: Medium. Impact: High.
+  - Mitigations: O9 with R9, R11, R13, and R14. Encryption with `luks2-tpm2`
+    bound to PCRs that reflect secure boot keeps the data partition, including
+    pre-shared keys stored there, unreadable when the storage is removed. A
+    data wipe destroys the key of a partition encrypted by a built-in LUKS2
+    driver. On plain partitions, flash storage may still hold old data after a
+    wipe. A key extracted from one device decrypts every bundle wrapped for
+    it, so separate keys per product line or customer limit the exposure.
+  - Verification: `test_data_encryption.py` and `test_data_encryption_tpm.py`
+    show that a wipe creates a new volume whose old state is gone and that a
+    TPM-sealed key survives updates. Whether old data is unrecoverable depends
+    on the storage and cannot be tested here.
+
 ## Risk Assessment
 
 This section assesses the cybersecurity risks of Rugix as a component, in the
-structure of Article 13(3) of the EU Cyber Resilience Act (CRA): it builds on
-the intended purpose, foreseeable use, conditions of use, assets, and expected
-time in use described above, decides which residual risks are acceptable, and
-states how Rugix addresses the essential requirements of Annex I. Integrators
-can use it as documentation of a component for their due diligence
-(Article 13(5)) and as input to the risk assessment of their product. It is not
-a declaration of conformity. Silitics determines its own role for Rugix under
-the CRA separately; the assessment does not depend on it.
+structure of Article 13(3) of the EU Cyber Resilience Act (CRA), for both parts
+of the model: it builds on the intended purpose, foreseeable use, conditions of
+use, assets, and expected time in use described above, decides which residual
+risks are acceptable, and states how Rugix addresses the essential
+requirements of Annex I. Integrators can use it as documentation of a
+component for their due diligence (Article 13(5)) and as input to the risk
+assessment of their product. It is not a declaration of conformity.
 
 ### Acceptance Criteria
 
@@ -891,7 +953,7 @@ planned work are not reasons to accept a risk.
    and O6 (least privilege for local clients). These must hold by design under
    the assumptions and be verified by tests that try to defeat them: the tests
    that `tests/README.md` names for O1 to O3, and those named under T13 and
-   T19. A release requires them to pass. A way to violate one of these
+   T15. A release requires them to pass. A way to violate one of these
    objectives is a vulnerability.
 2. **Other residual risks** are acceptable if:
    - their likelihood or their impact is low,
@@ -909,8 +971,8 @@ The Product Owner reviews this assessment before each minor or major release.
 ### Residual Risks
 
 The ratings in the threat model assume that integrators meet the requirements
-that each threat names. Under this assumption, all threats except T7, T15,
-T16, and T18 have a low likelihood or a low impact. The table states, for these
+that each threat names. Under this assumption, all threats except T7, T18,
+T19, and T21 have a low likelihood or a low impact. The table states, for these
 four and for the other risks that rest on integrator requirements, what
 remains and why it is acceptable.
 
@@ -921,10 +983,10 @@ remains and why it is acceptable.
 | T9 | A trusted general-purpose CA would authorize its other certificates. | Criterion 2: the trusted root is the control, and R2 requires a dedicated update CA. |
 | T11 | A stolen key signs bundles that devices accept until its certificate expires or its root is removed. | Criterion 2: low likelihood with keys in an HSM or protected CI (R2). Rugix provides short-lived certificates, multi-signature policies, and root rotation to limit the damage. |
 | T13, T14 | Members of the socket group can install authentic bundles, which reboots or activates them, can delay other updates, and can make the device send requests. | Criterion 2: low likelihood when only trusted users and services are members (R7). |
-| T15 | A compromised service changes files in persistent paths it can write, which survive until a factory reset. | Criterion 2: Rugix discards all other changes on boot, its own state is protected (AS7), and R4 keeps its configuration out of persistent paths. |
-| T16 | An attacker with physical access modifies the data partition offline. | Criterion 2: boot integrity is the platform's, and R9 requires it where physical access is a threat. Data partition integrity is added where the product needs it. |
-| T18 | An attacker with physical access reads unencrypted storage, or old data after a wipe on plain flash. | Criterion 2: Rugix provides TPM-bound encryption and data wipe, and R9, R11, R13, and R14 tell integrators where to use them. |
-| T20 | Services declared as exports have no authentication from Rugix, and tools may expose them. | Criterion 2: R8 requires that only authenticating tools expose them. |
+| T16 | Services declared as exports have no authentication from Rugix, and tools may expose them. | Criterion 2: R8 requires that only authenticating tools expose them. |
+| T18 | A compromised service changes files in persistent paths it can write, which survive until a factory reset. | Criterion 2: Rugix discards all other changes on boot, its own state is protected (AS7), and R4 keeps its configuration out of persistent paths. |
+| T19 | An attacker with physical access modifies the data partition offline. | Criterion 2: boot integrity is the platform's, and R9 requires it where physical access is a threat. Data partition integrity is added where the product needs it. |
+| T21 | An attacker with physical access reads unencrypted storage, or old data after a wipe on plain flash. | Criterion 2: Rugix provides TPM-bound encryption and data wipe, and R9, R11, R13, and R14 tell integrators where to use them. |
 
 All residual risks meet the acceptance criteria.
 
@@ -947,19 +1009,20 @@ contains Rugix.
     exploitable in Rugix, and the assessment is recorded with its exception in
     `deny.toml` or `osv-scanner.toml`. Releases include SBOMs for further
     monitoring.
-  - Evidence: T21, [Development and Release](#development-and-release).
+  - Evidence: T17, [Development and Release](#development-and-release).
   - Product: Keeping Rugix up to date (R12).
 - **(2)(b) Secure by default, reset to original state.** Applies: Yes.
   - Rugix: Authentication is mandatory, optional daemon operations are off,
-    insecure options are explicit, and factory reset returns state to
-    defaults.
-  - Evidence: [Secure Defaults](#secure-defaults), T13, T15.
+    insecure options are explicit, and, with state management, factory reset
+    returns state to defaults.
+  - Evidence: [Secure Defaults](#secure-defaults),
+    [State Defaults](#state-defaults), T13, T18.
   - Product: The settings that are specific to it (R1, R3, R9, R14).
 - **(2)(c) Security updates.** Applies: Yes.
   - Rugix: Provides authenticated, recoverable updates of the product,
     including Rugix itself, and can install security updates separately from
     other changes as incremental or app updates.
-  - Evidence: T1, T2, T4, T19.
+  - Evidence: T1, T2, T4, T15.
   - Product: Delivering updates, installing security updates automatically by
     default with an opt-out, notifying users, and letting them postpone
     updates. Rugix Ctrl installs only when asked to.
@@ -971,14 +1034,15 @@ contains Rugix.
   - Product: Device accounts, the socket group (R7), the tools that expose app
     services (R8), and reporting of unauthorized access.
 - **(2)(e) Confidentiality.** Applies: Yes.
-  - Rugix: Encrypts bundles end to end and the data partition at rest.
-  - Evidence: T5, T6, T18.
+  - Rugix: Encrypts bundles end to end and, with state management, the data
+    partition at rest.
+  - Evidence: T5, T6, T21.
   - Product: Using encryption where content or data is confidential (R9,
     R14).
 - **(2)(f) Integrity.** Applies: Yes.
   - Rugix: Authenticates bundles and verifies every block, provides a
     read-only system with a resettable overlay, and logs failed verification.
-  - Evidence: T1, T2, T15.
+  - Evidence: T1, T2, T18.
   - Product: Boot integrity (R9) and reporting of detected corruption.
 - **(2)(g) Data minimization.** Applies: Yes.
   - Rugix: Processes only bundles, its configuration, and the state it
@@ -989,7 +1053,7 @@ contains Rugix.
 - **(2)(h) Availability of essential functions.** Applies: Yes.
   - Rugix: Full system updates with trial boot and rollback, bounded network
     and daemon resources, and HTTP downloads that survive network outages.
-  - Evidence: T14, T19.
+  - Evidence: T14, T15.
   - Product: Pre-commit health checks and safe incremental updates (R10).
 - **(2)(i) Impact on other devices and networks.** Applies: Yes.
   - Rugix: Makes outgoing requests only for bundles it is asked to install,
@@ -1004,23 +1068,24 @@ contains Rugix.
     services that are needed.
 - **(2)(k) Exploitation mitigation.** Applies: Yes.
   - Rugix: Memory-safe implementation, a trusted core without `unsafe` code,
-    input limits, fuzzing, and a read-only system.
-  - Evidence: T3, T15.
+    input limits, fuzzing, and, with state management, a read-only system.
+  - Evidence: T3, T18.
   - Product: Hardening the operating system (R12).
 - **(2)(l) Recording of security-relevant activity.** Applies: Yes.
   - Rugix: Logs installations, verification results, skipped version checks,
     and daemon client identities.
   - Evidence: [Privileged Daemon](#privileged-daemon).
   - Product: Collecting and monitoring logs, and the user's option to opt out.
-- **(2)(m) Secure removal of data and settings.** Applies: Yes.
+- **(2)(m) Secure removal of data and settings.** Applies: Yes, with state
+  management.
   - Rugix: `rugix-ctrl data wipe` replaces the data partition, with
     cryptographic erasure for partitions of the built-in LUKS2 drivers.
     `rugix-ctrl state reset` returns state to defaults but keeps the
     partition and its key.
-  - Evidence: T18.
-  - Product: Removing data outside the data partition, using encryption where
-    data must be unrecoverable, and transferring data securely where
-    applicable (R11).
+  - Evidence: [State Design](#state-design), T21.
+  - Product: Removing data outside the data partition, or all data where it
+    does not use state management, using encryption where data must be
+    unrecoverable, and transferring data securely where applicable (R11).
 
 ### Vulnerability Handling
 
@@ -1032,11 +1097,11 @@ Silitics maintains Rugix rather than its functions:
   describes private reporting, response times, coordinated disclosure, and
   GitHub security advisories for fixed vulnerabilities.
 - **Components:** Every release includes CycloneDX SBOMs, and CI monitors
-  dependencies against advisory databases (T21).
+  dependencies against advisory databases (T17).
 - **Fixes:** Security fixes are released as described in
   [Support](#support), with release notes and advisories that name them.
 - **Distribution:** Releases carry build provenance that integrators can
-  verify (T21). Products distribute updates that contain Rugix through their
+  verify (T17). Products distribute updates that contain Rugix through their
   own authenticated channels, typically Rugix itself.
 - **Tests:** The tests named in this model run on every pull request, and the
   Product Owner reviews this model before each minor or major release.
@@ -1044,7 +1109,8 @@ Silitics maintains Rugix rather than its functions:
 ## Requirements for Integrators
 
 A product is protected as described here only if the integrator meets these
-requirements. The
+requirements. R4, R9, R11, and R13 concern state management where the product
+uses it. The
 [security guide](https://rugix.org/docs/ctrl/next/integration/security)
 explains how to meet each of them.
 
@@ -1178,9 +1244,9 @@ described here, please report it privately anyway.
   policies.
 - Effects of an incorrect device clock (T12).
 - Bundle sizes, payload counts, and delta download ranges of encrypted bundles
-  (T8), and app services that tools expose without authentication (T20).
+  (T8), and app services that tools expose without authentication (T16).
 - Offline attacks on devices without boot integrity or storage encryption
-  (T16, T18).
+  (T19, T21).
 - The development installer in [`installer/`](installer).
 
 ## Maintaining This Model
