@@ -349,6 +349,7 @@ mod tests {
     use super::serialize_plan;
     use rugix_chunker::ChunkerAlgorithm;
 
+    /// Delta simulation rejects invalid archives and fields that exceed plan limits.
     #[test]
     fn malformed_archives_and_oversized_plan_fields_return_errors() {
         let archive = tar::Archive::new(b"not a tar archive".as_slice());

@@ -474,11 +474,10 @@ mod tests {
     use super::Request;
     use super::VERSION;
     use super::read_request;
-    use super::write_request;
     use crate::operations::apps::AppLifecycleEvent;
     use crate::operations::install::BundleInstallEvent;
-    use crate::operations::system::QuerySystem;
 
+    /// The request reader rejects an oversized frame from its length alone.
     #[test]
     fn request_reader_rejects_payloads_before_allocating_beyond_the_limit() {
         let (mut client, mut server) = UnixStream::pair().unwrap();
@@ -528,17 +527,6 @@ mod tests {
         };
         writer.join().unwrap();
         assert_eq!(serde_json::from_slice::<String>(&payload).unwrap(), output);
-    }
-
-    #[test]
-    fn typed_requests_round_trip_through_the_protocol_header() {
-        let (mut client, mut server) = UnixStream::pair().unwrap();
-        write_request(&mut client, Request::QuerySystem(QuerySystem)).unwrap();
-
-        assert!(matches!(
-            read_request(&mut server, 1024).unwrap(),
-            Request::QuerySystem(QuerySystem)
-        ));
     }
 
     /// One request of each kind, with every optional field set where possible.
@@ -629,7 +617,7 @@ mod tests {
         ]
     }
 
-    /// Verifies that requests encode exactly as recorded for this protocol version.
+    /// Requests encode and decode exactly as recorded for this protocol version.
     ///
     /// The CLI and a daemon started before an update may run different Rugix Ctrl
     /// versions. A change to this fixture breaks them unless `VERSION` changes too. Run
@@ -638,7 +626,10 @@ mod tests {
     fn requests_match_the_recorded_wire_format() {
         let encoded = check_fixture("requests", &sample_requests());
         let decoded: Vec<Request> = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(decoded.len(), sample_requests().len());
+        assert_eq!(
+            serde_json::to_string_pretty(&decoded).unwrap(),
+            encoded.trim_end()
+        );
     }
 
     /// Events have no schema of their own, unlike outputs, so a fixture pins them.

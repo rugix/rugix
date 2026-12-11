@@ -263,6 +263,7 @@ mod tests {
     use crate::mbr::MbrId;
     use crate::mbr::mbr_types;
 
+    /// Partition names from sfdisk JSON survive decoding.
     #[test]
     fn deserialize_partition_name() {
         let partition: SfdiskJsonPartition = serde_json::from_str(
@@ -284,6 +285,7 @@ mod tests {
         assert!(partition.bootable);
     }
 
+    /// GPT geometry and partition attributes from sfdisk JSON survive decoding.
     #[test]
     fn deserialize_gpt_geometry() {
         let json: SfdiskJson = serde_json::from_str(
@@ -308,6 +310,7 @@ mod tests {
         assert_eq!(table.sector_size, 4096);
     }
 
+    /// Writing an sfdisk script preserves GPT names.
     #[test]
     fn write_gpt_partition_name() {
         let mut table = PartitionTable::new(
@@ -339,6 +342,7 @@ mod tests {
         );
     }
 
+    /// Writing an MBR sfdisk script preserves the bootable flag.
     #[test]
     fn write_mbr_bootable_flag() {
         let mut table =

@@ -333,6 +333,8 @@ mod tests {
             .unwrap();
     }
 
+    /// An explicit update reboot choice requires the reboot feature while defaults remain
+    /// available.
     #[test]
     fn explicit_update_reboots_require_the_reboot_feature_but_defaults_do_not() {
         let disabled = policy(false, DaemonFeatureSettings::default());
@@ -373,6 +375,7 @@ mod tests {
             .unwrap();
     }
 
+    /// Each install override requires the daemon's insecure capability.
     #[test]
     fn every_install_security_override_requires_dangerously_insecure_mode() {
         let secure_policy = policy(false, DaemonFeatureSettings::default());

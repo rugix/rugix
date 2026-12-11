@@ -279,6 +279,7 @@ mod tests {
         })))
     }
 
+    /// A symlink within the payload directory cannot redirect unpacked files.
     #[cfg(unix)]
     #[test]
     fn unpack_rejects_symlinked_payload_output_components() {

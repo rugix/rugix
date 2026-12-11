@@ -107,6 +107,7 @@ mod tests {
 
     use super::read;
 
+    /// The store rejects an oversized chunk before consuming its contents.
     #[test]
     fn chunks_above_the_limit_are_rejected_before_reading() {
         let error = read(

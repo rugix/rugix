@@ -31,7 +31,10 @@ pkgs.runCommand "compose-bundle-test"
     nativeBuildInputs = bundle.nativeBuildInputs ++ [ pkgs.jq ];
   }
   ''
-    test "$(cat ${bundle}/test-app.rugixb-hash)" = "$(rugix-bundler hash ${bundle}/test-app.rugixb)"
+    expected_hash=$(cat ${bundle}/test-app.rugixb-hash)
+    actual_hash=$(rugix-bundler hash ${bundle}/test-app.rugixb)
+    test -n "$expected_hash"
+    test "$actual_hash" = "$expected_hash"
     rugix-bundler unpack ${bundle}/test-app.rugixb unpacked
     mkdir base
     tar -xf unpacked/payloads/base.tar -C base

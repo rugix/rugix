@@ -414,6 +414,7 @@ mod tests {
         }
     }
 
+    /// GRUB environment writes store the digest of the bytes actually written.
     #[test]
     fn environments_are_written_with_matching_digests() {
         use sha1::Digest;
@@ -435,6 +436,8 @@ mod tests {
         );
     }
 
+    /// Redundant GRUB environment reads and replacements obey the bootloader's copy
+    /// selection rules.
     #[test]
     fn redundant_environments_are_read_and_replaced_like_grub_reads_them() {
         use super::EnvCopy;

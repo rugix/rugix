@@ -189,6 +189,7 @@ fn recovery_reconciles_current_generation_links() {
     assert_eq!(std::fs::read_to_string(&current).unwrap(), "keep");
 }
 
+/// An invalid app name cannot create a lock path.
 #[test]
 fn invalid_app_names_are_rejected_before_lock_paths_are_created() {
     let tempdir = tempfile::tempdir().unwrap();
@@ -305,6 +306,7 @@ exit 0
     );
 }
 
+/// Successful activation records the selected generation as active.
 #[test]
 fn successful_activation_returns_success_and_persists_active_state() {
     let tempdir = tempfile::tempdir().unwrap();
@@ -325,6 +327,7 @@ fn successful_activation_returns_success_and_persists_active_state() {
     ));
 }
 
+/// The app records its error state when activation and rollback both fail.
 #[test]
 fn failed_activation_and_rollback_persist_error_state() {
     let tempdir = tempfile::tempdir().unwrap();
@@ -807,6 +810,7 @@ fn failed_configuration_application_restores_the_last_working_revision() {
     assert!(!manager.configuration_path("example", 2).exists());
 }
 
+/// Garbage collection retains the current generation and the recent rollback candidate.
 #[test]
 fn garbage_collection_preserves_current_and_recent_rollback_generation() {
     let tempdir = tempfile::tempdir().unwrap();
@@ -1092,6 +1096,7 @@ fn garbage_collection_preserves_recovery_deployments() {
     }
 }
 
+/// A generation stays incomplete if synchronizing its files fails.
 #[test]
 fn synchronization_failure_prevents_generation_completion() {
     let completed = std::cell::Cell::new(false);

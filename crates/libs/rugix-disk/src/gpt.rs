@@ -216,6 +216,7 @@ mod tests {
         assert_eq!(zeros.deref(), "00000000-0000-4000-8000-000000000000");
     }
 
+    /// GPT type GUIDs retain their canonical uppercase text after parsing.
     #[test]
     fn test_guid_roundtrip() {
         const EFI: &str = "C12A7328-F81F-11D2-BA4B-00A0C93EC93B";

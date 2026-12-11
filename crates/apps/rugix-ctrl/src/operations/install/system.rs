@@ -980,6 +980,7 @@ mod tests {
         assert!(!auto_index_enabled(&enabled, true));
     }
 
+    /// Update preflight resolves slot aliases against the selected boot group.
     #[test]
     fn preflight_resolves_group_aliases_before_installation() {
         let system = test_system(
@@ -999,6 +1000,7 @@ mod tests {
         );
     }
 
+    /// Update preflight refuses unknown slots, active slots, and repeated destinations.
     #[test]
     fn preflight_rejects_unknown_active_and_duplicate_destinations() {
         let system = test_system(&config(&[("target", "/tmp/target")], &[]), None);
@@ -1052,12 +1054,14 @@ mod tests {
         );
     }
 
+    /// Each system payload requires exactly one supported delivery.
     #[test]
     fn preflight_requires_one_supported_delivery_type() {
         let system = test_system(&config(&[("target", "/tmp/target")], &[]), None);
         assert!(preflight_system_deliveries(true, &[None], &system, None).is_err());
     }
 
+    /// An unavailable optional block slot cannot receive a payload.
     #[test]
     fn preflight_rejects_unavailable_optional_block_slots() {
         let system = test_system(
@@ -1077,6 +1081,7 @@ mod tests {
         );
     }
 
+    /// A full update requires applicable system payloads.
     #[test]
     fn preflight_rejects_app_only_empty_and_inapplicable_full_bundles() {
         let system = test_system(
@@ -1131,6 +1136,7 @@ mod tests {
         assert!(super::preflight_system_payloads(&header(Some(delta)), &system, None).is_err());
     }
 
+    /// Overlay cleanup tolerates absent directories and propagates other failures.
     #[test]
     fn overlay_cleanup_ignores_only_missing_directories() {
         let path = Path::new("/test/overlay");
@@ -1146,6 +1152,7 @@ mod tests {
         );
     }
 
+    /// Preflight failure leaves all mutating update stages unstarted.
     #[test]
     fn failed_preflight_runs_no_mutating_update_stage() {
         let hook = Cell::new(false);
@@ -1180,6 +1187,7 @@ mod tests {
         assert!(!payload_database.get());
     }
 
+    /// Failed overlay cleanup prevents changes to the bootloader and payload targets.
     #[test]
     fn failed_overlay_cleanup_stops_before_bootloader_or_payload_stages() {
         let pre_install = Cell::new(false);
@@ -1201,6 +1209,8 @@ mod tests {
         assert!(!payload_written.get());
     }
 
+    /// A payload sync failure prevents recording the new slot state or selecting it for
+    /// boot.
     #[test]
     fn failed_payload_synchronization_preserves_state_and_boot_selection() {
         let payload_state_written = Cell::new(false);

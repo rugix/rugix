@@ -821,6 +821,7 @@ mod tests {
     use crate::schema::apps::AppStateActive;
     use crate::schema::apps::AppStateError;
 
+    /// Activation errors distinguish successful rollback from failed rollback.
     #[test]
     fn activation_outcomes_distinguish_rollback_states() {
         assert_eq!(

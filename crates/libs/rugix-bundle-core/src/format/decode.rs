@@ -283,6 +283,7 @@ mod tests {
     use crate::format::stlv::write_value;
     use std::io::Cursor;
 
+    /// The bundle decoder rejects calls made outside the required parser state.
     #[test]
     fn invalid_decoder_call_order_returns_errors() {
         let empty = Vec::<u8>::new();

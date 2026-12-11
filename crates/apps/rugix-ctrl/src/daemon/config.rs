@@ -169,6 +169,7 @@ mod tests {
     use super::resolve_daemon_settings;
     use crate::schema::daemon::DaemonConfig;
 
+    /// Default daemon settings keep privileged operations and insecure options disabled.
     #[test]
     fn privileged_features_and_insecure_options_are_disabled_by_default() {
         let settings = resolve_daemon_settings(DaemonConfig::default()).unwrap();
@@ -183,6 +184,7 @@ mod tests {
         assert_eq!(settings.max_http_retry_timeout, Duration::from_secs(3600));
     }
 
+    /// Daemon configuration refuses timeouts outside their supported bounds.
     #[test]
     fn rejects_timeouts_out_of_range() {
         for config in [
@@ -197,18 +199,21 @@ mod tests {
         }
     }
 
+    /// The daemon requires an absolute socket path.
     #[test]
     fn rejects_relative_socket_paths() {
         let config = toml::from_str(r#"socket-path = "rugix.sock""#).unwrap();
         assert!(resolve_daemon_settings(config).is_err());
     }
 
+    /// Daemon configuration rejects a frame size too small for control messages.
     #[test]
     fn rejects_tiny_control_frames() {
         let config = toml::from_str("max-control-frame-size = 1023").unwrap();
         assert!(resolve_daemon_settings(config).is_err());
     }
 
+    /// Daemon configuration exposes enabled capabilities and configured limits.
     #[test]
     fn parses_explicit_daemon_capabilities() {
         let config = toml::from_str(

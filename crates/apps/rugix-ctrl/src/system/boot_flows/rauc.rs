@@ -324,6 +324,7 @@ mod tests {
             .collect()
     }
 
+    /// GRUB chooses the first configured and bootable group in BOOT_ORDER.
     #[test]
     fn grub_default_follows_boot_order_and_group_state() {
         let cases = [
@@ -336,17 +337,26 @@ mod tests {
                 Some("B"),
             ),
             ("A B", vec![("A_OK", "1"), ("A_TRY", "1")], None),
+            (
+                "UNKNOWN A",
+                vec![("UNKNOWN_OK", "1"), ("UNKNOWN_TRY", "0")],
+                None,
+            ),
         ];
 
         for (boot_order, values, expected) in cases {
             let env = grub_env(&values);
-            assert_eq!(
-                grub_default_group(boot_order.split_whitespace(), &env, &["A", "B"]),
-                expected
-            );
+            for configured in [["A", "B"], ["B", "A"]] {
+                assert_eq!(
+                    grub_default_group(boot_order.split_whitespace(), &env, &configured),
+                    expected,
+                    "boot order {boot_order:?}, states {values:?}, configured {configured:?}"
+                );
+            }
         }
     }
 
+    /// RAUC U-Boot picks the first configured group with attempts left.
     #[test]
     fn uboot_default_covers_stable_trial_commit_rollback_and_invalid_states() {
         let cases = [
@@ -382,6 +392,8 @@ mod tests {
         }
     }
 
+    /// Setting a RAUC boot group moves it to the front of the order without duplicating
+    /// it.
     #[test]
     fn selecting_and_committing_prioritizes_the_requested_group_once() {
         assert_eq!(prioritize_boot_group("A B", "B"), "B A");
@@ -389,26 +401,7 @@ mod tests {
         assert_eq!(prioritize_boot_group("A B C", "B"), "B A C");
     }
 
-    #[test]
-    fn grub_default_ignores_unconfigured_groups() {
-        let env = grub_env(&[("UNKNOWN_OK", "1"), ("UNKNOWN_TRY", "0")]);
-        assert_eq!(
-            grub_default_group("UNKNOWN A".split_whitespace(), &env, &["A", "B"]),
-            None
-        );
-    }
-
-    #[test]
-    fn grub_default_does_not_depend_on_configured_group_order() {
-        let env = grub_env(&[("B_OK", "1"), ("B_TRY", "0")]);
-        for configured_names in [["A", "B"], ["B", "A"]] {
-            assert_eq!(
-                grub_default_group("A B".split_whitespace(), &env, &configured_names),
-                Some("B")
-            );
-        }
-    }
-
+    /// RAUC requires the expected number of distinct, nonempty group names.
     #[test]
     fn group_names_must_be_nonempty_and_unique() {
         assert!(validate_group_names(&["A".into(), "B".into()], 2).is_ok());

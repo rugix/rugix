@@ -534,6 +534,7 @@ mod tests {
         assert!(!bundle.exists());
     }
 
+    /// The packer places component declarations in the bundle header.
     #[test]
     fn pack_embeds_bundle_components_in_header() {
         let tempdir = tempfile::tempdir().unwrap();

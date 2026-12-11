@@ -230,6 +230,7 @@ mod tests {
 
     use super::operation_event_as_cli_event;
 
+    /// Compatibility skip events retain the scope and reason in CLI output.
     #[test]
     fn compatibility_skip_events_preserve_scope_and_reason() {
         let event = operation_event_as_cli_event(&BundleInstallEvent::CompatibilityCheckSkipped {

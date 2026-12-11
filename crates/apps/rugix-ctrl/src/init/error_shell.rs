@@ -205,44 +205,26 @@ impl Drop for ConsoleInputMode<'_> {
 mod tests {
     use super::*;
 
+    /// The error shell flag selects a wait time only for supported opt-in values.
     #[test]
-    fn shell_on_error_is_disabled_by_default() {
-        assert_eq!(parse_shell_on_error_timeout("quiet splash"), None);
-    }
-
-    #[test]
-    fn shell_on_error_accepts_bare_flag() {
-        assert_eq!(
-            parse_shell_on_error_timeout("quiet rugix.init.shell_on_error splash"),
-            Some(Duration::from_secs(DEFAULT_SHELL_ON_ERROR_TIMEOUT_SECS))
-        );
-    }
-
-    #[test]
-    fn shell_on_error_accepts_boolean_values() {
-        assert_eq!(
-            parse_shell_on_error_timeout("rugix.init.shell_on_error=true"),
-            Some(Duration::from_secs(DEFAULT_SHELL_ON_ERROR_TIMEOUT_SECS))
-        );
-        assert_eq!(
-            parse_shell_on_error_timeout("rugix.init.shell_on_error=off"),
-            None
-        );
-    }
-
-    #[test]
-    fn shell_on_error_accepts_custom_timeout() {
-        assert_eq!(
-            parse_shell_on_error_timeout("rugix.init.shell_on_error=60"),
-            Some(Duration::from_secs(60))
-        );
-    }
-
-    #[test]
-    fn shell_on_error_rejects_invalid_timeout() {
-        assert_eq!(
-            parse_shell_on_error_timeout("rugix.init.shell_on_error=later"),
-            None
-        );
+    fn shell_on_error_flag_controls_the_timeout() {
+        let default = Some(Duration::from_secs(DEFAULT_SHELL_ON_ERROR_TIMEOUT_SECS));
+        for (command_line, expected) in [
+            ("quiet splash", None),
+            ("quiet rugix.init.shell_on_error splash", default),
+            ("rugix.init.shell_on_error=true", default),
+            ("rugix.init.shell_on_error=off", None),
+            (
+                "rugix.init.shell_on_error=60",
+                Some(Duration::from_secs(60)),
+            ),
+            ("rugix.init.shell_on_error=later", None),
+        ] {
+            assert_eq!(
+                parse_shell_on_error_timeout(command_line),
+                expected,
+                "{command_line}"
+            );
+        }
     }
 }

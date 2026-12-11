@@ -179,24 +179,33 @@ class ReleaseTests(unittest.TestCase):
             release.publish(self.root, "v1.5.0")
             self.assertEqual(len(self.commands), 1)
 
-    def test_prerelease_publication_and_failures(self):
-        """Prereleases never become latest; failed lookups or missing assets cannot publish."""
+    def test_prerelease_publication_leaves_latest_unchanged(self):
+        """Publishing a prerelease marks it as a prerelease and leaves latest unchanged."""
         self.commit("v1.5.0-rc.1")
         self.git("tag", "v1.5.0-rc.1")
-        with (
-            patch.object(
-                release, "gh", side_effect=subprocess.CalledProcessError(1, "gh")
-            ),
-            self.assertRaises(subprocess.CalledProcessError),
-        ):
-            release.publish(self.root, "v1.5.0-rc.1")
+        self.assets("v1.5.0-rc.1")
         with patch.object(release, "gh", self.gh):
-            with self.assertRaises(FileNotFoundError):
-                release.publish(self.root, "v1.5.0-rc.1")
-            self.assets("v1.5.0-rc.1")
             release.publish(self.root, "v1.5.0-rc.1")
         self.assertIn("--latest=false", self.commands[-1])
         self.assertIn("--prerelease=true", self.commands[-1])
+
+    def test_publication_stops_before_writing_if_prerequisites_fail(self):
+        """Failed release lookups and missing assets prevent release mutations."""
+        self.git("tag", "v1.5.0")
+        with (
+            patch.object(
+                release, "gh", side_effect=subprocess.CalledProcessError(1, "gh")
+            ) as gh,
+            self.assertRaises(subprocess.CalledProcessError),
+        ):
+            release.publish(self.root, "v1.5.0")
+        gh.assert_called_once()
+        self.assertEqual(gh.call_args.args[:2], ("api", "--paginate"))
+
+        with patch.object(release, "gh", self.gh):
+            with self.assertRaises(FileNotFoundError):
+                release.publish(self.root, "v1.5.0")
+        self.assertFalse(any(command[0] == "release" for command in self.commands))
 
     def test_publication_requires_current_checksums(self):
         """Only the assets that the attested checksum file lists can be published."""

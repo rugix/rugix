@@ -833,6 +833,7 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(5));
     }
 
+    /// A framed app query reaches daemon dispatch and returns a decodable app list.
     #[test]
     fn typed_query_round_trips_through_daemon_dispatch_and_local_execution() {
         let (mut client, server) = UnixStream::pair().unwrap();
@@ -876,6 +877,7 @@ mod tests {
         });
     }
 
+    /// A partial daemon request times out even if bytes continue to arrive.
     #[test]
     fn requests_trickled_byte_by_byte_hit_the_deadline() {
         let (mut client, server) = UnixStream::pair().unwrap();
@@ -895,6 +897,7 @@ mod tests {
         });
     }
 
+    /// Daemon error responses include the failure message without source locations.
     #[test]
     fn client_messages_leave_out_source_locations() {
         let error = reportify::Report::<crate::error::CtrlError>::whatever("operation failed");

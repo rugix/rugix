@@ -277,6 +277,7 @@ mod tests {
         )
     }
 
+    /// Delta creation reads source and target payload filenames from their own manifests.
     #[test]
     fn delta_filenames_come_from_their_respective_manifests() {
         let old = BundleManifest::new(

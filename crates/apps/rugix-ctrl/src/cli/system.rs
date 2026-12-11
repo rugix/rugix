@@ -329,6 +329,7 @@ mod tests {
         slots = { system = "system" }
     "#;
 
+    /// Mark-good requires a resolvable group, which can be supplied explicitly.
     #[test]
     fn mark_good_without_a_known_active_group_returns_a_command_error() {
         let system = test_system(CONFIG, None);

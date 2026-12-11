@@ -98,6 +98,8 @@ pub const fn byte_to_ascii_hex(byte: u8, case: Case) -> [u8; 2] {
 mod tests {
     use super::*;
 
+    /// Hexadecimal encoding emits the requested letter case and leaves decimal digits
+    /// unchanged.
     #[test]
     fn test_encoding() {
         assert_eq!(digit_to_ascii_hex(0, Case::Lower), b'0');
@@ -105,6 +107,8 @@ mod tests {
         assert_eq!(digit_to_ascii_hex(15, Case::Upper), b'F');
     }
 
+    /// Hexadecimal decoding accepts both letter cases and combines two digits into a
+    /// byte.
     #[test]
     fn test_decoding() {
         assert_eq!(parse_ascii_hex_digit(b'0', 0, None).unwrap(), 0x0);

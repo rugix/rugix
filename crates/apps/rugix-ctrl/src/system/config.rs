@@ -59,12 +59,16 @@ fn validate_data_partition(partition: &PartitionConfig) -> CtrlResult<()> {
 mod tests {
     use indoc::indoc;
 
+    use crate::schema::system::BootFlowConfig;
+    use crate::schema::system::SlotConfig;
+
     use super::SystemConfig;
     use super::validate;
 
+    /// An A/B configuration decodes the U-Boot flow, slot devices, and group aliases.
     #[test]
-    fn test_from_toml() {
-        toml::from_str::<SystemConfig>(indoc! {r#"
+    fn parses_ab_uboot_configuration() {
+        let config = toml::from_str::<SystemConfig>(indoc! {r#"
             [config-partition]
             disabled = false
             device = "/dev/sda1"
@@ -104,8 +108,28 @@ mod tests {
             slots = { boot = "boot-b", system = "system-b" }
         "#})
         .unwrap();
+        assert!(matches!(
+            config.boot_flow,
+            Some(BootFlowConfig::RpiUboot(_))
+        ));
+        let slots = config.slots.unwrap();
+        let groups = config.boot_groups.unwrap();
+        for (group, boot, system) in [("a", "boot-a", "system-a"), ("b", "boot-b", "system-b")] {
+            assert_eq!(groups[group].slots["boot"].as_str(), boot);
+            assert_eq!(groups[group].slots["system"].as_str(), system);
+            assert!(matches!(slots[system], SlotConfig::Block(_)));
+        }
+        let SlotConfig::Block(boot_a) = &slots["boot-a"] else {
+            panic!("expected boot-a to be a block slot");
+        };
+        let SlotConfig::Block(boot_b) = &slots["boot-b"] else {
+            panic!("expected boot-b to be a block slot");
+        };
+        assert_eq!(boot_a.partition, Some(2));
+        assert_eq!(boot_b.device.as_deref(), Some("/dev/sda3"));
     }
 
+    /// The data mount failure policy is opt-in through the kebab-case TOML field.
     #[test]
     fn data_mount_failure_policy_uses_kebab_case_and_defaults_to_false() {
         let config = toml::from_str::<SystemConfig>(indoc! {r#"
@@ -128,6 +152,7 @@ mod tests {
         );
     }
 
+    /// A data partition may use a driver or a legacy mount script exclusively.
     #[test]
     fn test_driver_and_mount_script_are_mutually_exclusive() {
         let config: SystemConfig = toml::from_str(indoc! {r#"
@@ -146,6 +171,7 @@ mod tests {
         );
     }
 
+    /// Storage drivers are supported only on the data partition.
     #[test]
     fn test_driver_rejected_on_config_partition() {
         let config: SystemConfig = toml::from_str(indoc! {r#"
@@ -161,6 +187,8 @@ mod tests {
         );
     }
 
+    /// Serializing and parsing passphrase-backed LUKS2 configuration preserves its
+    /// settings.
     #[test]
     fn test_luks2_passphrase_round_trips() {
         let config: SystemConfig = toml::from_str(indoc! {r#"

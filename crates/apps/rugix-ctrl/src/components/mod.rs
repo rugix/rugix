@@ -751,6 +751,8 @@ mod tests {
     use super::*;
     use rugix_bundle::format::BundleComponentFile;
 
+    /// Discovery traverses subdirectories and returns component declarations in path
+    /// order.
     #[test]
     fn loads_components_recursively_in_path_order() {
         let tempdir = tempfile::tempdir().unwrap();
@@ -791,6 +793,8 @@ id = "component.a"
         assert_eq!(ids, ["component.a", "component.z"]);
     }
 
+    /// Loading a component file carries its declared resource claims into the installed
+    /// set.
     #[test]
     fn loads_component_claims_from_metadata() {
         let tempdir = tempfile::tempdir().unwrap();
@@ -824,6 +828,7 @@ id = "network.tcp.8080"
         );
     }
 
+    /// A duplicate component diagnostic reports both declaration sources.
     #[test]
     fn reports_duplicate_component_sources() {
         let source_a = ComponentLocation {
@@ -862,6 +867,7 @@ id = "network.tcp.8080"
         assert_eq!(problem.sources.len(), 2);
     }
 
+    /// A conflict diagnostic identifies both components and their sources.
     #[test]
     fn reports_conflict_participants_as_component_refs() {
         let provider_source = ComponentLocation {
@@ -918,6 +924,7 @@ id = "network.tcp.8080"
         );
     }
 
+    /// A duplicate resource claim diagnostic identifies the components that own it.
     #[test]
     fn reports_duplicate_claim_participants_as_component_refs() {
         let first_source = ComponentLocation {
@@ -979,6 +986,7 @@ id = "network.tcp.8080"
         );
     }
 
+    /// A full update candidate replaces system components and keeps other components.
     #[test]
     fn system_update_candidate_replaces_system_components() {
         let components = InstalledComponents {
@@ -1020,6 +1028,7 @@ version = "2.0.0"
         ));
     }
 
+    /// An incremental candidate replaces only the IDs declared by the update.
     #[test]
     fn incremental_update_candidate_replaces_declared_component_ids() {
         let components = InstalledComponents {
@@ -1077,8 +1086,10 @@ version = "2.0.0"
         ));
     }
 
+    /// An update replaces the touched app's declarations, including when it drops them
+    /// all.
     #[test]
-    fn app_update_candidate_replaces_touched_app_components() {
+    fn app_update_replaces_only_the_touched_apps_components() {
         let components = InstalledComponents {
             roots: Vec::new(),
             components: vec![
@@ -1133,37 +1144,6 @@ version = "2.0.0"
             output.components[1].source.kind,
             ComponentSourceKindOutput::Bundle
         ));
-    }
-
-    #[test]
-    fn app_update_without_bundle_components_removes_touched_app_components() {
-        let components = InstalledComponents {
-            roots: Vec::new(),
-            components: vec![
-                LoadedComponent {
-                    source: ComponentLocation {
-                        kind: ComponentSourceKindOutput::App,
-                        path: PathBuf::from(
-                            "/data/apps/foo/generations/1/.rugix/components/app.toml",
-                        ),
-                        app: Some("foo".to_owned()),
-                        generation: Some(1),
-                    },
-                    component: Component::new("app.foo"),
-                },
-                LoadedComponent {
-                    source: ComponentLocation {
-                        kind: ComponentSourceKindOutput::App,
-                        path: PathBuf::from(
-                            "/data/apps/bar/generations/1/.rugix/components/app.toml",
-                        ),
-                        app: Some("bar".to_owned()),
-                        generation: Some(1),
-                    },
-                    component: Component::new("app.bar"),
-                },
-            ],
-        };
 
         let output = components.check_app_update("foo", None).unwrap();
 
@@ -1172,6 +1152,7 @@ version = "2.0.0"
         assert_eq!(output.components[0].component.id, "app.bar");
     }
 
+    /// An app removal candidate drops the active components of that app.
     #[test]
     fn app_removal_candidate_removes_active_app_components() {
         let components = InstalledComponents {
@@ -1209,6 +1190,7 @@ version = "2.0.0"
         assert_eq!(output.components[0].component.id, "app.bar");
     }
 
+    /// An activation candidate substitutes the selected generation's components.
     #[test]
     fn app_generation_candidate_replaces_active_app_components() {
         let tempdir = tempfile::tempdir().unwrap();
@@ -1268,6 +1250,8 @@ version = "2.0.0"
         assert_eq!(output.components[1].source.generation, Some(2));
     }
 
+    /// The synthetic host component advertises the host facts used in compatibility
+    /// checks.
     #[test]
     fn synthetic_host_component_provides_basic_host_facts() {
         let component = synthetic_host_component();
@@ -1282,36 +1266,27 @@ version = "2.0.0"
         }));
     }
 
+    /// The host capability reports release versions and preserves other build
+    /// identifiers.
     #[test]
-    fn rugix_ctrl_capability_prefers_parseable_versions() {
-        let capability = rugix_ctrl_capability("1.2.3");
-        assert_eq!(capability.id().as_str(), "rugix.ctrl");
-        assert_eq!(
-            capability.version().map(ToString::to_string).as_deref(),
-            Some("1.2.3")
-        );
-        assert_eq!(capability.value_str(), None);
+    fn rugix_ctrl_capability_represents_build_version() {
+        for (build_version, version, value) in [
+            ("1.2.3", Some("1.2.3"), None),
+            ("v1.2.3", Some("1.2.3"), None),
+            ("unknown", None, Some("unknown")),
+        ] {
+            let capability = rugix_ctrl_capability(build_version);
+            assert_eq!(capability.id().as_str(), "rugix.ctrl");
+            assert_eq!(
+                capability.version().map(ToString::to_string).as_deref(),
+                version,
+                "{build_version}"
+            );
+            assert_eq!(capability.value_str(), value, "{build_version}");
+        }
     }
 
-    #[test]
-    fn rugix_ctrl_capability_strips_tag_version_prefix() {
-        let capability = rugix_ctrl_capability("v1.2.3");
-        assert_eq!(capability.id().as_str(), "rugix.ctrl");
-        assert_eq!(
-            capability.version().map(ToString::to_string).as_deref(),
-            Some("1.2.3")
-        );
-        assert_eq!(capability.value_str(), None);
-    }
-
-    #[test]
-    fn rugix_ctrl_capability_falls_back_to_value_for_unparseable_versions() {
-        let capability = rugix_ctrl_capability("unknown");
-        assert_eq!(capability.id().as_str(), "rugix.ctrl");
-        assert_eq!(capability.version(), None);
-        assert_eq!(capability.value_str(), Some("unknown"));
-    }
-
+    /// Component diagnostics distinguish synthetic declarations from filesystem sources.
     #[test]
     fn synthetic_components_are_reported_with_synthetic_source() {
         let mut components = InstalledComponents {
@@ -1333,6 +1308,8 @@ version = "2.0.0"
         ));
     }
 
+    /// Installing bundle component metadata recreates its relative paths in the component
+    /// root.
     #[test]
     fn writes_bundle_components_to_component_root() {
         let tempdir = tempfile::tempdir().unwrap();
@@ -1350,6 +1327,7 @@ version = "2.0.0"
         );
     }
 
+    /// Writing component metadata refuses two declarations for the same path.
     #[test]
     fn rejects_duplicate_bundle_component_paths_when_writing() {
         let tempdir = tempfile::tempdir().unwrap();
@@ -1366,6 +1344,7 @@ version = "2.0.0"
         assert!(format!("{error:?}").contains("duplicate bundle component"));
     }
 
+    /// An invalid replacement leaves the current component root intact.
     #[test]
     fn failed_bundle_component_validation_does_not_remove_existing_root() {
         let tempdir = tempfile::tempdir().unwrap();
@@ -1386,6 +1365,7 @@ version = "2.0.0"
         );
     }
 
+    /// Writing component metadata replaces a symlink without writing through it.
     #[cfg(unix)]
     #[test]
     fn bundle_component_writer_replaces_symlinked_parent_directory() {

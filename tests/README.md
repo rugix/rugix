@@ -90,12 +90,12 @@ root explicitly skips the check of an unencrypted bundle. Signer certificates
 must be valid at the time of installation.
 
 - System tests: `test_security_authenticity.py` refuses unsigned bundles,
-  signatures under an untrusted root, a modified header, a wrong bundle hash,
-  and signer certificates that are not yet or no longer valid, and checks that
-  the spare partitions and the boot selection stay unchanged. It installs
-  signed bundles, bundles with their hash, and, as root, bundles with an
-  explicitly skipped check. `test_update_bundle.py` also checks that refused
-  bundles do not select the spare group.
+  signatures without a trusted root, a modified header, a wrong bundle hash,
+  and signer certificates outside their validity period. It also refuses
+  signed bundles when `--root-cert` selects an unrelated root. These refusals
+  preserve the spare partitions and boot selection. The tests also install
+  signed bundles, bundles with their hash, and unsigned bundles when root
+  explicitly skips verification.
 - Unit tests: `crates/libs/rugix-bundle-core/tests/authenticity.rs`,
   `crates/libs/rugix-pki/tests/security.rs` and `test_signatures.rs`, and
   `signature_settings_decide_accepted_signatures` in Rugix Ctrl.

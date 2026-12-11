@@ -266,6 +266,7 @@ mod tests {
         }
     }
 
+    /// Rugix boot flows require an A/B layout with exactly two groups.
     #[test]
     fn rugix_flows_require_exactly_two_groups() {
         for (count, valid) in [(1, false), (2, true), (3, false)] {
@@ -274,6 +275,7 @@ mod tests {
         }
     }
 
+    /// A system without a boot flow can initialize.
     #[test]
     fn absent_boot_flow_is_not_an_error() {
         let system = test_groups(1);
@@ -295,6 +297,7 @@ mod tests {
         assert!(!flow.is_configured());
     }
 
+    /// An invalid configured boot flow fails system initialization.
     #[test]
     fn invalid_explicit_boot_flow_is_still_an_error() {
         let system = test_groups(1);
@@ -307,6 +310,8 @@ mod tests {
         );
     }
 
+    /// Rugix maps bootloader state to active and default groups across supported
+    /// transitions.
     #[test]
     fn rugix_state_mapping_covers_stable_trial_commit_rollback_and_invalid_states() {
         let system = test_groups(2);
@@ -333,6 +338,7 @@ mod tests {
         assert!(flow.boot_partition(invalid).is_err());
     }
 
+    /// Resolving a GPT root requires the partition metadata needed for its identifier.
     #[test]
     fn missing_gpt_root_partition_metadata_returns_errors() {
         let mut table =

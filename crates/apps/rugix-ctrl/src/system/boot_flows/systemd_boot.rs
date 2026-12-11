@@ -191,6 +191,7 @@ mod tests {
         )
     }
 
+    /// systemd-boot requires each group to map to a distinct nonempty entry name.
     #[test]
     fn entry_mapping_is_complete_unique_and_nonempty() {
         let system = system();
@@ -227,6 +228,7 @@ mod tests {
         assert!(SystemdBootFlow::new(groups, &empty).is_err());
     }
 
+    /// systemd-boot uses one-shot and default entries for trial boots and commits.
     #[test]
     fn mapping_and_commands_cover_stable_trial_commit_rollback_and_invalid_states() {
         let system = system();
@@ -292,6 +294,7 @@ mod tests {
         );
     }
 
+    /// EFI entry values must contain a complete, valid UTF-16 string.
     #[test]
     fn efi_variable_decoder_rejects_truncated_odd_and_invalid_utf16_values() {
         let mut valid = vec![0, 0, 0, 0];

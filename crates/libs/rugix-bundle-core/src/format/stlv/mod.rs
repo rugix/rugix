@@ -509,6 +509,8 @@ mod tests {
 
     use super::*;
 
+    /// STLV variable integers round-trip and reject invalid digits, overflow, and
+    /// excessive length.
     #[test]
     fn test_varint_encoding() {
         fn test_roundtrip(integer: u64) {
@@ -531,6 +533,8 @@ mod tests {
         assert!(read_varint(&mut Cursor::new(&overlong)).is_err());
     }
 
+    /// STLV atom headers round-trip for every atom kind and report truncation distinctly
+    /// from EOF.
     #[test]
     fn test_atom_head_encoding() {
         fn test_roundtrip(head: AtomHead) {
@@ -558,6 +562,7 @@ mod tests {
         assert!(read_atom_head(&mut Cursor::new(&[0x99, 0x88])).is_err());
     }
 
+    /// Skipping metadata still enforces segment nesting and matched terminators.
     #[test]
     fn skip_rejects_unbalanced_and_excessively_nested_segments() {
         const ROOT: Tag = Tag::from_bytes([1, 2, 3, 4]);
