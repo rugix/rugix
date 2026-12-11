@@ -16,8 +16,8 @@ three groups of readers:
   [security policy](https://github.com/rugix/.github/blob/main/SECURITY.md#reporting-a-vulnerability)
   describes.
 
-The model covers the code in this repository as of the next release: Rugix
-Ctrl, Rugix Bundler, the bundle format, and the libraries they share. Rugix
+The model covers the code in this repository at the same commit: Rugix Ctrl,
+Rugix Bundler, the bundle format, and the libraries they share. Rugix
 Bakery and Rugix Admin are covered separately. The installer in
 [`installer/`](installer) sets up development and evaluation systems and is not
 covered. The main part covers updates and apps, which every product that uses
