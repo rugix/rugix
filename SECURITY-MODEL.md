@@ -35,10 +35,10 @@ does not choose update servers, poll for updates, or report to a service.
 Rugix Bundler builds, signs, encrypts, and inspects bundles on build hosts and
 in CI.
 
-**Silitics** develops Rugix. An **integrator** builds a product with it,
-configures it, and holds the keys that sign and encrypt the product's bundles;
-Silitics holds none of them. An **operator** delivers bundles to devices, for
-example through a fleet management service, an HTTP server, or a USB drive.
+An **integrator** builds a product with Rugix, configures it, and holds the
+keys that sign and encrypt the product's bundles; the Rugix project holds none
+of them. An **operator** delivers bundles to devices, for example through a
+fleet management service, an HTTP server, or a USB drive.
 
 On **embedded devices**, Rugix Ctrl is part of the system image and can use all
 of its functions. On **existing Linux systems**, it runs from its Debian package
@@ -483,7 +483,7 @@ state management, and init in the tests named above.
 CI builds releases from release tags and publishes them with `SHA256SUMS`,
 CycloneDX SBOMs, and, from Rugix 1.6.0 on, build provenance signed through
 Sigstore. [`RELEASING.md`](RELEASING.md#verify-a-release) explains how to verify
-a release. Silitics holds no keys that devices trust. The
+a release. The Rugix project holds no keys that devices trust. The
 [security policy](https://github.com/rugix/.github/blob/main/SECURITY.md#supported-versions)
 states which releases receive security fixes.
 
