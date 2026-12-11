@@ -53,9 +53,11 @@ Three parties are involved in the use of Rugix:
 ### Deployment Environments
 
 **Embedded devices** run a system image that contains Rugix Ctrl, built for
-example with Rugix Bakery or Yocto. Rugix Ctrl updates the whole system through
-redundant boot slots and, optionally, manages state on top of a read-only
-system. This model is written for this environment.
+example with Rugix Bakery or Yocto. There, Rugix Ctrl can use all of its
+functions: it updates the whole system through redundant boot slots, installs
+incremental updates in place, installs and runs apps, and manages state on top
+of a read-only system. Products use the functions they need. This model is
+written for this environment.
 
 **Existing Linux systems** can run Rugix Ctrl from its Debian package to manage
 apps. There, Rugix Ctrl neither updates the system, nor runs as init, nor
