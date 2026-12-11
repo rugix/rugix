@@ -1,7 +1,14 @@
 # Rugix Installers
 
-This directory contains standalone installer scripts for integrating Rugix
-components into existing Linux systems.
+This directory contains standalone installer scripts that set up Rugix
+components on existing Linux systems for development and evaluation.
+
+The installers are not intended for production systems. They install the
+newest releases of Rugix and Docker without verifying their authenticity, and
+they install Docker from its test channel. For production systems, install the
+Rugix Ctrl Debian package from a
+[verified release](../RELEASING.md#verify-a-release) as part of the system's
+configuration management.
 
 The installers must be run as root. Open an interactive root shell first, for
 example with `sudo -i` or `su -`, and then run the commands below. The `#`

@@ -76,7 +76,7 @@ class ReleaseTests(unittest.TestCase):
                 )
         return ""
 
-    def assets(self):
+    def assets(self, tag):
         for directory, name in (
             ("binaries", "binaries-x86_64-unknown-linux-musl.tar"),
             ("debs", "rugix-ctrl-musl_1.5.0_amd64.deb"),
@@ -85,6 +85,7 @@ class ReleaseTests(unittest.TestCase):
             path = self.root / "build" / directory / name
             path.parent.mkdir(parents=True)
             path.write_text("release fixture")
+        release.write_checksums(self.root, tag)
 
     def test_preview_and_stable_baseline(self):
         """Preview uses committed notes, skips prereleases as the stable baseline, and writes nothing."""
@@ -151,7 +152,7 @@ class ReleaseTests(unittest.TestCase):
     def test_publication_and_retry(self):
         """Failed uploads leave a draft; retries resume it, and published releases are untouched."""
         self.git("tag", "v1.5.0")
-        self.assets()
+        self.assets("v1.5.0")
         with patch.object(release, "gh", self.gh):
             self.fail_upload = True
             with self.assertRaises(subprocess.CalledProcessError):
@@ -192,10 +193,25 @@ class ReleaseTests(unittest.TestCase):
         with patch.object(release, "gh", self.gh):
             with self.assertRaises(FileNotFoundError):
                 release.publish(self.root, "v1.5.0-rc.1")
-            self.assets()
+            self.assets("v1.5.0-rc.1")
             release.publish(self.root, "v1.5.0-rc.1")
         self.assertIn("--latest=false", self.commands[-1])
         self.assertIn("--prerelease=true", self.commands[-1])
+
+    def test_publication_requires_current_checksums(self):
+        """Only the assets that the attested checksum file lists can be published."""
+        self.git("tag", "v1.5.0")
+        self.assets("v1.5.0")
+        checksums = (self.root / release.CHECKSUMS).read_text().splitlines()
+        self.assertEqual(len(checksums), 3)
+        deb = self.root / "build" / "debs" / "rugix-ctrl-musl_1.5.0_amd64.deb"
+        deb.write_text("modified after attestation")
+        with patch.object(release, "gh", self.gh):
+            with self.assertRaisesRegex(ValueError, "does not list the release assets"):
+                release.publish(self.root, "v1.5.0")
+        self.assertFalse(
+            any(command[0] == "release" for command in self.commands),
+        )
 
 
 if __name__ == "__main__":

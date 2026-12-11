@@ -81,6 +81,13 @@
 - Rugix Util moved to Rugix Bakery, its only user. Rugix's binary archives and Nix
   flake no longer include it.
 
+- Releases come with build provenance attestations, which show that an asset was
+  built by Rugix's release workflow from the release tag. Verify an asset with `gh
+  attestation verify`, as `RELEASING.md` describes.
+
+- The installer in `installer/` is for development and evaluation only. Install
+  Rugix Ctrl on production systems from the Debian package of a verified release.
+
 ### Signed Updates
 
 - `signatures.policies` can require several signatures of a bundle, for example a

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Sets up Rugix Apps on an existing system for development and evaluation. Not intended
+# for production systems; see README.md.
 set -euo pipefail
 
 if [[ "$(id -u)" -ne 0 ]]; then
