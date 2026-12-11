@@ -273,9 +273,9 @@ entry points accept input from parties that may be attackers.
   - Used by: Tools that make app services reachable, such as remote access or
     fleet management tools.
   - Controls: Rugix Ctrl only reports the services that an app declares; it
-    exposes nothing itself. Integrators should assume that tools on the device
-    expose these services. The tool decides who may reach a service, and the
-    workload authenticates its users.
+    exposes nothing itself. The integrator is responsible for the tools that
+    act on exports: they decide who may reach a service, and the workload
+    authenticates its users (R8).
 - **Bundle input of Rugix Bundler** (untrusted)
   - Used by: Users who inspect, verify, unpack, or create deltas from bundles.
   - Controls: The same trusted core and limits as Rugix Ctrl.
@@ -829,8 +829,9 @@ fuzz targets. Other system tests are named by file in [`tests/`](tests).
   - STRIDE: Spoofing, elevation of privilege. Actors: TA1. Assets: AT1, AT5.
   - Likelihood: Low. Impact: Medium.
   - Mitigations: Rugix Ctrl exposes no app services; exports are metadata that
-    other tools act on. With R8, services are bound to `127.0.0.1` and exposed
-    only by tools that authenticate users.
+    other tools act on. The integrator makes sure that these tools expose
+    services only with authentication, and binds the services to `127.0.0.1`
+    so that nothing else exposes them (R8).
   - Verification: Not testable in Rugix: access control belongs to the
     exposing tool and the workload.
 
@@ -1071,9 +1072,10 @@ explains how to meet each of them.
   servers.
 - **R7:** Add only trusted users and services to the daemon's socket group, and
   enable daemon features only where the device's workflow needs them.
-- **R8:** Assume that tools on the device expose the services that apps declare
-  as exports. Bind these services to `127.0.0.1` and let only tools that
-  authenticate users expose them.
+- **R8:** Make sure that the tools used with Rugix that act on exports, such as
+  remote access or fleet management tools, expose app services only to
+  authenticated users. Bind these services to `127.0.0.1`, so that they are
+  reachable only through such tools.
 - **R9:** Where physical access is a threat, enable secure boot with a verified
   root filesystem and a locked kernel command line, encrypt the data partition
   with `luks2-tpm2` bound to PCRs that reflect secure boot, add integrity
