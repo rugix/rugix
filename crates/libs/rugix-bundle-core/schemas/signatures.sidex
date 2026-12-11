@@ -3,7 +3,7 @@
 /// Signatures that Rugix Ctrl requires of bundles.
 ///
 /// Configure either `roots` and `algorithms`, which require one signature, or
-/// `policies`. `crls` and `crl-issuers` apply to both.
+/// `policies`. `revocation` applies to both.
 #[json(rename_all = "kebab-case")]
 record SignaturesConfig {
     /// Paths to root certificates.
@@ -21,19 +21,26 @@ record SignaturesConfig {
     /// A bundle is accepted when its signatures satisfy one of these policies.
     #[validate({ 1 <= _.size }, message = "The signature settings require at least one policy.")]
     policies?: [SignaturePolicy],
-    /// Paths to certificate revocation lists (CRLs) in PEM or DER encoding.
+    /// Certificate revocation lists (CRLs) with the certificates of the CAs that issued
+    /// them.
     ///
-    /// Each CRL must be signed by a root or a CRL issuer whose subject is the CRL's
-    /// issuer, and applies to the certificates that this CA issued. A signature counts
-    /// only through a chain to a root in which no certificate, other than the root, is
-    /// revoked by a CRL of its issuer. A CRL applies regardless of its next update time.
-    /// If a CRL cannot be loaded, no signature counts.
-    crls?: [string],
-    /// Paths to certificates of CAs, other than the roots, whose CRLs `crls` lists, for
-    /// example intermediate CAs.
+    /// A signature counts only through a chain to a root in which no certificate, other
+    /// than the root, is revoked by a CRL of its issuer. A CRL applies regardless of its
+    /// next update time. If a CRL cannot be loaded, no signature counts.
+    revocation?: [RevocationListConfig],
+}
+
+/// Certificate revocation list (CRL) and the certificate of the CA that issued it.
+#[json(rename_all = "kebab-case")]
+record RevocationListConfig {
+    /// Path to the CRL in PEM or DER encoding.
+    crl: string,
+    /// Path to the certificate of the CA that issued the CRL.
     ///
-    /// The certificates only authenticate CRLs. They are not trusted as roots.
-    crl_issuers?: [string],
+    /// The CRL must be signed with the key of this certificate and name its subject as
+    /// its issuer. It then applies to the certificates that this CA issued. The
+    /// certificate only authenticates the CRL and is not trusted as a root.
+    issuer: string,
 }
 
 /// Signatures that a bundle must carry.

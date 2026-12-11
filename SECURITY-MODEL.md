@@ -179,12 +179,12 @@ the header is authentic before it decrypts or installs anything:
   certificate chains to a root that the device trusts, is valid according to
   the device clock, is not a CA certificate, and permits digital signatures and
   code signing where it declares key usages. The device's configuration can
-  also list certificate revocation lists (CRLs). Rugix Ctrl binds each CRL to
-  the configured root or CA certificate whose key signed it, and a signature
-  then counts only through a chain in which no certificate, other than the
-  root, is revoked by a CRL of the key that issued it. No signature counts if
-  a configured CRL cannot be loaded or no configured certificate signed it, so
-  that a damaged CRL cannot silently turn off revocation. The device's
+  also list certificate revocation lists (CRLs), each with the certificate of
+  the CA that issued it. A signature then counts only through a chain in which
+  no certificate, other than the root, is revoked by a CRL of the key that
+  issued it. No signature counts if a configured CRL cannot be loaded or is not
+  signed with the key of its issuer certificate, so that a damaged CRL cannot
+  silently turn off revocation. The device's
   configuration lists one or more policies, and a bundle is accepted if its
   signatures satisfy one of them. A policy can restrict the key algorithms, for
   example to ML-DSA, and can require several signatures from independent keys.

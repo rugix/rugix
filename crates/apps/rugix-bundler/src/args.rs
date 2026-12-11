@@ -322,18 +322,17 @@ pub(crate) enum SignaturesCmd {
         /// supported algorithms are accepted.
         #[clap(long = "algorithm", conflicts_with = "config")]
         algorithms: Vec<rugix_pki::KeyAlgorithm>,
-        /// Reject chains with a certificate that this certificate revocation list (CRL)
-        /// revokes.
+        /// Reject chains with a certificate that a certificate revocation list (CRL)
+        /// revokes, given with the certificate of the CA that issued it.
         ///
-        /// Accepts PEM and DER encoding. The CRL must be signed by a root certificate or
-        /// a certificate given with `--crl-issuer`. Can be repeated.
-        #[clap(long = "crl", conflicts_with = "config")]
+        /// Accepts CRLs in PEM and DER encoding. Can be repeated.
+        #[clap(
+            long = "crl",
+            num_args = 2,
+            value_names = ["CRL", "ISSUER"],
+            conflicts_with = "config"
+        )]
         crls: Vec<PathBuf>,
-        /// Certificate of a CA, other than the roots, whose CRL `--crl` gives.
-        ///
-        /// Can be repeated.
-        #[clap(long = "crl-issuer", conflicts_with = "config")]
-        crl_issuers: Vec<PathBuf>,
         /// Apply the signature settings of a Rugix Ctrl configuration file.
         #[clap(long)]
         config: Option<PathBuf>,

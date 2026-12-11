@@ -127,18 +127,19 @@ fn key_algorithm_restrictions_apply_to_replacement_roots() {
 }
 
 /// Verifies that configured CRLs reject the signatures of revoked signers, with roots,
-/// with policies, and with a replacement root whose key issued the CRL, and that a CRL
-/// that cannot be loaded or that no root or CRL issuer signed rejects every signature
-/// while a trusted hash still authenticates the header.
+/// with policies, and with a replacement root, that a CRL of another CA with the same
+/// name does not, and that a CRL that cannot be loaded or that its configured issuer
+/// did not sign rejects every signature while a trusted hash still authenticates the
+/// header.
 #[test]
 fn crls_reject_signatures_of_revoked_signers() {
     let authority = Authority::generate();
     let other = Authority::generate();
     let header = plain_header_raw();
     let signatures = signatures_segment(vec![authority.sign(&header)]);
-    let with_crl = |settings: &str, crl: &[u8]| {
+    let with_issued_crl = |settings: &str, crl: &[u8], issuer: &str| {
         trust(
-            &format!("crls = [\"/root.crl\"]\n{settings}"),
+            &format!("{settings}[[revocation]]\ncrl = \"/root.crl\"\nissuer = \"{issuer}\"\n"),
             &[
                 ("/root.crt", &authority.root_pem),
                 ("/other.crt", &other.root_pem),
@@ -147,9 +148,10 @@ fn crls_reject_signatures_of_revoked_signers() {
             Vec::new(),
         )
     };
+    let with_crl = |settings: &str, crl: &[u8]| with_issued_crl(settings, crl, "/root.crt");
     let roots = "roots = [\"/root.crt\"]\n";
     let policies = "[[policies]]\nsigners = [{ roots = [\"/root.crt\"] }]\n";
-    let no_roots = "crl-issuers = [\"/root.crt\"]\nroots = []\n";
+    let no_roots = "roots = []\n";
     let authenticates = |trust: &TrustConfig, overrides: &Overrides| {
         parse(&header, Some(&signatures), None)
             .authenticate(trust, overrides, &[])
@@ -187,10 +189,7 @@ fn crls_reject_signatures_of_revoked_signers() {
         &Overrides::none()
     ));
     assert!(authenticates(
-        &with_crl(
-            &format!("crl-issuers = [\"/other.crt\"]\n{roots}"),
-            &other_crl
-        ),
+        &with_issued_crl(roots, &other_crl, "/other.crt"),
         &Overrides::none()
     ));
 }

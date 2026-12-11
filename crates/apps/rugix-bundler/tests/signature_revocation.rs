@@ -6,8 +6,9 @@ use std::process::Output;
 /// A signature whose signer a CRL of an intermediate CA created by `openssl ca` revokes
 /// does not verify, with the CRL in PEM or DER encoding given with `--crl` or in a Rugix
 /// Ctrl configuration file, while a CRL without the signer does not prevent
-/// verification. The intermediate's CRL is accepted only with its certificate as a CRL
-/// issuer, and a configured CRL that cannot be read rejects every signature.
+/// verification. The intermediate's CRL is accepted only with the intermediate's
+/// certificate as its issuer, and a configured CRL that cannot be read rejects every
+/// signature.
 #[test]
 fn verify_rejects_revoked_signers() {
     let dir = tempfile::tempdir().unwrap();
@@ -76,29 +77,27 @@ fn verify_rejects_revoked_signers() {
          signer.key signed.rugixb",
     );
 
-    let issuer = "--crl-issuer intermediate.crt";
     succeeds(
         bundler,
-        &format!("signatures verify --crl empty.crl {issuer} signed.rugixb root.crt"),
+        "signatures verify --crl empty.crl intermediate.crt signed.rugixb root.crt",
     );
-    fails("signatures verify --crl empty.crl signed.rugixb root.crt");
-    fails(&format!(
-        "signatures verify --crl revoked.crl {issuer} signed.rugixb root.crt"
-    ));
-    fails(&format!(
-        "signatures verify --crl empty.crl --crl revoked.der {issuer} signed.rugixb root.crt"
-    ));
-    for (crl, crl_issuers, accepted) in [
-        ("empty.crl", "[\"intermediate.crt\"]", true),
-        ("empty.crl", "[]", false),
-        ("revoked.crl", "[\"intermediate.crt\"]", false),
-        ("missing.crl", "[\"intermediate.crt\"]", false),
+    fails("signatures verify --crl empty.crl root.crt signed.rugixb root.crt");
+    fails("signatures verify --crl revoked.crl intermediate.crt signed.rugixb root.crt");
+    fails(
+        "signatures verify --crl empty.crl intermediate.crt --crl revoked.der intermediate.crt \
+         signed.rugixb root.crt",
+    );
+    for (crl, issuer, accepted) in [
+        ("empty.crl", "intermediate.crt", true),
+        ("empty.crl", "root.crt", false),
+        ("revoked.crl", "intermediate.crt", false),
+        ("missing.crl", "intermediate.crt", false),
     ] {
         std::fs::write(
             path("ctrl.toml"),
             format!(
-                "[signatures]\nroots = [\"root.crt\"]\ncrls = [\"{crl}\"]\n\
-                 crl-issuers = {crl_issuers}\n"
+                "[signatures]\nroots = [\"root.crt\"]\n\
+                 [[signatures.revocation]]\ncrl = \"{crl}\"\nissuer = \"{issuer}\"\n"
             ),
         )
         .unwrap();
@@ -106,6 +105,6 @@ fn verify_rejects_revoked_signers() {
             bundler,
             "signatures verify --config ctrl.toml signed.rugixb",
         );
-        assert_eq!(output.status.success(), accepted, "{crl} {crl_issuers}");
+        assert_eq!(output.status.success(), accepted, "{crl} {issuer}");
     }
 }

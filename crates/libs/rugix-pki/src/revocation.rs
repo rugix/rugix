@@ -2,9 +2,9 @@
 //!
 //! A [`RevocationList`] is an X.509 CRL as defined in
 //! [RFC 5280](https://www.rfc-editor.org/rfc/rfc5280#section-5), authenticated when it is
-//! created: its signature must verify with the key of one of the CA certificates that
-//! the caller trusts to issue CRLs. A damaged list or a list signed with the wrong key
-//! therefore fails to load instead of silently revoking nothing.
+//! created: its signature must verify with the key of the CA certificate that the caller
+//! names as its issuer. A damaged list or a list signed with the wrong key therefore
+//! fails to load instead of silently revoking nothing.
 //!
 //! A [`CmsVerifier`] with revocation lists rejects a certificate chain if one of its
 //! certificates, other than the root, is listed by a list of its issuer. A list is the
@@ -66,14 +66,13 @@ struct ParsedList {
 
 impl RevocationList {
     /// Parse a version 2 CRL in PEM encoding with the label `X509 CRL` or in DER
-    /// encoding, and authenticate it with `issuers`, the PEM-encoded certificates of
-    /// the CAs that may have issued it.
+    /// encoding, and authenticate it with `issuer`, the PEM-encoded certificate of the CA
+    /// that issued it.
     ///
-    /// Fails if no certificate of `issuers` whose subject is the CRL's issuer has the key
-    /// that signed it. Certificates that cannot be parsed are skipped. Delta CRLs,
-    /// indirect CRLs, CRLs partitioned by revocation reason, and unsupported signature
-    /// algorithms are rejected.
-    pub fn new(crl: &[u8], issuers: &[&[u8]]) -> PkiResult<Self> {
+    /// Fails unless the CRL names the subject of `issuer` as its issuer and is signed
+    /// with the key of `issuer`. Delta CRLs, indirect CRLs, CRLs partitioned by
+    /// revocation reason, and unsupported signature algorithms are rejected.
+    pub fn new(crl: &[u8], issuer: &[u8]) -> PkiResult<Self> {
         let invalid = PkiError::InvalidRevocationList;
         let der = match pem::parse(crl, "X509 CRL") {
             Ok(der) => der,
@@ -101,10 +100,20 @@ impl RevocationList {
             signature,
             verification_algorithms,
         };
-        if !issuers.iter().any(|issuer| list.is_issued_by(issuer)) {
+        let certificate_error =
+            |error: webpki::Error| PkiError::CertificateParse(format!("{error:?}"));
+        let issuer = CertificateDer::from(pem::parse(issuer, "CERTIFICATE")?);
+        let anchor = anchor_from_trusted_cert(&issuer).map_err(certificate_error)?;
+        if anchor.subject.as_ref() != list.crl.issuer() {
             return Err(invalid(
-                "no given CA certificate with the CRL's issuer name has the key that signed it"
-                    .into(),
+                "the CRL's issuer is not the subject of the issuer certificate".into(),
+            ));
+        }
+        let issuer_spki = anchor_spki(&anchor).map_err(certificate_error)?;
+        let issuer_key = RawPublicKeyEntity::try_from(&issuer_spki).map_err(certificate_error)?;
+        if !list.is_signed_by(&issuer_key) {
+            return Err(invalid(
+                "the CRL is not signed with the key of the issuer certificate".into(),
             ));
         }
         Ok(Self {
@@ -129,25 +138,6 @@ impl RevocationList {
 }
 
 impl ParsedList {
-    /// Whether the PEM-encoded certificate `issuer` has the list's issuer name and the
-    /// key that signed it.
-    fn is_issued_by(&self, issuer: &[u8]) -> bool {
-        let Ok(issuer) = pem::parse(issuer, "CERTIFICATE") else {
-            return false;
-        };
-        let issuer = CertificateDer::from(issuer);
-        let Ok(anchor) = anchor_from_trusted_cert(&issuer) else {
-            return false;
-        };
-        let Ok(issuer_spki) = anchor_spki(&anchor) else {
-            return false;
-        };
-        let Ok(issuer_key) = RawPublicKeyEntity::try_from(&issuer_spki) else {
-            return false;
-        };
-        anchor.subject.as_ref() == self.crl.issuer() && self.is_signed_by(&issuer_key)
-    }
-
     /// Whether the list's signature verifies with `key`.
     fn is_signed_by(&self, key: &RawPublicKeyEntity<'_>) -> bool {
         self.verification_algorithms.iter().any(|algorithm| {

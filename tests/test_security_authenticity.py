@@ -136,7 +136,7 @@ def test_unauthentic_bundles_are_refused(
 
     vm.upload(root_crls / "revoked.crl", "/etc/rugix/root.crl")
     for crl in ("/etc/rugix/root.crl", "/etc/rugix/missing.crl"):
-        write_ctrl_config(vm, f'{TEST_ROOT_CONFIG}crls = ["{crl}"]\n')
+        write_ctrl_config(vm, _crl_config(crl))
         stderr = refused(vm, [*install, bundle_url(signed_update)])
         assert "bundle verification failed" in stderr, crl
     assert spare_partitions(vm) == spare
@@ -156,7 +156,7 @@ def test_authentic_bundles_are_installed(
     that does not revoke its signer, a bundle with the given hash, and, as root,
     an unsigned bundle with an explicitly skipped check install."""
     vm.upload(root_crls / "empty.crl", "/etc/rugix/root.crl")
-    write_ctrl_config(vm, f'{TEST_ROOT_CONFIG}crls = ["/etc/rugix/root.crl"]\n')
+    write_ctrl_config(vm, _crl_config("/etc/rugix/root.crl"))
     rugix.install_and_reboot(bundle_url(signed_update), insecure=False)
     rugix.assert_boot(default="a", active="b")
     assert UPDATE_PAGE in web_page(vm)
@@ -204,6 +204,15 @@ def test_signer_certificates_must_be_valid(
         vm.run(["date", "--set", f"@{int(time.time())}"], hide=True)
     assert spare_partitions(vm) == spare
     assert_boot_unchanged(vm, rugix)
+
+
+def _crl_config(crl: str) -> str:
+    """Rugix Ctrl configuration that verifies bundles with the test root and checks
+    them against *crl*, which the test root issued."""
+    return (
+        f'{TEST_ROOT_CONFIG}[[signatures.revocation]]\ncrl = "{crl}"\n'
+        'issuer = "/etc/rugix/root.crt"\n'
+    )
 
 
 def _issue_root_crls(crls: Path) -> None:

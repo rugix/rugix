@@ -83,29 +83,17 @@ pub(crate) fn run(cmd: SignaturesCmd) -> BundleResult<()> {
         SignaturesCmd::Verify {
             algorithms,
             crls,
-            crl_issuers,
             config,
             bundle,
             certs,
         } => {
             let policies = match config {
                 Some(config) => load_config_policies(&config)?,
-                None => {
-                    let issuers = certs
-                        .iter()
-                        .chain(&crl_issuers)
-                        .map(|path| {
-                            std::fs::read(path)
-                                .whatever_with(|_| format!("unable to read certificate {path:?}"))
-                        })
-                        .collect::<BundleResult<Vec<_>>>()?;
-                    let revocation_lists = load_revocation_lists(&crls, &issuers)?;
-                    vec![SignaturePolicy::single_signer(load_root_verifiers(
-                        &certs,
-                        &algorithms,
-                        &revocation_lists,
-                    )?)]
-                }
+                None => vec![SignaturePolicy::single_signer(load_root_verifiers(
+                    &certs,
+                    &algorithms,
+                    &load_revocation_lists(&crls)?,
+                )?)],
             };
             let source = BundleSource::from_seekable(
                 File::open(&bundle).whatever("unable to open bundle")?,
@@ -172,20 +160,19 @@ fn load_root_verifiers(
     Ok(roots)
 }
 
-/// Load the certificate revocation lists at `paths` and authenticate them with
-/// `issuers`, the PEM-encoded certificates of the CAs that may have issued them.
-fn load_revocation_lists(
-    paths: &[PathBuf],
-    issuers: &[Vec<u8>],
-) -> BundleResult<Vec<RevocationList>> {
-    let issuers = issuers.iter().map(Vec::as_slice).collect::<Vec<_>>();
+/// Load the certificate revocation lists of `paths`, pairs of a CRL and the certificate
+/// of the CA that issued it.
+fn load_revocation_lists(paths: &[PathBuf]) -> BundleResult<Vec<RevocationList>> {
     paths
+        .as_chunks::<2>()
+        .0
         .iter()
-        .map(|path| {
-            let crl =
-                std::fs::read(path).whatever_with(|_| format!("unable to read CRL {path:?}"))?;
-            RevocationList::new(&crl, &issuers)
-                .whatever_with(|_| format!("unable to load CRL {path:?}"))
+        .map(|[crl, issuer]| {
+            let read = |path: &PathBuf| {
+                std::fs::read(path).whatever_with(|_| format!("unable to read {path:?}"))
+            };
+            RevocationList::new(&read(crl)?, &read(issuer)?)
+                .whatever_with(|_| format!("unable to load CRL {crl:?} issued by {issuer:?}"))
         })
         .collect()
 }

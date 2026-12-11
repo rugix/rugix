@@ -93,7 +93,8 @@ mod tests {
         let error = |config: &str| format!("{:?}", parse_ctrl_config(config).unwrap_err());
         assert!(
             parse_ctrl_config(&format!(
-                "[signatures]\ncrls = [\"/root.crl\"]\n{policy}[future]\nsetting = 1\n"
+                "{policy}[[signatures.revocation]]\ncrl = \"/root.crl\"\n\
+                 issuer = \"/root.crt\"\n[future]\nsetting = 1\n"
             ))
             .is_ok()
         );
