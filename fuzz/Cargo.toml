@@ -11,7 +11,9 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 rugix-boot = { path = "../crates/libs/rugix-boot" }
 rugix-bundle = { path = "../crates/libs/rugix-bundle" }
+rugix-bundle-core = { path = "../crates/libs/rugix-bundle-core" }
 rugix-pki = { path = "../crates/libs/rugix-pki" }
+si-crypto-hashes = "0.2.0"
 
 # Kept out of the main workspace, as fuzzing requires a nightly toolchain.
 [workspace]
@@ -33,6 +35,27 @@ bench = false
 [[bin]]
 name = "boot_env"
 path = "fuzz_targets/boot_env.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "key_envelope"
+path = "fuzz_targets/key_envelope.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bundle_metadata"
+path = "fuzz_targets/bundle_metadata.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "payload_blocks"
+path = "fuzz_targets/payload_blocks.rs"
 test = false
 doc = false
 bench = false

@@ -1,4 +1,4 @@
-import ::rugix_bundle::signatures::SignaturesConfig
+import ::rugix_bundle_core::signatures::SignaturesConfig
 
 /// Rugix Ctrl configuration.
 #[json(rename_all = "kebab-case")]
@@ -9,6 +9,43 @@ record Config {
     compatibility?: CompatibilityConfig,
     /// Installation settings.
     install?: InstallConfig,
+    /// Decryption of encrypted bundles.
+    encryption?: EncryptionConfig,
+    /// Product that system bundles and app bundles with a product list must list.
+    product?: string,
+    /// Minimum versions for system and app updates.
+    versions?: VersionsConfig,
+}
+
+/// Minimum versions of system and app updates.
+#[json(rename_all = "kebab-case")]
+record VersionsConfig {
+    /// Minimum version of full and incremental system updates.
+    minimum_system?: string,
+    /// Minimum app versions, keyed by app name.
+    minimum_apps?: [string: string],
+}
+
+/// Decryption of encrypted bundles.
+#[json(rename_all = "kebab-case")]
+record EncryptionConfig {
+    /// Keys with which Rugix Ctrl unwraps the content keys of encrypted bundles from
+    /// key envelopes.
+    keys?: [DecryptionKeyConfig],
+}
+
+/// Key with which Rugix Ctrl unwraps content keys.
+#[json(tag = "type", rename_all = "kebab-case")]
+variant DecryptionKeyConfig {
+    /// Pre-shared key.
+    PreShared: PreSharedKeyConfig,
+}
+
+/// Pre-shared key.
+#[json(rename_all = "kebab-case")]
+record PreSharedKeyConfig {
+    /// Path to the PEM file of the key.
+    path: string,
 }
 
 #[json(rename_all = "kebab-case")]

@@ -357,9 +357,11 @@ mod tests {
         rugix_bundle::builder::pack(&bundle_dir, &bundle).unwrap();
 
         let source = BundleSource::from_seekable(File::open(&bundle).unwrap()).unwrap();
-        let mut reader = BundleReader::start(source, None).unwrap();
+        let mut reader = BundleReader::start(source)
+            .map(BundleReader::inspect)
+            .unwrap();
         let payload = reader.next_payload().unwrap().unwrap();
-        let encoding = payload.header().block_encoding.clone().unwrap();
+        let encoding = payload.block_encoding().clone();
         let store = Store::new(directory.path().join("store"));
         let mut writer = store
             .writer(encoding.chunker.clone(), encoding.hash_algorithm)

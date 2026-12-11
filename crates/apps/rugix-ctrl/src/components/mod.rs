@@ -16,6 +16,7 @@ use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
 use rugix_bundle::format::BundleComponents;
+use rugix_bundle_core::Scope;
 use rugix_component_set::Capability;
 use rugix_component_set::CapabilitySelector;
 use rugix_component_set::Claim;
@@ -43,7 +44,9 @@ use crate::schema::output::DuplicateComponentProblemOutput;
 use crate::schema::output::LoadedComponentOutput;
 use crate::schema::output::UnsatisfiedRequirementProblemOutput;
 
+pub(crate) mod admission;
 mod format;
+pub(crate) mod versions;
 
 const SYSTEM_COMPONENTS_DIR: &str = "/usr/lib/rugix/components";
 const LOCAL_COMPONENTS_DIR: &str = "/etc/rugix/components";
@@ -120,46 +123,38 @@ impl InstalledComponents {
         )
     }
 
-    /// Check whether replacing system components with bundle-declared components is
-    /// consistent.
-    pub fn check_system_update(
+    /// Check the component inventory that would remain after a bundle is installed.
+    pub(crate) fn check_update(
         &self,
-        bundle_components: &BundleComponents,
-    ) -> CtrlResult<ComponentsCheckOutput> {
-        let mut candidate = self.without_locations(is_system_location);
-        candidate.load_bundle_components(bundle_components)?;
-        Ok(candidate.check_output())
+        scope: &Scope,
+        declared: Option<Vec<(String, Component)>>,
+    ) -> ComponentsCheckOutput {
+        let mut candidate = match scope {
+            Scope::System => self.without_locations(is_system_location),
+            Scope::Incremental => self.without_component_ids(
+                declared
+                    .iter()
+                    .flatten()
+                    .map(|(_, component)| component.id()),
+            ),
+            Scope::App(app) => self.without_locations(|location| is_app_location(location, app)),
+        };
+        if let Some(declared) = declared {
+            candidate.add_bundle_components(declared);
+        }
+        candidate.check_output()
     }
 
-    /// Check whether replacing installed components declared by an incremental
-    /// bundle with the bundle-declared components is consistent.
-    pub fn check_incremental_update(
-        &self,
-        bundle_components: &BundleComponents,
-    ) -> CtrlResult<ComponentsCheckOutput> {
-        let bundle_components = bundle_component_declarations(bundle_components)?;
-        let mut candidate = self.without_component_ids(
-            bundle_components
-                .iter()
-                .map(|(_, component)| component.id()),
-        );
-        candidate.add_bundle_components(bundle_components);
-        Ok(candidate.check_output())
-    }
-
-    /// Check whether replacing touched app components with bundle-declared components is
-    /// consistent.
+    /// Check replacement of one app's installed components.
     pub fn check_app_update(
         &self,
-        touched_apps: &[String],
+        app: &str,
         bundle_components: Option<&BundleComponents>,
     ) -> CtrlResult<ComponentsCheckOutput> {
-        let mut candidate =
-            self.without_locations(|location| is_touched_app_location(location, touched_apps));
-        if let Some(bundle_components) = bundle_components {
-            candidate.load_bundle_components(bundle_components)?;
-        }
-        Ok(candidate.check_output())
+        let declared = bundle_components
+            .map(bundle_component_declarations)
+            .transpose()?;
+        Ok(self.check_update(&Scope::App(app.to_owned()), declared))
     }
 
     /// Check whether removing the active components for an app is consistent.
@@ -242,12 +237,6 @@ impl InstalledComponents {
         }
 
         self.roots.push(root);
-        Ok(())
-    }
-
-    fn load_bundle_components(&mut self, bundle_components: &BundleComponents) -> CtrlResult<()> {
-        let components = bundle_component_declarations(bundle_components)?;
-        self.add_bundle_components(components);
         Ok(())
     }
 
@@ -556,14 +545,6 @@ fn is_system_location(location: &ComponentLocation) -> bool {
 
 fn is_app_location(location: &ComponentLocation, app: &str) -> bool {
     matches!(&location.kind, ComponentSourceKindOutput::App) && location.app.as_deref() == Some(app)
-}
-
-fn is_touched_app_location(location: &ComponentLocation, touched_apps: &[String]) -> bool {
-    location
-        .app
-        .as_deref()
-        .is_some_and(|app| touched_apps.iter().any(|touched| touched == app))
-        && matches!(&location.kind, ComponentSourceKindOutput::App)
 }
 
 fn synthetic_host_component() -> Component {
@@ -1016,15 +997,19 @@ id = "network.tcp.8080"
             }],
         };
 
-        let output = components
-            .check_system_update(&bundle_components([(
-                "os.toml",
-                r#"
+        let output = components.check_update(
+            &rugix_bundle_core::Scope::System,
+            Some(
+                super::bundle_component_declarations(&bundle_components([(
+                    "os.toml",
+                    r#"
 id = "system.os"
 version = "2.0.0"
 "#,
-            )]))
-            .unwrap();
+                )]))
+                .unwrap(),
+            ),
+        );
 
         assert!(output.consistent);
         assert_eq!(output.components.len(), 1);
@@ -1063,15 +1048,19 @@ version = "2.0.0"
             ],
         };
 
-        let output = components
-            .check_incremental_update(&bundle_components([(
-                "runtime.toml",
-                r#"
+        let output = components.check_update(
+            &rugix_bundle_core::Scope::Incremental,
+            Some(
+                super::bundle_component_declarations(&bundle_components([(
+                    "runtime.toml",
+                    r#"
 id = "runtime.container"
 version = "2.0.0"
 "#,
-            )]))
-            .unwrap();
+                )]))
+                .unwrap(),
+            ),
+        );
 
         assert!(output.consistent);
         assert_eq!(
@@ -1120,7 +1109,7 @@ version = "2.0.0"
 
         let output = components
             .check_app_update(
-                &["foo".to_owned()],
+                "foo",
                 Some(&bundle_components([(
                     "app.toml",
                     r#"
@@ -1176,9 +1165,7 @@ version = "2.0.0"
             ],
         };
 
-        let output = components
-            .check_app_update(&["foo".to_owned()], None)
-            .unwrap();
+        let output = components.check_app_update("foo", None).unwrap();
 
         assert!(output.consistent);
         assert_eq!(output.components.len(), 1);

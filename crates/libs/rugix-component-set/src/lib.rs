@@ -5,24 +5,8 @@
 //!
 //! This crate checks whether a set of system components is internally
 //! compatible. A component may represent an operating system image, an app, a
-//! runtime, a hardware description, or any other participant in the system.
-//!
-//! The component compatibility model is experimental and may change based on
-//! practical deployment experience.
-//!
-//! Compatibility is modeled in terms of capabilities and exclusive claims. Each
-//! component contributes a union of provided capabilities, including an implicit
-//! capability for its own component ID and version. Components can also declare
-//! requirement selectors (`requires`) and conflict selectors (`conflicts`) over
-//! that union. Claims (`claims`) are exclusive resource ownership keys. A set is
-//! consistent when every requirement selector matches at least one provided
-//! capability, no conflict selector matches any provided capability, and no
-//! claim is owned by more than one component.
-//!
-//! The set is purely in-memory and has no opinion about where component
-//! metadata comes from. Callers can use it to validate a complete component set,
-//! or to ask whether installing, removing, or replacing components would leave
-//! the resulting set consistent.
+//! runtime, a hardware description, or any other participant in the system. It is part
+//! of Rugix Ctrl's compatibility checks for updates and app lifecycle operations.
 
 use std::borrow::Borrow;
 use std::collections::BTreeMap;

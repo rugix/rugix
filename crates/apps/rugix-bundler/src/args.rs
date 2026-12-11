@@ -39,6 +39,9 @@ pub(crate) enum Cmd {
     /// Manipulate and inspect signatures.
     #[clap(subcommand)]
     Signatures(SignaturesCmd),
+    /// Create encryption keys and key envelopes.
+    #[clap(subcommand)]
+    Encryption(EncryptionCmd),
     /// Simulate an update.
     #[clap(subcommand)]
     Simulator(SimulationCmd),
@@ -51,7 +54,7 @@ pub(crate) enum Cmd {
 pub(crate) enum AppsCmd {
     /// Pack an app into a bundle.
     #[clap(subcommand)]
-    Pack(AppsPackCmd),
+    Pack(Box<AppsPackCmd>),
 }
 
 #[derive(Debug, Subcommand)]
@@ -123,6 +126,12 @@ pub(crate) struct PackDockerComposeCmd {
     /// Path to a JSON file with arbitrary metadata to include in the bundle.
     #[clap(long)]
     pub(crate) metadata_file: Option<PathBuf>,
+    /// Encryption of the app bundle.
+    #[clap(flatten)]
+    pub(crate) encryption: EncryptArgs,
+    /// Version and products of the app bundle.
+    #[clap(flatten)]
+    pub(crate) versioning: VersioningArgs,
     /// Path to the Docker Compose file.
     pub(crate) compose_file: PathBuf,
     /// Output bundle file.
@@ -174,6 +183,12 @@ pub(crate) struct PackBinaryCmd {
     /// Path to a JSON file with arbitrary metadata to include in the bundle.
     #[clap(long)]
     pub(crate) metadata_file: Option<PathBuf>,
+    /// Encryption of the app bundle.
+    #[clap(flatten)]
+    pub(crate) encryption: EncryptArgs,
+    /// Version and products of the app bundle.
+    #[clap(flatten)]
+    pub(crate) versioning: VersioningArgs,
     /// Output bundle file.
     pub(crate) output: PathBuf,
 }
@@ -204,6 +219,12 @@ pub(crate) struct PackGenericCmd {
     /// Path to a JSON file with arbitrary metadata to include in the bundle.
     #[clap(long)]
     pub(crate) metadata_file: Option<PathBuf>,
+    /// Encryption of the app bundle.
+    #[clap(flatten)]
+    pub(crate) encryption: EncryptArgs,
+    /// Version and products of the app bundle.
+    #[clap(flatten)]
+    pub(crate) versioning: VersioningArgs,
     /// Output bundle file.
     pub(crate) output: PathBuf,
 }
@@ -319,10 +340,28 @@ pub(crate) struct PrintCmd {
 
 #[derive(Debug, Parser)]
 pub(crate) struct BundleCmd {
+    /// Encryption of the bundle.
+    #[clap(flatten)]
+    pub(crate) encryption: EncryptArgs,
+    /// Version and products of the bundle.
+    #[clap(flatten)]
+    pub(crate) versioning: VersioningArgs,
     /// Source bundle directory.
     pub(crate) src: PathBuf,
     /// Output bundle file.
     pub(crate) dst: PathBuf,
+}
+
+/// Version and products of a bundle, overriding those in its manifest.
+#[derive(Debug, Parser)]
+pub(crate) struct VersioningArgs {
+    /// Version of the bundle's line: the system's for system updates, the app's for app
+    /// bundles.
+    #[clap(long)]
+    pub(crate) version: Option<String>,
+    /// Product that the bundle is built for. Repeat for several products.
+    #[clap(long = "product", value_name = "PRODUCT")]
+    pub(crate) products: Vec<String>,
 }
 
 #[derive(Debug, Parser)]
@@ -330,6 +369,9 @@ pub(crate) struct ExtractCmd {
     /// Expected bundle hash to verify while reading.
     #[clap(long)]
     pub(crate) bundle_hash: Option<HashDigest>,
+    /// Content key of an encrypted bundle.
+    #[clap(long)]
+    pub(crate) content_key: Option<PathBuf>,
     /// Path to the update bundle.
     pub(crate) bundle: PathBuf,
     /// Index of the payload to extract.
@@ -352,10 +394,22 @@ pub(crate) struct DeltaCmd {
     /// Disable compression of individual patch blocks.
     #[clap(long)]
     pub(crate) disable_compression: bool,
+    /// Content key of the old bundle, if it is encrypted.
+    #[clap(long)]
+    pub(crate) old_content_key: Option<PathBuf>,
+    /// Content key of the new bundle, if it is encrypted.
+    #[clap(long)]
+    pub(crate) new_content_key: Option<PathBuf>,
+    /// Encryption of the delta bundle.
+    #[clap(flatten)]
+    pub(crate) encryption: EncryptArgs,
 }
 
 #[derive(Debug, Parser)]
 pub(crate) struct UnpackCmd {
+    /// Content key of an encrypted bundle.
+    #[clap(long)]
+    pub(crate) content_key: Option<PathBuf>,
     /// Path to the bundle.
     pub(crate) src: PathBuf,
     /// Output directory.
@@ -367,6 +421,9 @@ pub(crate) struct InspectCmd {
     /// Expected bundle hash to verify while reading.
     #[clap(long)]
     pub(crate) bundle_hash: Option<HashDigest>,
+    /// Content key of an encrypted bundle, which shows its payloads.
+    #[clap(long)]
+    pub(crate) content_key: Option<PathBuf>,
     /// Path to the update bundle.
     pub(crate) bundle: PathBuf,
 }
@@ -375,4 +432,74 @@ pub(crate) struct InspectCmd {
 pub(crate) struct HashCmd {
     /// Path to the update bundle.
     pub(crate) bundle: PathBuf,
+}
+
+/// Encryption of a bundle that a command creates.
+#[derive(Debug, ClapArgs)]
+pub(crate) struct EncryptArgs {
+    /// Encrypt the bundle with the content key in this file.
+    ///
+    /// Create a content key with `rugix-bundler encryption generate-content-key`.
+    #[clap(long = "encrypt-with", value_name = "CONTENT_KEY")]
+    pub(crate) content_key: Option<PathBuf>,
+    /// Cipher of the encrypted bundle. Default: aes-256-gcm.
+    #[clap(long, value_enum, requires = "content_key")]
+    pub(crate) cipher: Option<CipherArg>,
+}
+
+/// Cipher of an encrypted bundle.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub(crate) enum CipherArg {
+    /// AES-256-GCM.
+    #[value(name = "aes-256-gcm")]
+    Aes256Gcm,
+    /// ChaCha20-Poly1305, which is faster on devices without AES instructions.
+    #[value(name = "chacha20-poly1305")]
+    ChaCha20Poly1305,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum EncryptionCmd {
+    /// Generate a random content key, with which bundles are encrypted.
+    GenerateContentKey {
+        /// Output file, which must not exist.
+        out: PathBuf,
+    },
+    /// Generate a random pre-shared key for the devices that may decrypt bundles.
+    GeneratePsk {
+        /// Output file, which must not exist.
+        out: PathBuf,
+    },
+    /// Print the identifier of a pre-shared key, which key envelopes use.
+    PskId {
+        /// Pre-shared key file.
+        psk: PathBuf,
+    },
+    /// Create a key envelope, which wraps a content key for holders of pre-shared keys.
+    CreateEnvelope {
+        /// Content key to wrap.
+        #[clap(long)]
+        content_key: PathBuf,
+        /// Pre-shared key of a recipient. May be repeated.
+        #[clap(long = "psk", required = true)]
+        psks: Vec<PathBuf>,
+        /// Output key envelope file.
+        out: PathBuf,
+    },
+    /// Show the content key commitment and the recipients of a key envelope.
+    InspectEnvelope {
+        /// Key envelope file.
+        envelope: PathBuf,
+    },
+    /// Embed a key envelope in an encrypted bundle.
+    ///
+    /// The bundle hash and signatures do not change.
+    EmbedEnvelope {
+        /// Encrypted bundle.
+        bundle: PathBuf,
+        /// Key envelope file.
+        envelope: PathBuf,
+        /// Output bundle.
+        out: PathBuf,
+    },
 }

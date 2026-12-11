@@ -11,12 +11,11 @@ use rugix_bundle::BundleResult;
 use rugix_bundle::reader::BundleReader;
 use rugix_bundle::reader::BundleSource;
 use rugix_bundle::signature::SignatureCheck;
+use rugix_bundle::signature::SignaturePolicy;
 use rugix_bundle::signature::add_signature;
 use rugix_bundle::signature::check_matches_bundle;
-use rugix_bundle::signature::check_signatures;
-use rugix_bundle::signature::policy::SignaturePolicy;
-use rugix_bundle::signature::policy::load_policies;
-use rugix_bundle::signature::policy::parse_ctrl_signatures_config;
+use rugix_bundle::signature::load_device_signatures;
+use rugix_bundle::signature::parse_ctrl_signatures_config;
 use rugix_bundle::signature::signed_metadata;
 use rugix_pki::CmsVerifier;
 
@@ -43,8 +42,8 @@ pub(crate) fn run(cmd: SignaturesCmd) -> BundleResult<()> {
             let source = BundleSource::from_seekable(
                 File::open(&bundle).whatever("unable to open bundle")?,
             )?;
-            let reader = BundleReader::start(source, None)?;
-            if let Some(signatures) = reader.signatures() {
+            let reader = BundleReader::start(source)?.inspect();
+            if let Some(signatures) = reader.bundle().signatures() {
                 for (idx, signature) in signatures.cms_signatures.iter().enumerate() {
                     println!("CMS Signature {} (length={})", idx, signature.raw.len());
                 }
@@ -67,7 +66,8 @@ pub(crate) fn run(cmd: SignaturesCmd) -> BundleResult<()> {
             let cert_pem = std::fs::read(&cert).whatever("unable to read signer certificate")?;
             let key_pem = std::fs::read(&key).whatever("unable to read private key")?;
             let mut builder = rugix_pki::CmsSignerBuilder::new(&cert_pem, &key_pem)
-                .whatever("unable to create CMS signer")?;
+                .whatever("unable to create CMS signer")?
+                .with_signing_time(std::time::SystemTime::now());
             for cert in certs {
                 let cert_pem =
                     std::fs::read(&cert).whatever("unable to read intermediate certificate")?;
@@ -95,8 +95,11 @@ pub(crate) fn run(cmd: SignaturesCmd) -> BundleResult<()> {
             let source = BundleSource::from_seekable(
                 File::open(&bundle).whatever("unable to open bundle")?,
             )?;
-            let reader = BundleReader::start(source, None)?;
-            match check_signatures(&reader, &policies) {
+            let reader = BundleReader::start(source)?.inspect();
+            match reader
+                .bundle()
+                .check_signatures(&policies, std::time::SystemTime::now())
+            {
                 SignatureCheck::Verified { policy, signatures } => {
                     println!("Policy {policy} is satisfied by signatures {signatures:?}.");
                 }
@@ -124,7 +127,7 @@ fn load_config_policies(path: &Path) -> BundleResult<Vec<SignaturePolicy>> {
     let Some(signatures) = parse_ctrl_signatures_config(&config)? else {
         bail!("configuration file has no signature settings");
     };
-    let policies = load_policies(&signatures)?;
+    let policies = load_device_signatures(Some(&signatures))?.into_policies();
     if policies.is_empty() {
         bail!("configuration file has no signature roots or policies");
     }

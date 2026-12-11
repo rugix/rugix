@@ -20,6 +20,7 @@ use crate::cli::args::AppsSystemdCommand;
 use crate::cli::exec::execute_operation;
 use crate::cli::exec::execute_operation_with;
 use crate::cli::source::read_explicit_root_certificate;
+use crate::cli::source::read_key_envelopes;
 use crate::cli::source::resolve_cli_bundle_source;
 use crate::error::CtrlResult;
 use crate::operations::apps::ActivateApp;
@@ -51,10 +52,11 @@ pub(crate) fn run(cmd: &AppsCommand) -> CtrlResult<()> {
             origin,
             no_activate,
             insecure_skip_bundle_verification,
-            insecure_allow_missing_block_index,
             skip_compatibility_check,
+            insecure_allow_downgrade,
             root_cert,
             bundle_hash,
+            key_envelopes,
             http,
         } => {
             let (source, input) =
@@ -66,8 +68,9 @@ pub(crate) fn run(cmd: &AppsCommand) -> CtrlResult<()> {
                     bundle_hash: *bundle_hash,
                     root_cert: read_explicit_root_certificate(root_cert.as_deref())?,
                     insecure_skip_bundle_verification: *insecure_skip_bundle_verification,
-                    insecure_allow_missing_block_index: *insecure_allow_missing_block_index,
                     skip_compatibility_check: *skip_compatibility_check,
+                    allow_downgrade: *insecure_allow_downgrade,
+                    key_envelopes: read_key_envelopes(key_envelopes)?,
                     app_configuration: config.as_deref().map(read_app_configuration).transpose()?,
                     app_origin: origin.clone(),
                     skip_app_activation: *no_activate,
@@ -125,6 +128,7 @@ pub(crate) fn run(cmd: &AppsCommand) -> CtrlResult<()> {
             generation,
             config,
             skip_compatibility_check,
+            insecure_allow_downgrade,
         } => {
             execute_operation(
                 ActivateApp {
@@ -132,6 +136,7 @@ pub(crate) fn run(cmd: &AppsCommand) -> CtrlResult<()> {
                     generation: *generation,
                     configuration: config.as_deref().map(read_app_configuration).transpose()?,
                     skip_compatibility_check: *skip_compatibility_check,
+                    allow_downgrade: *insecure_allow_downgrade,
                 },
                 (),
             )?;
@@ -157,11 +162,13 @@ pub(crate) fn run(cmd: &AppsCommand) -> CtrlResult<()> {
         AppsCommand::Rollback {
             app,
             skip_compatibility_check,
+            insecure_allow_downgrade,
         } => {
             execute_operation(
                 RollbackApp {
                     name: app.clone(),
                     skip_compatibility_check: *skip_compatibility_check,
+                    allow_downgrade: *insecure_allow_downgrade,
                 },
                 (),
             )?;
@@ -272,7 +279,10 @@ pub(crate) fn run(cmd: &AppsCommand) -> CtrlResult<()> {
         }
         AppsCommand::Recover => {
             let manager = load_cli_app_manager()?;
-            manager.recover_all().whatever("recovery failed")?;
+            let policy = crate::trust::DeviceConfiguration::load()?.admission_policy()?;
+            manager
+                .recover_all(policy.bundles())
+                .whatever("recovery failed")?;
         }
         AppsCommand::CreateIndex {
             app,

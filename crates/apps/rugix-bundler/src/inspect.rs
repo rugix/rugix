@@ -7,12 +7,15 @@ use std::io;
 use byte_calc::NumBytes;
 use console::style;
 use reportify::ResultExt;
+use rugix_bundle::BundleError;
 use rugix_bundle::BundleResult;
+use rugix_bundle::encryption::load_content_key;
 use rugix_bundle::format::PayloadDelivery;
 use rugix_bundle::format::stlv;
 use rugix_bundle::format::tags::TagNameResolver;
 use rugix_bundle::reader::BundleReader;
 use rugix_bundle::reader::BundleSource;
+use rugix_bundle::reader::InspectionReader;
 use si_crypto_hashes::HashDigest;
 
 use crate::args::InspectCmd;
@@ -23,10 +26,39 @@ pub(crate) fn inspect(inspect_cmd: &InspectCmd) -> BundleResult<()> {
     let source = BundleSource::from_seekable(
         File::open(&inspect_cmd.bundle).whatever("unable to open bundle")?,
     )?;
-    let reader = BundleReader::start(source, inspect_cmd.bundle_hash)?;
+    let mut reader = open_bundle(source, inspect_cmd.bundle_hash)?;
+    if let Some(encryption) = reader.bundle().encryption() {
+        println!(
+            "Encryption: scheme {}, cipher {}",
+            encryption.scheme, encryption.cipher
+        );
+        if let Some(commitment) = reader.bundle().key_commitment() {
+            println!("Content key commitment: {commitment}");
+        }
+        println!(
+            "Embedded key envelopes: {}",
+            reader.bundle().key_envelopes().len()
+        );
+        let Some(content_key) = &inspect_cmd.content_key else {
+            println!("Payloads: encrypted, use --content-key to show them");
+            return Ok(());
+        };
+        reader.unseal(&load_content_key(content_key)?)?;
+    }
+    // Reading every payload header rejects payloads without a block encoding.
+    while let Some(payload) = reader.next_payload()? {
+        payload.skip()?;
+    }
+    let header = reader.header()?;
+    if let Some(version) = &header.version {
+        println!("Version: {version}");
+    }
+    if !header.products.is_empty() {
+        println!("Products: {}", header.products.join(", "));
+    }
     println!("Payloads:");
-    for (idx, entry) in reader.header().payload_index.iter().enumerate() {
-        let file = HashDigest::new(reader.header().hash_algorithm, &entry.file_hash.raw)
+    for (idx, entry) in header.payload_index.iter().enumerate() {
+        let file = HashDigest::new(header.hash_algorithm, &entry.file_hash.raw)
             .whatever("invalid payload file hash")?;
         match entry.delivery() {
             Some(PayloadDelivery::Slot(slot)) => {
@@ -53,9 +85,26 @@ pub(crate) fn inspect(inspect_cmd: &InspectCmd) -> BundleResult<()> {
     Ok(())
 }
 
+/// Open a bundle for inspection, checking that its header has `bundle_hash` if given.
+///
+/// Inspection does not authenticate the bundle; the hash only guards against opening a
+/// different bundle than expected.
+pub(crate) fn open_bundle(
+    source: BundleSource,
+    bundle_hash: Option<HashDigest>,
+) -> BundleResult<InspectionReader> {
+    let reader = BundleReader::start(source)?.inspect();
+    if let Some(expected) = bundle_hash
+        && reader.bundle().header_hash(expected.algorithm()) != expected
+    {
+        return Err(BundleError::Integrity.report("invalid header hash"));
+    }
+    Ok(reader)
+}
+
 /// Print the raw structure of a bundle.
 pub(crate) fn print_structure(print_cmd: &PrintCmd) -> BundleResult<()> {
-    let mut source = rugix_bundle::format::stlv::SeekReader::new(std::io::BufReader::new(
+    let mut source = rugix_bundle::StlvSeekReader::new(std::io::BufReader::new(
         File::open(&print_cmd.bundle).whatever("unable to open bundle")?,
     ))?;
     pretty_print(

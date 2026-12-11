@@ -2,10 +2,13 @@
 
 use reportify::ResultExt;
 use reportify::bail;
+use rugix_bundle::encryption::Cipher;
 use rugix_bundle::format;
 use rugix_bundle::format::PayloadDelivery;
-use rugix_bundle::format::decode::decode_slice;
 use rugix_bundle::reader::BundleReader;
+use rugix_bundle_core::InspectedBundle;
+use rugix_bundle_core::Overrides;
+use rugix_bundle_core::signatures::signed_header_hash;
 use si_crypto_hashes::HashAlgorithm;
 use si_crypto_hashes::HashDigest;
 use tracing::warn;
@@ -18,10 +21,12 @@ use crate::components::component_output;
 use crate::error::CtrlResult;
 use crate::schema::bundle::BundleAppArchiveDeliveryOutput;
 use crate::schema::bundle::BundleAppFileDeliveryOutput;
+use crate::schema::bundle::BundleCipherOutput;
 use crate::schema::bundle::BundleComponentOutput;
 use crate::schema::bundle::BundleDeliveryOutput;
 use crate::schema::bundle::BundleDeltaInputOutput;
 use crate::schema::bundle::BundleDeltaOutput;
+use crate::schema::bundle::BundleEncryptionOutput;
 use crate::schema::bundle::BundleExecuteDeliveryOutput;
 use crate::schema::bundle::BundleInspectOutput;
 use crate::schema::bundle::BundleManifestOutput;
@@ -30,11 +35,17 @@ use crate::schema::bundle::BundleSignatureOutput;
 use crate::schema::bundle::BundleSlotDeliveryOutput;
 use crate::schema::bundle::BundleUpdateTypeOutput;
 
-/// Inspect metadata without consulting device configuration or verifying signatures.
+/// Inspect metadata without verifying signatures.
+///
+/// An encrypted bundle is decrypted with the keys of the device configuration and a
+/// content key from `key_envelopes` or from the envelopes embedded in the bundle, but
+/// only if its signatures satisfy the signature settings of the device configuration.
+/// Otherwise, the key commitment that selects the content key would not be authentic.
 #[tracing::instrument(level = "debug", skip_all)]
 pub(crate) fn inspect(
     source: InstallSource,
     input: BundleInput,
+    key_envelopes: &[Vec<u8>],
 ) -> CtrlResult<BundleInspectOutput> {
     let cancellation = Default::default();
     with_bundle_source(
@@ -43,30 +54,63 @@ pub(crate) fn inspect(
         &Default::default(),
         &cancellation,
         |source, _, options| {
-            let reader = BundleReader::start_with_options(source, None, options)
+            let reader = BundleReader::start_with_options(source, options)
                 .whatever("unable to read bundle")?;
-            inspect_reader(&reader)
+            let inspected = reader.inspect_metadata();
+            let encryption = encryption_output(&inspected);
+            let header_hash = inspected.header_hash(inspected.hash_algorithm());
+            let signatures = inspected
+                .signatures()
+                .map(|signatures| {
+                    signatures
+                        .cms_signatures
+                        .iter()
+                        .map(|signature| signature_output(&inspected, &signature.raw))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let output = if inspected.is_sealed() {
+                let reader = reader
+                    .authenticate(
+                        &crate::trust::DeviceConfiguration::load()?.trust()?,
+                        &Overrides::none(),
+                        key_envelopes,
+                    )
+                    .whatever(
+                        "encrypted bundles are decrypted only if their signatures satisfy the \
+                        signature settings",
+                    )?;
+                inspect_header(reader.bundle().header(), header_hash, signatures)?
+            } else {
+                let header = inspected
+                    .header()
+                    .whatever("unable to read bundle header")?;
+                inspect_header(header, header_hash, signatures)?
+            };
+            Ok(output.with_encryption(encryption))
         },
     )
     .map(|result| result.output)
 }
 
 /// Describe declared payloads using only the bundle header and signatures.
-fn inspect_reader(reader: &BundleReader) -> CtrlResult<BundleInspectOutput> {
-    let manifest = reader.header().manifest.as_deref().and_then(|manifest| {
+fn inspect_header(
+    header: &format::BundleHeader,
+    header_hash: HashDigest,
+    signatures: Vec<BundleSignatureOutput>,
+) -> CtrlResult<BundleInspectOutput> {
+    let manifest = header.manifest.as_deref().and_then(|manifest| {
         manifest_output(manifest)
             .message("unable to inspect embedded bundle manifest")
             .log_warning()
     });
-    let algorithm = reader.header().hash_algorithm;
-    let header_hash = reader.header_hash(algorithm);
-    let update_type = if reader.header().is_incremental {
+    let algorithm = header.hash_algorithm;
+    let update_type = if header.is_incremental {
         BundleUpdateTypeOutput::Incremental
     } else {
         BundleUpdateTypeOutput::Full
     };
-    let components = reader
-        .header()
+    let components = header
         .components
         .as_ref()
         .map(|components| {
@@ -80,18 +124,7 @@ fn inspect_reader(reader: &BundleReader) -> CtrlResult<BundleInspectOutput> {
             })
         })
         .transpose()?;
-    let signatures = reader
-        .signatures()
-        .map(|signatures| {
-            signatures
-                .cms_signatures
-                .iter()
-                .map(|signature| signature_output(reader, &signature.raw))
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    let payloads = reader
-        .header()
+    let payloads = header
         .payload_index
         .iter()
         .map(|entry| {
@@ -125,7 +158,30 @@ fn inspect_reader(reader: &BundleReader) -> CtrlResult<BundleInspectOutput> {
         signatures.into(),
     )
     .with_components(components.map(Into::into))
-    .with_manifest(manifest))
+    .with_manifest(manifest)
+    .with_version(header.version.as_deref().map(Into::into))
+    .with_products((!header.products.is_empty()).then(|| {
+        header
+            .products
+            .iter()
+            .map(|product| product.as_str().into())
+            .collect()
+    })))
+}
+
+/// Describe the encryption of an encrypted bundle.
+fn encryption_output(inspected: &InspectedBundle) -> Option<BundleEncryptionOutput> {
+    let encryption = inspected.encryption()?;
+    let commitment = inspected.key_commitment()?;
+    Some(BundleEncryptionOutput::new(
+        encryption.scheme,
+        match encryption.cipher {
+            Cipher::Aes256Gcm => BundleCipherOutput::Aes256Gcm,
+            Cipher::ChaCha20Poly1305 => BundleCipherOutput::ChaCha20Poly1305,
+        },
+        commitment.to_string(),
+        inspected.key_envelopes().len() as u32,
+    ))
 }
 
 /// Decode the embedded object without interpreting manifest fields or encoding settings.
@@ -162,7 +218,7 @@ fn delivery_output(entry: &format::PayloadEntry) -> CtrlResult<BundleDeliveryOut
 }
 
 /// Preserve usable metadata and diagnostics even when a signature is malformed.
-fn signature_output(reader: &BundleReader, bytes: &[u8]) -> BundleSignatureOutput {
+fn signature_output(inspected: &InspectedBundle, bytes: &[u8]) -> BundleSignatureOutput {
     if rugix_bundle::signature::exceeds_size_limit(bytes) {
         return BundleSignatureOutput::new(Default::default()).with_error(Some(
             "signature exceeds the 64 KiB size limit and is ignored".into(),
@@ -176,17 +232,17 @@ fn signature_output(reader: &BundleReader, bytes: &[u8]) -> BundleSignatureOutpu
         }
     };
     let mut errors = inspection.errors;
-    let header_matches = inspection.content.as_ref().and_then(|content| {
-        match decode_slice::<format::SignedMetadata>(content) {
-            Ok(metadata) => {
-                Some(metadata.header_hash == reader.header_hash(metadata.header_hash.algorithm()))
-            }
-            Err(error) => {
-                errors.push(format!("unable to read signed bundle metadata: {error}"));
-                None
-            }
-        }
-    });
+    let header_matches =
+        inspection
+            .content
+            .as_ref()
+            .and_then(|content| match signed_header_hash(content) {
+                Ok(hash) => Some(hash == inspected.header_hash(hash.algorithm())),
+                Err(error) => {
+                    errors.push(format!("unable to read signed bundle metadata: {error}"));
+                    None
+                }
+            });
     BundleSignatureOutput::new(
         inspection
             .signer_subjects

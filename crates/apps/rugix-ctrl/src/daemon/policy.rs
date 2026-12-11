@@ -97,6 +97,7 @@ impl AdmissionPolicy {
             Request::ActivateApp(operation) => {
                 self.require_app_lifecycle()?;
                 self.authorize_compatibility_override(operation.skip_compatibility_check)?;
+                self.authorize_version_override(operation.allow_downgrade)?;
             }
             Request::DeactivateApp(operation) => {
                 self.require_app_lifecycle()?;
@@ -111,6 +112,7 @@ impl AdmissionPolicy {
             Request::RollbackApp(operation) => {
                 self.require_app_lifecycle()?;
                 self.authorize_compatibility_override(operation.skip_compatibility_check)?;
+                self.authorize_version_override(operation.allow_downgrade)?;
             }
             Request::RemoveApp(operation) => {
                 self.require_app_lifecycle()?;
@@ -130,19 +132,22 @@ impl AdmissionPolicy {
             bundle_hash,
             root_cert,
             insecure_skip_bundle_verification,
-            insecure_allow_missing_block_index,
             skip_compatibility_check,
+            allow_downgrade,
             app_configuration,
             // The origin is recorded without being interpreted, and an inactive
             // generation can already be activated by the same clients.
             app_origin: _,
             skip_app_activation: _,
+            // Key envelopes are neither secret nor trusted: the daemon accepts a content
+            // key from them only if it matches the bundle's signed key commitment.
+            key_envelopes: _,
         } = options;
         let has_security_override = bundle_hash.is_some()
             || root_cert.is_some()
             || *insecure_skip_bundle_verification
-            || *insecure_allow_missing_block_index
-            || *skip_compatibility_check;
+            || *skip_compatibility_check
+            || *allow_downgrade;
         if has_security_override && !self.dangerously_insecure {
             bail!(
                 "daemon installation security overrides are disabled; set `dangerously-insecure = true` in /etc/rugix/daemon.toml to enable them"
@@ -159,6 +164,15 @@ impl AdmissionPolicy {
         if skip_compatibility_check && !self.dangerously_insecure {
             bail!(
                 "daemon compatibility overrides are disabled; set `dangerously-insecure = true` in /etc/rugix/daemon.toml to enable them"
+            );
+        }
+        Ok(())
+    }
+
+    fn authorize_version_override(&self, allow_downgrade: bool) -> CtrlResult<()> {
+        if allow_downgrade && !self.dangerously_insecure {
+            bail!(
+                "daemon version overrides are disabled; set `dangerously-insecure = true` in /etc/rugix/daemon.toml to enable them"
             );
         }
         Ok(())
@@ -377,11 +391,11 @@ mod tests {
         overrides.push(options);
 
         let mut options = secure_options();
-        options.insecure_allow_missing_block_index = true;
+        options.skip_compatibility_check = true;
         overrides.push(options);
 
         let mut options = secure_options();
-        options.skip_compatibility_check = true;
+        options.allow_downgrade = true;
         overrides.push(options);
 
         for options in overrides {
@@ -396,23 +410,41 @@ mod tests {
         }
     }
 
+    /// Lifecycle security overrides require both the lifecycle and insecure settings.
     #[test]
-    fn app_compatibility_overrides_require_both_lifecycle_and_insecure_features() {
-        let operation = || {
+    fn app_overrides_require_both_lifecycle_and_insecure_features() {
+        let activate = |skip_compatibility_check, allow_downgrade| {
             Request::ActivateApp(ActivateApp {
                 name: "example".to_owned(),
                 generation: Some(1),
                 configuration: None,
-                skip_compatibility_check: true,
+                skip_compatibility_check,
+                allow_downgrade,
             })
         };
+        let requests = [
+            activate(true, false),
+            activate(false, true),
+            Request::RollbackApp(crate::operations::apps::RollbackApp {
+                name: "example".to_owned(),
+                skip_compatibility_check: false,
+                allow_downgrade: true,
+            }),
+        ];
         let lifecycle = DaemonFeatureSettings {
             app_lifecycle: true,
             ..DaemonFeatureSettings::default()
         };
 
-        assert!(policy(false, lifecycle).authorize(&operation()).is_err());
-        policy(true, lifecycle).authorize(&operation()).unwrap();
+        for request in requests {
+            assert!(policy(false, lifecycle).authorize(&request).is_err());
+            assert!(
+                policy(true, DaemonFeatureSettings::default())
+                    .authorize(&request)
+                    .is_err()
+            );
+            policy(true, lifecycle).authorize(&request).unwrap();
+        }
     }
 
     /// Verifies that supplying an app configuration with an installation requires the

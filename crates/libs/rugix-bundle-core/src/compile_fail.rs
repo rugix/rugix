@@ -1,0 +1,111 @@
+//! Code outside this crate cannot create the values that grant trust.
+//!
+//! Each example below must fail to compile. The first example shows that the same
+//! imports compile, so that the failures come from the forgery they attempt.
+//!
+//! ```
+//! use rugix_bundle_core::{AuthenticBundle, Overrides, ParsedBundle, TrustConfig};
+//! fn open(parsed: ParsedBundle) -> Option<AuthenticBundle> {
+//!     parsed.authenticate(&TrustConfig::empty(), &Overrides::none(), &[]).ok()
+//! }
+//! ```
+//!
+//! An authenticated bundle cannot be constructed directly:
+//!
+//! ```compile_fail,E0451
+//! use rugix_bundle_core::{AuthenticBundle, Authentication};
+//! fn forge() -> AuthenticBundle {
+//!     AuthenticBundle { opened: todo!(), authentication: Authentication::Skipped }
+//! }
+//! ```
+//!
+//! An inspected bundle is not accepted where an authenticated one is required:
+//!
+//! ```compile_fail,E0308
+//! use rugix_bundle_core::{AuthenticBundle, InspectedBundle};
+//! fn install(_: AuthenticBundle) {}
+//! fn forge(inspected: InspectedBundle) {
+//!     install(inspected);
+//! }
+//! ```
+//!
+//! Trust anchors cannot be built field by field:
+//!
+//! ```compile_fail,E0451
+//! use rugix_bundle_core::TrustConfig;
+//! fn forge() -> TrustConfig {
+//!     TrustConfig { signatures: todo!(), keys: Vec::new(), verification_time: None }
+//! }
+//! ```
+//!
+//! Overrides cannot be built field by field, only through their named constructors:
+//!
+//! ```compile_fail,E0451
+//! use rugix_bundle_core::Overrides;
+//! fn forge() -> Overrides {
+//!     Overrides { header_hash: None, root_cert: None, skip_verification: true }
+//! }
+//! ```
+//!
+//! A verified block cannot be built from arbitrary bytes:
+//!
+//! ```compile_fail,E0451
+//! use std::marker::PhantomData;
+//! use rugix_bundle_core::{Authentic, VerifiedBlock};
+//! fn forge(data: &[u8]) -> VerifiedBlock<'_, Authentic> {
+//!     VerifiedBlock { trust: PhantomData, index: 0, hash: data, data, compressed: None }
+//! }
+//! ```
+//!
+//! A verified payload cannot be built by hand:
+//!
+//! ```compile_fail,E0451
+//! use std::marker::PhantomData;
+//! use rugix_bundle_core::{Authentic, VerifiedPayload};
+//! fn forge(hash: si_crypto_hashes::HashDigest) -> VerifiedPayload<Authentic> {
+//!     VerifiedPayload { trust: PhantomData, index: 0, hash, size: byte_calc::NumBytes::ZERO }
+//! }
+//! ```
+//!
+//! Blocks of an inspected bundle are not accepted where authentic blocks are required:
+//!
+//! ```compile_fail,E0308
+//! use rugix_bundle_core::{Authentic, Inspected, VerifiedBlock};
+//! fn install(_: VerifiedBlock<'_, Authentic>) {}
+//! fn forge(block: VerifiedBlock<'_, Inspected>) {
+//!     install(block);
+//! }
+//! ```
+//!
+//! No other trust marker can be defined:
+//!
+//! ```compile_fail,E0277
+//! enum Forged {}
+//! impl rugix_bundle_core::Trust for Forged {}
+//! ```
+//!
+//! No other type can provide payloads to bundle readers:
+//!
+//! ```compile_fail,E0277
+//! use rugix_bundle_core::OpenedBundle;
+//! use rugix_bundle_core::BundleResult;
+//! use rugix_bundle_core::{Authentic, DeltaOutputVerifier, PayloadVerifier};
+//! use rugix_bundle_core::format::BundleHeader;
+//! struct Forged;
+//! impl OpenedBundle for Forged {
+//!     type Trust = Authentic;
+//!     fn payload_index_header(&self) -> BundleResult<&BundleHeader> { todo!() }
+//!     fn payload(&self, _: usize, _: &[u8]) -> BundleResult<PayloadVerifier<Authentic>> {
+//!         todo!()
+//!     }
+//!     fn delta_output(&self, _: usize) -> BundleResult<DeltaOutputVerifier> {
+//!         todo!()
+//!     }
+//! }
+//! ```
+//!
+//! The bundle format decoder is inaccessible to callers:
+//!
+//! ```compile_fail,E0603
+//! use rugix_bundle_core::format::decode::decode_slice;
+//! ```

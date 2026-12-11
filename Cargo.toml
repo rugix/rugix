@@ -89,6 +89,7 @@ xscript = "0.4.0"
 
 # Rugix-specific crates.
 rugix-boot = { path = "crates/libs/rugix-boot" }
+rugix-bundle-core = { path = "crates/libs/rugix-bundle-core" }
 rugix-bundle = { path = "crates/libs/rugix-bundle" }
 rugix-chunker = { path = "crates/libs/rugix-chunker" }
 rugix-cli = { path = "crates/libs/rugix-cli" }
@@ -103,6 +104,8 @@ rugix-pki = { path = "crates/libs/rugix-pki" }
 unsafe_op_in_unsafe_fn = "deny"
 
 [workspace.lints.clippy]
+# Bans the constructors listed in `clippy.toml`, which widen what a device trusts.
+disallowed_methods = "deny"
 undocumented_unsafe_blocks = "deny"
 needless_borrows_for_generic_args = "allow"
 new_without_default = "allow"

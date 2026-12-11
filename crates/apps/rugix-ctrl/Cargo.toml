@@ -21,6 +21,7 @@ libc.workspace = true
 nix.workspace = true
 reportify.workspace = true
 rugix-bundle.workspace = true
+rugix-bundle-core.workspace = true
 rugix-cli.workspace = true
 rugix-boot.workspace = true
 rugix-component-set.workspace = true

@@ -166,15 +166,15 @@ pub enum UpdateCommand {
         /// flag allows the installation of update bundles without either of those.
         #[clap(long)]
         insecure_skip_bundle_verification: bool,
-        /// Allow payloads without a block index (insecure, do not use in production).
-        ///
-        /// By default, payloads without a block index are rejected during installation.
-        /// This flag allows installing update payloads that lack a block index.
-        #[clap(long)]
-        insecure_allow_missing_block_index: bool,
         /// Skip component compatibility checks.
         #[clap(long)]
         skip_compatibility_check: bool,
+        /// Install a version below the minimum (insecure, do not use in production).
+        ///
+        /// Skips only the comparison with the configured minimum version. The product
+        /// check still applies.
+        #[clap(long)]
+        insecure_allow_downgrade: bool,
         /// Root certificate to use for signature verification.
         ///
         /// This replaces the configured root certificates. It cannot be used when
@@ -184,6 +184,11 @@ pub enum UpdateCommand {
         /// Expected bundle hash.
         #[clap(long)]
         bundle_hash: Option<HashDigest>,
+        /// Key envelope that may wrap the content key of an encrypted bundle.
+        ///
+        /// May be repeated. Envelopes embedded in the bundle are used as well.
+        #[clap(long = "key-envelope", value_name = "FILE")]
+        key_envelopes: Vec<PathBuf>,
         /// Control how to reboot the system.
         #[clap(long)]
         reboot: Option<UpdateRebootType>,
@@ -225,12 +230,21 @@ pub enum UpdateRebootType {
 #[derive(Debug, Parser)]
 pub enum BundleCommand {
     /// Inspect bundle metadata without installing or verifying signatures.
+    ///
+    /// Encrypted bundles are decrypted with the configured decryption keys, but only if
+    /// their signatures satisfy the configured signature settings. Bundle hashes do not
+    /// authenticate bundles for inspection.
     Inspect {
         /// Bundle path, HTTP(S) URL, or - to read from standard input.
         bundle: String,
         /// Output compact JSON instead of pretty-printed JSON.
         #[clap(long)]
         json: bool,
+        /// Key envelope that may wrap the content key of an encrypted bundle.
+        ///
+        /// May be repeated. Envelopes embedded in the bundle are used as well.
+        #[clap(long = "key-envelope", value_name = "FILE")]
+        key_envelopes: Vec<PathBuf>,
         #[clap(flatten)]
         http: HttpOptions,
     },
@@ -365,15 +379,15 @@ pub enum AppsCommand {
         /// flag allows the installation of app bundles without either of those.
         #[clap(long)]
         insecure_skip_bundle_verification: bool,
-        /// Allow payloads without a block index (insecure, do not use in production).
-        ///
-        /// By default, payloads without a block index are rejected during installation.
-        /// This flag allows installing app payloads that lack a block index.
-        #[clap(long)]
-        insecure_allow_missing_block_index: bool,
         /// Skip component compatibility checks.
         #[clap(long)]
         skip_compatibility_check: bool,
+        /// Install a version below the minimum (insecure, do not use in production).
+        ///
+        /// Skips only the comparison with the configured minimum version. The product
+        /// check still applies.
+        #[clap(long)]
+        insecure_allow_downgrade: bool,
         /// Root certificate to use for signature verification.
         ///
         /// This replaces the configured root certificates. It cannot be used when
@@ -383,6 +397,11 @@ pub enum AppsCommand {
         /// Expected bundle hash.
         #[clap(long)]
         bundle_hash: Option<HashDigest>,
+        /// Key envelope that may wrap the content key of an encrypted bundle.
+        ///
+        /// May be repeated. Envelopes embedded in the bundle are used as well.
+        #[clap(long = "key-envelope", value_name = "FILE")]
+        key_envelopes: Vec<PathBuf>,
         #[clap(flatten)]
         http: HttpOptions,
     },
@@ -412,6 +431,13 @@ pub enum AppsCommand {
         /// Skip component compatibility checks.
         #[clap(long)]
         skip_compatibility_check: bool,
+        /// Activate a generation below the app's minimum version (insecure, do not use in
+        /// production).
+        ///
+        /// Skips only the comparison with the configured minimum version. The product
+        /// check still applies.
+        #[clap(long)]
+        insecure_allow_downgrade: bool,
     },
     /// Deactivate the current generation of an app.
     Deactivate {
@@ -438,6 +464,13 @@ pub enum AppsCommand {
         /// Skip component compatibility checks.
         #[clap(long)]
         skip_compatibility_check: bool,
+        /// Activate a generation below the app's minimum version (insecure, do not use in
+        /// production).
+        ///
+        /// Skips only the comparison with the configured minimum version. The product
+        /// check still applies.
+        #[clap(long)]
+        insecure_allow_downgrade: bool,
     },
     /// Remove an app entirely.
     Remove {

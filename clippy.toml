@@ -1,0 +1,10 @@
+# Constructors that widen what a device trusts. Each may be called only at an audited
+# conversion point, which states why with `#[expect(clippy::disallowed_methods)]`.
+disallowed-methods = [
+    { path = "rugix_bundle_core::TrustConfig::from_device_configuration", reason = "trust anchors come only from the device configuration, see `rugix-ctrl/src/trust.rs`" },
+    { path = "rugix_bundle_core::Overrides::trust_header_hash", reason = "verification overrides are explicit root decisions, see `rugix-ctrl/src/operations/install/overrides.rs`" },
+    { path = "rugix_bundle_core::Overrides::replace_roots", reason = "verification overrides are explicit root decisions, see `rugix-ctrl/src/operations/install/overrides.rs`" },
+    { path = "rugix_bundle_core::Overrides::skip_verification", reason = "verification overrides are explicit root decisions, see `rugix-ctrl/src/operations/install/overrides.rs`" },
+    { path = "rugix_ctrl::components::admission::AdmissionOverride::skip_compatibility_check", reason = "skipping the compatibility check is an explicit root decision, see `rugix-ctrl/src/operations/install/overrides.rs`" },
+    { path = "rugix_ctrl::components::versions::VersionOverride::allow_downgrade", reason = "allowing a downgrade is an explicit root decision, see `rugix-ctrl/src/operations/install/overrides.rs`" },
+]

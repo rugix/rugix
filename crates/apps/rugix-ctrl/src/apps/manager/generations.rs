@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use reportify::ResultExt;
 use rugix_bundle::manifest::app_exports::ManifestExport;
+use rugix_bundle::manifest::versions::BundleVersions;
 use tracing::error;
 use tracing::warn;
 
@@ -22,6 +23,9 @@ use crate::apps::files::GenerationFiles;
 use crate::apps::manifest;
 use crate::payload_db::PayloadState;
 use crate::schema::apps::AppGeneration;
+use crate::schema::apps::AppGenerationVersions;
+
+const GENERATION_VERSIONS_PATH: &str = ".rugix/versions.json";
 
 impl AppManager {
     /// Allocate the next generation number and create its directory.
@@ -69,6 +73,39 @@ impl AppManager {
         Ok(max + 1)
     }
 
+    /// Versions recorded for `generation` of `app` when it was installed.
+    ///
+    /// Generations installed by Rugix Ctrl releases without versions have none. Fails
+    /// if the recorded values cannot be read or are invalid.
+    pub(crate) fn generation_versions(
+        &self,
+        app_name: &str,
+        generation: u64,
+    ) -> AppsResult<BundleVersions> {
+        let path = self
+            .generation_dir(app_name, generation)?
+            .join(GENERATION_VERSIONS_PATH);
+        let recorded = match fs::read_to_string(&path) {
+            Ok(content) => serde_json::from_str::<AppGenerationVersions>(&content)
+                .whatever("unable to parse the versions recorded for the generation")?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                AppGenerationVersions::new()
+            }
+            Err(error) => {
+                return Err(error)
+                    .whatever("unable to read the versions recorded for the generation");
+            }
+        };
+        let products = recorded
+            .products
+            .iter()
+            .flatten()
+            .map(|product| product.to_string())
+            .collect::<Vec<_>>();
+        BundleVersions::parse(recorded.version.as_deref(), &products)
+            .whatever("invalid versions recorded for the generation")
+    }
+
     /// Write generation metadata.
     pub fn write_generation_metadata(
         &self,
@@ -85,11 +122,17 @@ impl AppManager {
         Ok(())
     }
 
+    /// Mark a generation of a test as complete without installing a bundle.
+    #[cfg(test)]
+    pub fn mark_complete(gen_dir: &Path) -> AppsResult<()> {
+        Self::write_complete_marker(gen_dir)
+    }
+
     /// Mark a generation as complete (all payloads have been fully written).
     ///
     /// The marker file is fsynced, and the parent directory is fsynced afterwards,
     /// so that the marker survives a crash.
-    pub fn mark_complete(gen_dir: &Path) -> AppsResult<()> {
+    fn write_complete_marker(gen_dir: &Path) -> AppsResult<()> {
         let rugix_dir = gen_dir.join(".rugix");
         fs::create_dir_all(&rugix_dir).whatever("unable to create .rugix directory")?;
         let marker_path = rugix_dir.join("complete");
@@ -105,13 +148,36 @@ impl AppManager {
     }
 
     /// Synchronize a generation tree and only then create its durable completion marker.
-    pub fn finalize_generation(gen_dir: &Path) -> AppsResult<()> {
+    ///
+    /// Record the installed bundle's version metadata before completing the generation.
+    pub fn finalize_generation(gen_dir: &Path, versions: &BundleVersions) -> AppsResult<()> {
+        if Self::completion(gen_dir).whatever("unable to check generation completion")? {
+            reportify::bail!("generation is already complete");
+        }
+        // Record the versions that the authenticated header declares, which later
+        // activations of the generation are checked against.
+        let recorded = AppGenerationVersions::new()
+            .with_version(versions.version().map(|version| version.to_string().into()))
+            .with_products((!versions.products().is_empty()).then(|| {
+                versions
+                    .products()
+                    .iter()
+                    .map(|product| product.as_str().into())
+                    .collect()
+            }));
+        let content = serde_json::to_string_pretty(&recorded)
+            .whatever("unable to serialize the versions of the generation")?;
+        rugix_fs::durable::atomic_write(
+            &gen_dir.join(GENERATION_VERSIONS_PATH),
+            content.as_bytes(),
+        )
+        .whatever("unable to record the versions of the generation")?;
         finalize_generation_with(
             || {
                 rugix_fs::durable::sync_tree(gen_dir)
                     .whatever("unable to synchronize app generation")
             },
-            || Self::mark_complete(gen_dir),
+            || Self::write_complete_marker(gen_dir),
         )
     }
 
@@ -151,7 +217,7 @@ impl AppManager {
         }
     }
 
-    /// Save per-payload state (hashes, sizes) for a generation.
+    /// Save verified file hashes and sizes for use as future delta sources.
     pub fn save_payload_states(
         gen_dir: &Path,
         states: &HashMap<String, PayloadState>,

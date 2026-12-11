@@ -36,6 +36,8 @@ struct Inspection {
     components: Option<Vec<ComponentFile>>,
     signatures: Vec<Signature>,
     manifest: Option<Manifest>,
+    version: Option<String>,
+    products: Option<Vec<String>>,
 }
 
 type Manifest = Map<Str, JsonValue>;
@@ -135,6 +137,8 @@ impl Fixture {
         fs::write(root.join("rugix-bundle.toml"), format!(r#"
 update-type = "incremental"
 hash-algorithm = "sha512-256"
+version = "4.1.7"
+products = ["gateway", "panel"]
 
 [[payloads]]
 filename = "system"
@@ -144,6 +148,7 @@ block-encoding = {{ chunker = "fixed-64", hash-algorithm = "sha256", deduplicate
 [[payloads]]
 filename = "script"
 delivery = {{ type = "execute", handler = ["sh", "-e"] }}
+block-encoding = {{ chunker = "fixed-64" }}
 
 [[payloads]]
 filename = "patch"
@@ -154,6 +159,7 @@ block-encoding = {{ chunker = "fixed-64" }}
 [[payloads]]
 filename = "archive"
 delivery = {{ type = "app-archive", app = "demo" }}
+block-encoding = {{ chunker = "fixed-64" }}
 "#)).unwrap();
         let path = root.join("bundle.rugixb");
         let header_hash = rugix_bundle::builder::pack(root, &path)
@@ -175,7 +181,9 @@ fn metadata_prefix(path: &Path) -> Vec<u8> {
     let source =
         rugix_bundle::reader::BundleSource::from_seekable(std::io::Cursor::new(bytes.clone()))
             .unwrap();
-    let reader = rugix_bundle::reader::BundleReader::start(source, None).unwrap();
+    let reader = rugix_bundle::reader::BundleReader::start(source)
+        .map(rugix_bundle::reader::BundleReader::inspect)
+        .unwrap();
     bytes.truncate(reader.progress().bytes_read.get() as usize);
     bytes
 }
@@ -253,6 +261,11 @@ fn file_and_open_stdin_report_declared_payloads_and_components() {
     );
     assert_eq!(output.hash_algorithm, "sha512_256");
     assert_eq!(output.update_type, "incremental");
+    assert_eq!(output.version.as_deref(), Some("4.1.7"));
+    assert_eq!(
+        output.products.as_deref(),
+        Some(&["gateway".to_owned(), "panel".to_owned()][..])
+    );
     assert_eq!(output.payloads.len(), 4);
     assert_eq!(
         output.payloads[0].delivery,
@@ -309,8 +322,10 @@ fn embedded_manifest_preserves_json_and_handles_optional_metadata() {
     let source =
         rugix_bundle::reader::BundleSource::from_seekable(fs::File::open(&fixture.path).unwrap())
             .unwrap();
-    let reader = rugix_bundle::reader::BundleReader::start(source, None).unwrap();
-    let mut header = reader.header().clone();
+    let reader = rugix_bundle::reader::BundleReader::start(source)
+        .map(rugix_bundle::reader::BundleReader::inspect)
+        .unwrap();
+    let mut header = reader.header().unwrap().clone();
     let manifest = r#"{"update-type":"future","payloads":[{"filename":"image","block-encoding":{"compression":{"type":"future"}}}],"custom-number":18446744073709551615,"nested":{"decimal":1.25,"items":[true,null,"value"]}}"#;
     for (manifest, expected, warning) in [
         (Some(manifest), Some(manifest), false),

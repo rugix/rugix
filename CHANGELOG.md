@@ -2,6 +2,80 @@
 
 ## Unreleased
 
+### Rollback Protection
+
+- Bundles can declare `version` and `products` in their signed header. Set
+  them in the bundle manifest or use `--version` and repeated `--product` with
+  `rugix-bundler bundle` and `rugix-bundler apps pack`. Unpack and delta
+  preserve the fields. Rugix Bundler and Rugix Ctrl show them on inspection.
+- Set `product` in `/etc/rugix/ctrl.toml` to require that product in system
+  bundles and app bundles that declare products. Set `minimum-system` and
+  `minimum-apps` under `[versions]` to refuse unversioned bundles and
+  versions below the configured minimum.
+- Rugix Ctrl records the version and products of each installed app
+  generation. Activation, rollback, and recovery to another generation
+  check the current policy. An active generation can keep running after
+  the policy changes.
+- `--insecure-allow-downgrade` on installation, activation, or rollback
+  skips the version comparison. It emits `VersionCheckSkipped` when used
+  to admit a downgrade. Daemon clients need `dangerously-insecure`.
+  The daemon reads `ctrl.toml` for each request and uses protocol version 4.
+- `system info` shows the configured product and minimum system version.
+  `apps info` shows the configured minimum and each generation's version,
+  products, and reason for refusal, if any.
+
+### Block Indices
+
+- This is a breaking change: every payload needs a block encoding, so that devices
+  verify every block before using it. Rugix Bundler refuses to build a payload without
+  `block-encoding` in the bundle manifest. Rugix Ctrl refuses to install bundles with
+  such payloads, and `rugix-bundler inspect`, `unpack`, and `extract` reject them.
+  `rugix-ctrl bundle inspect` reads only the bundle header and still shows them. The
+  `--insecure-allow-missing-block-index` option of `rugix-ctrl update install` and
+  `rugix-ctrl apps install` and its daemon request field are removed, so the daemon
+  protocol changes; restart a daemon that was running before the upgrade.
+  Rugix Bakery and `rugix-bundler apps pack` already set a block encoding for every
+  payload; rebuild other bundles that lack one.
+
+### Delta Payloads
+
+- Rugix Bundler refuses to build, and Rugix Ctrl refuses to install, execute and
+  app-archive payloads with a delta encoding. Rugix Ctrl previously handed their patch
+  to the update handler or extracted it as an archive, instead of the content the patch
+  produces.
+
+### Encrypted Bundles
+
+- Bundles can be encrypted, so that their payloads stay confidential wherever the bundle
+  file goes. `rugix-bundler bundle --encrypt-with CONTENT_KEY` encrypts the bundle
+  header, the payload headers with their block hashes, and every payload block. Apart
+  from its signatures, the bundle reveals only the number and sizes of its payloads.
+  Streaming installation,
+  block-wise verification, deduplication, compression, and delta updates work as
+  before. `--cipher chacha20-poly1305` selects ChaCha20-Poly1305 instead of the default
+  AES-256-GCM, for devices without AES instructions. `rugix-bundler apps pack` and
+  `rugix-bundler delta` take the same options.
+
+- A bundle does not say who may decrypt it. A key envelope wraps its content key for
+  the holders of pre-shared keys and is delivered separately as a `.rugixk` file or
+  embedded with `rugix-bundler encryption embed-envelope`. Neither changes the bundle
+  hash or its signatures, so one bundle serves any number of audiences. `rugix-bundler
+  encryption` creates content keys, pre-shared keys, and key envelopes.
+
+- Rugix Ctrl decrypts bundles with the pre-shared keys configured under
+  `encryption.keys` in `/etc/rugix/ctrl.toml`. `rugix-ctrl update install`,
+  `rugix-ctrl apps install`, and `rugix-ctrl bundle inspect` take key envelopes with
+  `--key-envelope`. Rugix Ctrl decrypts a bundle only once its signatures satisfy the
+  signature settings or its hash is given with `--bundle-hash`, and accepts a content
+  key only if it matches the commitment in the signed header.
+  `--insecure-skip-bundle-verification` does not apply to encrypted bundles, and
+  `rugix-ctrl bundle inspect` shows the content of an encrypted bundle only if its
+  signatures satisfy the signature settings.
+
+- Earlier versions of Rugix Ctrl reject encrypted bundles. Keep shipping unencrypted
+  bundles until all devices, including the systems they may roll back to, run a
+  version that supports encryption.
+
 ### Packaging
 
 - Rugix Util moved to Rugix Bakery, its only user. Rugix's binary archives and Nix
@@ -168,8 +242,8 @@
 
 - Large outputs, such as those of `rugix-ctrl apps logs` and `rugix-ctrl apps info`
   for apps with many generations, work through the daemon. Previously, they could
-  exceed the frame size limit of 8 MiB. The daemon protocol version is 2, so the
-  client and the daemon must run the same version.
+  exceed the frame size limit of 8 MiB. The daemon protocol changes, so the client and
+  the daemon must run the same version.
 
 - A client whose streamed bundle the daemon rejected exits right away, even while its
   input stays open.

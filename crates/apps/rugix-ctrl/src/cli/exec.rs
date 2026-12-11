@@ -10,7 +10,6 @@ use rugix_cli::widgets::ProgressSpinner;
 use rugix_cli::widgets::Widget;
 use tracing::warn;
 
-use crate::config::load_ctrl_config;
 use crate::daemon::DaemonOperation;
 use crate::daemon::client::DaemonClient;
 use crate::error::CtrlResult;
@@ -25,6 +24,8 @@ use crate::schema::events::AppActivationResultEvent;
 use crate::schema::events::CompatibilityCheckSkippedEvent;
 use crate::schema::events::Event;
 use crate::schema::events::UpdateProgressEvent;
+use crate::schema::events::VersionCheckSkippedEvent;
+use crate::trust::DeviceConfiguration;
 
 pub(crate) fn execute_operation<O>(operation: O, input: O::Input) -> CtrlResult<O::Output>
 where
@@ -46,8 +47,8 @@ where
     O::Input: Send + 'static,
 {
     if crate::daemon::is_privileged() {
-        let config = load_ctrl_config()?;
-        LocalExecutor::new(&config).execute(operation, input, events)
+        let device = DeviceConfiguration::load()?;
+        LocalExecutor::new(&device).execute(operation, input, events)
     } else {
         DaemonClient::new(crate::daemon::load_daemon_settings()?).execute(operation, input, events)
     }
@@ -128,7 +129,8 @@ impl EventSink<BundleInstallEvent> for CliOperationEventSink {
                 }
                 self.progress_cursors.mark_json_emitted(*progress);
             }
-            BundleInstallEvent::CompatibilityCheckSkipped { .. } => {
+            BundleInstallEvent::CompatibilityCheckSkipped { .. }
+            | BundleInstallEvent::VersionCheckSkipped { .. } => {
                 if rugix_cli::stdout_is_terminal() {
                     return;
                 }
@@ -182,6 +184,13 @@ impl EventSink<AppLifecycleEvent> for CliOperationEventSink {
                     warn!(%error, "unable to emit app activation JSON event");
                 }
             }
+            AppLifecycleEvent::VersionCheckSkipped => {
+                warn!(scope = "app", "skipping version check");
+                self.emit(BundleInstallEvent::VersionCheckSkipped {
+                    scope: "app".to_owned(),
+                    reason: "explicit --insecure-allow-downgrade option".to_owned(),
+                });
+            }
             AppLifecycleEvent::CompatibilityCheckFailed { report } => {
                 if let Err(error) = rugix_cli::json::print_json(&report, false) {
                     warn!(%error, "unable to write component compatibility report");
@@ -205,6 +214,12 @@ fn operation_event_as_cli_event(event: &BundleInstallEvent) -> Option<Event> {
                 reason: reason.clone().into(),
             }),
         ),
+        BundleInstallEvent::VersionCheckSkipped { scope, reason } => {
+            Some(Event::VersionCheckSkipped(VersionCheckSkippedEvent {
+                scope: scope.clone().into(),
+                reason: reason.clone().into(),
+            }))
+        }
         BundleInstallEvent::CompatibilityCheckFailed { .. } => None,
     }
 }

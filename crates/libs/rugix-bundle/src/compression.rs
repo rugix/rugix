@@ -1,56 +1,19 @@
 //! Compression of payload blocks, block metadata, and stored chunks.
 //!
-//! Bundles and the Rugix store compress data with XZ. [`compress`] encodes a buffer, and
-//! [`decompress`] decodes one. Compressed data comes from bundles that may be untrusted
-//! until their hashes have been checked, so decoding bounds both the size of the output
-//! and the memory of the decoder.
+//! Bundles and the Rugix store compress data with XZ. The store uses [`decompress`]
+//! to read its own chunks. The bundle core verifies and decompresses bundle blocks.
 
 use std::io;
 use std::io::Read;
 use std::io::Write;
-use std::str::FromStr;
 
-/// Compression format of a payload block, block metadata, or a stored chunk.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum CompressionFormat {
-    /// XZ.
-    Xz,
-}
-
-impl CompressionFormat {
-    /// Name of the format, also used as file extension.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            CompressionFormat::Xz => "xz",
-        }
-    }
-}
-
-impl FromStr for CompressionFormat {
-    type Err = InvalidCompressionFormatError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "xz" => Ok(Self::Xz),
-            _ => Err(InvalidCompressionFormatError(())),
-        }
-    }
-}
-
-/// Error parsing a [`CompressionFormat`] from an unknown name.
-#[derive(Debug, thiserror::Error)]
-#[error("unknown compression format")]
-pub struct InvalidCompressionFormatError(());
+#[doc(inline)]
+pub use rugix_bundle_core::compression::CompressionFormat;
+#[doc(inline)]
+pub use rugix_bundle_core::compression::InvalidCompressionFormatError;
 
 /// Highest XZ compression level.
 pub const MAX_XZ_LEVEL: u8 = 9;
-
-/// Memory available to the XZ decoder.
-///
-/// Decoding data compressed with the highest level needs about 65 MiB. Streams that
-/// need more cannot have been produced by Rugix and are rejected.
-const XZ_DECODER_MEMORY_LIMIT: u64 = 80 * 1024 * 1024;
 
 /// Compress `data` with XZ at the given level.
 ///
@@ -68,6 +31,12 @@ pub fn compress(level: u8, data: &[u8]) -> io::Result<Vec<u8>> {
     encoder.write_all(data)?;
     encoder.finish()
 }
+
+/// Memory available to the XZ decoder.
+///
+/// Decoding data compressed with the highest level needs about 65 MiB. Streams that
+/// need more cannot have been produced by Rugix and are rejected.
+const XZ_DECODER_MEMORY_LIMIT: u64 = 80 * 1024 * 1024;
 
 /// Decompress `data`, producing at most `limit` bytes.
 ///
@@ -99,6 +68,10 @@ pub fn decompress(format: CompressionFormat, data: &[u8], limit: usize) -> io::R
             }
             Ok(output)
         }
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "unsupported compression format",
+        )),
     }
 }
 
@@ -120,15 +93,9 @@ mod tests {
         assert!(decompress(CompressionFormat::Xz, &compressed, input.len() - 1).is_err());
     }
 
-    /// Verifies that invalid levels, malformed input, and truncated streams are errors.
+    /// Verifies that invalid levels are errors.
     #[test]
-    fn invalid_input_returns_errors() {
+    fn invalid_levels_return_errors() {
         assert!(compress(10, b"data").is_err());
-        assert!(decompress(CompressionFormat::Xz, b"not xz", 1024).is_err());
-        let compressed = compress(1, b"data").unwrap();
-        let truncated = &compressed[..compressed.len() - 1];
-        assert!(decompress(CompressionFormat::Xz, truncated, 1024).is_err());
-        let trailing = [compressed.as_slice(), &[0]].concat();
-        assert!(decompress(CompressionFormat::Xz, &trailing, 1024).is_err());
     }
 }

@@ -40,6 +40,7 @@ use super::tar_append_app_toml;
 use super::tar_append_bytes;
 use super::tar_append_includes;
 use super::tar_append_metadata;
+use crate::encryption::private_temp_dir;
 
 /// Pack a Docker Compose app into an app bundle.
 ///
@@ -53,7 +54,7 @@ use super::tar_append_metadata;
 #[tracing::instrument(skip_all, fields(app = %cmd.app))]
 pub fn pack(cmd: &crate::args::PackDockerComposeCmd) -> BundleResult<()> {
     rugix_bundle::manifest::validate_app_name(&cmd.app)?;
-    let bundle_dir = tempfile::TempDir::new().whatever("unable to create temp directory")?;
+    let bundle_dir = private_temp_dir()?;
     let payloads_dir = bundle_dir.path().join("payloads");
     fs::create_dir_all(&payloads_dir).whatever("unable to create payloads directory")?;
 
@@ -143,7 +144,14 @@ pub fn pack(cmd: &crate::args::PackDockerComposeCmd) -> BundleResult<()> {
         });
     }
 
-    finalize_bundle(bundle_dir.path(), &cmd.output, &cmd.app, payloads)
+    finalize_bundle(
+        bundle_dir.path(),
+        &cmd.output,
+        &cmd.app,
+        payloads,
+        &cmd.encryption,
+        &cmd.versioning,
+    )
 }
 
 /// Parse Compose environment projections from `NAME=JSON_POINTER` arguments.

@@ -15,6 +15,7 @@ use xscript::read_str;
 use super::BootFlow;
 use super::BootFlowCapabilities;
 use super::BootFlowResult;
+
 use crate::system::boot_groups::BootGroup;
 
 /// Custom boot flow implementation.

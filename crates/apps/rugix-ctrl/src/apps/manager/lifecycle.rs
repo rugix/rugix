@@ -1,6 +1,10 @@
 //! Activation, start and stop, rollback, and recovery of app deployments.
 
+use crate::components::versions::BundlePolicy;
+use crate::components::versions::VersionOverride;
+use crate::components::versions::check_versions;
 use reportify::ResultExt;
+use rugix_bundle_core::Scope;
 use tracing::error;
 use tracing::info;
 use tracing::warn;
@@ -14,6 +18,7 @@ use crate::apps::AppsResult;
 use crate::apps::manifest;
 use crate::apps::orchestrators;
 use crate::apps::orchestrators::AppContext;
+use crate::schema::apps::AppConfiguration;
 use crate::schema::apps::AppState;
 use crate::schema::apps::AppStateActive;
 use crate::schema::apps::AppStateError;
@@ -23,7 +28,11 @@ use crate::schema::apps::AppStateSwitching;
 
 impl AppManager {
     /// Check for and recover any interrupted transition for a single app.
-    pub fn recover_app(&self, lock: &AppLock) -> AppsResult<()> {
+    ///
+    /// Recovery restores the generation that was active before an interrupted or failed
+    /// switch without checking its version. It continues a switch to another generation
+    /// only if that generation's version and product are accepted under `policy`.
+    pub fn recover_app(&self, lock: &AppLock, policy: &BundlePolicy) -> AppsResult<()> {
         let app_name = lock.app();
         let state = self.read_state(app_name)?;
         self.sync_current_generation(app_name, &state)?;
@@ -39,11 +48,17 @@ impl AppManager {
                     .map(|generation| AppDeployment::new(generation, from_configuration_revision));
                 let mut to =
                     to.map(|generation| AppDeployment::new(generation, to_configuration_revision));
-                if from != to && self.recovery_adds_component_problems(app_name, to)? {
+                if from != to
+                    && (self.recovery_adds_component_problems(app_name, to)?
+                        || (from.map(|deployment| deployment.generation)
+                            != to.map(|deployment| deployment.generation)
+                            && self.recovery_refuses_version(policy, lock, to)?))
+                {
                     warn!(
                         app = app_name,
                         ?to,
-                        "rolling back interrupted switch, it would add component problems"
+                        "rolling back interrupted switch, it would add component problems or \
+                         activate a refused version"
                     );
                     // The target may have started before the interruption. The state keeps
                     // naming it until it is stopped, so that a later recovery stops it too.
@@ -74,6 +89,7 @@ impl AppManager {
             AppState::Starting(AppStateStarting {
                 generation,
                 configuration_revision,
+                ..
             }) => {
                 info!(app = app_name, generation, "recovering interrupted start");
                 let deployment = AppDeployment::new(generation, configuration_revision);
@@ -85,6 +101,7 @@ impl AppManager {
             AppState::Stopping(AppStateStopping {
                 generation,
                 configuration_revision,
+                ..
             }) => {
                 info!(app = app_name, generation, "recovering interrupted stop");
                 let deployment = AppDeployment::new(generation, configuration_revision);
@@ -112,6 +129,17 @@ impl AppManager {
                     .into_iter()
                     .chain([AppDeployment::new(to, to_configuration_revision)]);
                 for target in targets {
+                    // Only the generation that failed is new; the previous one is restored.
+                    if Some(target.generation) != from
+                        && self.recovery_refuses_version(policy, lock, Some(target))?
+                    {
+                        warn!(
+                            app = app_name,
+                            target = target.generation,
+                            "skipping recovery target, its version is refused"
+                        );
+                        continue;
+                    }
                     // The app contributes no components in the error state, so other apps
                     // may have claimed them meanwhile.
                     if self.recovery_adds_component_problems(app_name, Some(target))? {
@@ -144,7 +172,7 @@ impl AppManager {
                     }
                 }
             }
-            // Nothing to recover.
+            // Nothing else to recover.
             AppState::Inactive | AppState::Active(..) => {}
         }
         Ok(())
@@ -176,11 +204,27 @@ impl AppManager {
             .whatever("unable to check app compatibility")
     }
 
+    /// Whether recovering `app` to `target` would activate a generation whose version or
+    /// product `policy` refuses.
+    fn recovery_refuses_version(
+        &self,
+        policy: &BundlePolicy,
+        lock: &AppLock,
+        target: Option<AppDeployment>,
+    ) -> AppsResult<bool> {
+        let Some(target) = target else {
+            return Ok(false);
+        };
+        let app = lock.app();
+        let versions = self.generation_versions(app, target.generation)?;
+        Ok(check_versions(policy, &Scope::App(app.to_owned()), &versions, None).is_err())
+    }
+
     /// Check for and recover interrupted transitions across all apps.
     ///
     /// Acquires the lock for each app internally, and the activation lock while an app
     /// recovers, so that recoveries check compatibility like other app changes.
-    pub fn recover_all(&self) -> AppsResult<()> {
+    pub fn recover_all(&self, policy: &BundlePolicy) -> AppsResult<()> {
         let apps = self.list_apps()?;
         for app_name in &apps {
             match self
@@ -188,7 +232,7 @@ impl AppManager {
                 .and_then(|lock| Ok((self.lock_activation(&lock)?, lock)))
             {
                 Ok((_activation, lock)) => {
-                    if let Err(e) = self.recover_app(&lock) {
+                    if let Err(e) = self.recover_app(&lock, policy) {
                         warn!(app = %app_name, "recovery failed: {e:?}");
                     }
                 }
@@ -200,12 +244,11 @@ impl AppManager {
         Ok(())
     }
 
-    /// Activate a generation with exactly the given configuration revision.
+    /// Activate a complete generation under the app lock.
     ///
-    /// The deployment is activated as given, which is what lets a caller restore a
-    /// generation together with the revision it previously ran, including no revision
-    /// at all. Use [`Self::prepare_configuration`] to resolve the revision for a new
-    /// activation.
+    /// A change of generation must satisfy the version and product policy before its
+    /// configuration is stored. `on_activation` receives whether this change uses the
+    /// downgrade override.
     ///
     /// If another generation is currently active it is deactivated first. In the `error`
     /// state, both generations of the failed transition are deactivated first. Other
@@ -214,15 +257,31 @@ impl AppManager {
     /// If activation fails, the previous generation is automatically rolled back.
     ///
     /// If rollback also fails, the app enters the `error` state.
-    pub fn activate_deployment(&self, lock: &AppLock, target: AppDeployment) -> AppsResult<()> {
+    pub fn activate_generation(
+        &self,
+        lock: &AppLock,
+        generation: u64,
+        configuration: Option<&AppConfiguration>,
+        policy: &BundlePolicy,
+        version_override: Option<&VersionOverride>,
+        on_activation: impl FnOnce(bool),
+    ) -> AppsResult<()> {
         let app_name = lock.app();
-        let gen_dir = self.generation_dir_unchecked(app_name, target.generation);
+        let gen_dir = self.generation_dir_unchecked(app_name, generation);
         if !Self::is_complete(&gen_dir) {
             reportify::bail!("generation is not complete (installation may have been interrupted)");
         }
 
-        self.resolve_configuration(app_name, target)?;
-        let from = match self.read_state(app_name)? {
+        let state = self.read_state(app_name)?;
+        let skipped = if matches!(&state, AppState::Active(active) if active.generation == generation)
+        {
+            false
+        } else {
+            self.check_activation_version(lock, generation, policy, version_override)?
+        };
+        let target = self.prepare_configuration(lock, generation, configuration)?;
+        on_activation(skipped);
+        let from = match state {
             AppState::Inactive => None,
             AppState::Active(state) => Some(AppDeployment::new(
                 state.generation,
@@ -240,6 +299,25 @@ impl AppManager {
             }
         };
         self.do_switch(app_name, from, Some(target), false)
+    }
+
+    /// Check a forward activation while holding the app's lock.
+    fn check_activation_version(
+        &self,
+        lock: &AppLock,
+        generation: u64,
+        policy: &BundlePolicy,
+        version_override: Option<&VersionOverride>,
+    ) -> AppsResult<bool> {
+        let app = lock.app();
+        let versions = self.generation_versions(app, generation)?;
+        check_versions(
+            policy,
+            &Scope::App(app.to_owned()),
+            &versions,
+            version_override,
+        )
+        .map_err(|rejection| reportify::whatever!("{rejection}"))
     }
 
     /// Deactivate every deployment that `state` records and, once all are deactivated,
@@ -705,13 +783,24 @@ impl AppManager {
 
     /// Rollback: deactivate the current generation and activate the complete generation
     /// that was activated most recently before it, which need not have a lower number.
-    pub fn rollback(&self, lock: &AppLock) -> AppsResult<()> {
+    pub fn rollback(
+        &self,
+        lock: &AppLock,
+        policy: &BundlePolicy,
+        version_override: Option<&VersionOverride>,
+        on_downgrade: impl FnOnce(),
+    ) -> AppsResult<()> {
         let app_name = lock.app();
         let Some(current) = self.current_deployment(app_name)? else {
             reportify::bail!("no current generation to rollback from");
         };
         let previous = self.rollback_target_deployment(app_name)?;
+        let skipped =
+            self.check_activation_version(lock, previous.generation, policy, version_override)?;
         self.resolve_configuration(app_name, previous)?;
+        if skipped {
+            on_downgrade();
+        }
         info!(
             app = app_name,
             from = current.generation,

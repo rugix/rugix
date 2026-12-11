@@ -18,6 +18,7 @@ struct DeferredRebootTarget {
     boot_group: String,
 }
 
+/// Record which boot group to try on the next boot.
 pub fn set_deferred_reboot_target(boot_group: &str) -> CtrlResult<()> {
     set_deferred_reboot_target_at(Path::new(DEFERRED_SPARE_REBOOT_FLAG), boot_group)
 }

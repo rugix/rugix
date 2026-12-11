@@ -19,8 +19,6 @@ use si_crypto_hashes::Hasher;
 
 use crate::BundleResult;
 use crate::format;
-use crate::format::decode::Decode;
-use crate::format::decode::Decoder;
 use crate::format::encode::Encode;
 use crate::manifest::BlockEncoding;
 
@@ -199,18 +197,8 @@ impl BlockIndex {
     ///
     /// Fails if `bytes` is not exactly one encoded block index or the index does not
     /// have exactly one hash and one size per block.
-    pub fn decode(mut bytes: &[u8]) -> BundleResult<Self> {
-        // Atoms cannot claim more bytes than there are, which bounds allocations.
-        let limit = NumBytes::new(bytes.len() as u64);
-        let mut decoder = Decoder::new(&mut bytes, 32, limit);
-        let atom = decoder.next_atom_head()?;
-        if !atom.is_start() || atom.tag() != format::tags::BLOCK_INDEX {
-            bail!("expected a block index, found {atom:?}");
-        }
-        let raw = format::BlockIndex::decode(&mut decoder, atom)?;
-        if !bytes.is_empty() {
-            bail!("block index is followed by trailing bytes");
-        }
+    pub fn decode(bytes: &[u8]) -> BundleResult<Self> {
+        let raw = format::BlockIndex::decode_file(bytes)?;
         let (sizes, rest) = raw.block_sizes.raw.as_chunks::<4>();
         if !rest.is_empty() {
             bail!("block index sizes must be 4 bytes each");
@@ -478,7 +466,7 @@ mod tests {
     /// Verifies that anything other than exactly one block index is rejected.
     #[test]
     fn other_segments_are_rejected() {
-        let raw: format::BlockIndex = format::decode::decode_slice(&legacy_index()).unwrap();
+        let raw: format::BlockIndex = format::BlockIndex::decode_file(&legacy_index()).unwrap();
         let mut other_tag = Vec::new();
         raw.encode(&mut other_tag, format::tags::BUNDLE_HEADER)
             .unwrap();

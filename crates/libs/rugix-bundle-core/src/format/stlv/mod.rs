@@ -68,7 +68,7 @@
 //! This module provides low-level functions for reading and writing STLV streams.
 //!
 //! ```rust
-//! # use rugix_bundle::format::stlv::{
+//! # use rugix_bundle_core::format::stlv::{
 //! #   read_atom_head, skip, write_atom_head, write_segment_start,
 //! #   write_segment_end, write_value, Tag, AtomHead
 //! # };
@@ -150,7 +150,6 @@ mod read;
 
 pub use read::Read;
 use read::Read as StlvRead;
-pub use read::SeekReader;
 
 /// Tag size (4 bytes).
 pub const TAG_SIZE: usize = 4;

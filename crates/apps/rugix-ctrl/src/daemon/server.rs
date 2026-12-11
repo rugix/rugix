@@ -41,15 +41,14 @@ use super::protocol::write_output;
 use crate::bundle::source::BundleInput;
 use crate::bundle::source::InstallSource;
 use crate::bundle::source::VerificationDeadline;
-use crate::config::load_ctrl_config;
 use crate::error::CtrlError;
 use crate::error::CtrlResult;
 use crate::http_source::Cancellation;
 use crate::operations::EventSink;
 use crate::operations::Operation;
 use crate::operations::local::LocalExecutor;
-use crate::schema::config::Config;
 use crate::schema::daemon::DaemonInfo;
+use crate::trust::DeviceConfiguration;
 
 /// Connections handled at the same time. Further clients are turned away.
 const MAX_CONNECTIONS: usize = 16;
@@ -94,7 +93,7 @@ pub(crate) fn serve(settings: DaemonSettings) -> CtrlResult<()> {
         .whatever("unable to set daemon socket permissions")
         .field("socket", settings.socket_path.clone())?;
     let _socket_guard = SocketGuard::new(settings.socket_path.clone());
-    let config = Arc::new(load_ctrl_config()?);
+    DeviceConfiguration::load()?;
     let policy = AdmissionPolicy::new(&settings);
     let daemon_info = settings.info();
     info!(socket = %settings.socket_path.display(), "Rugix Ctrl daemon listening");
@@ -122,13 +121,18 @@ pub(crate) fn serve(settings: DaemonSettings) -> CtrlResult<()> {
             continue;
         }
         let connection = ActiveConnection(active.clone());
-        let config = config.clone();
         let policy = policy.clone();
         let daemon_info = daemon_info.clone();
         let limits = ConnectionLimits::new(&settings);
         std::thread::spawn(move || {
             let _connection = connection;
-            if let Err(error) = handle_connection(socket, &config, &policy, &daemon_info, limits) {
+            if let Err(error) = handle_connection(
+                socket,
+                &DeviceConfiguration::load,
+                &policy,
+                &daemon_info,
+                limits,
+            ) {
                 warn!(error = ?error, "daemon connection failed");
             }
         });
@@ -137,7 +141,7 @@ pub(crate) fn serve(settings: DaemonSettings) -> CtrlResult<()> {
 
 fn handle_connection(
     mut socket: UnixStream,
-    config: &Config,
+    load_device: &dyn Fn() -> CtrlResult<DeviceConfiguration>,
     policy: &AdmissionPolicy,
     daemon_info: &DaemonInfo,
     limits: ConnectionLimits,
@@ -193,7 +197,19 @@ fn handle_connection(
         operation,
         "admitted daemon request"
     );
-    dispatch(request, socket, config, daemon_info, limits)
+    let device = match load_device() {
+        Ok(device) => device,
+        Err(error) => {
+            write_error(
+                &mut socket,
+                max_control_frame_size,
+                ErrorKind::Operation,
+                "unable to load the Rugix Ctrl configuration".to_owned(),
+            )?;
+            return Err(error);
+        }
+    };
+    dispatch(request, socket, &device, daemon_info, limits)
 }
 
 /// Limits of one connection, taken from the daemon's settings.
@@ -217,12 +233,12 @@ impl ConnectionLimits {
 fn dispatch(
     request: Request,
     mut socket: UnixStream,
-    config: &Config,
+    device: &DeviceConfiguration,
     daemon_info: &DaemonInfo,
     limits: ConnectionLimits,
 ) -> CtrlResult<()> {
     let max_frame_size = limits.max_frame_size;
-    let executor = LocalExecutor::new(config);
+    let executor = LocalExecutor::new(device);
     match request {
         Request::QueryInfo => write_output(&mut socket, max_frame_size, daemon_info),
         Request::InstallBundle(operation) => {
@@ -831,13 +847,16 @@ mod tests {
             features: DaemonFeatureSettings::default(),
         };
         let policy = AdmissionPolicy::new(&settings);
-        let config = Config::default();
 
         std::thread::scope(|scope| {
             let server = scope.spawn(|| {
                 handle_connection(
                     server,
-                    &config,
+                    &|| {
+                        Ok(crate::trust::DeviceConfiguration::for_tests(
+                            Config::default(),
+                        ))
+                    },
                     &policy,
                     &settings.info(),
                     ConnectionLimits::new(&settings),

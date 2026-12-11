@@ -28,6 +28,10 @@ use rugix_bundle::manifest::XzCompression;
 use rugix_chunker::ChunkerAlgorithm;
 use tracing::info;
 
+use crate::args::EncryptArgs;
+use crate::args::VersioningArgs;
+use crate::encryption::private_temp_dir;
+
 mod exports;
 
 const CONFIG_SCHEMA_FILE: &str = "config.schema.json";
@@ -454,14 +458,21 @@ fn finalize_bundle(
     output: &Path,
     app: &str,
     payloads: Vec<Payload>,
+    encryption: &EncryptArgs,
+    versioning: &VersioningArgs,
 ) -> BundleResult<()> {
-    let manifest = BundleManifest::new(UpdateType::Full, payloads.into());
+    let mut manifest = BundleManifest::new(UpdateType::Full, payloads.into());
+    versioning.apply(&mut manifest);
     fs::write(
         bundle_dir.join("rugix-bundle.toml"),
         toml::to_string_pretty(&manifest).whatever("unable to serialize manifest")?,
     )
     .whatever("unable to write manifest")?;
-    let hash = rugix_bundle::builder::pack(bundle_dir, output)?;
+    let hash = rugix_bundle::builder::pack_with(
+        bundle_dir,
+        output,
+        crate::encryption::encryption(encryption)?.as_ref(),
+    )?;
     info!(app = %app, output = ?output, "packed app bundle");
     println!("{hash}");
     Ok(())
@@ -485,7 +496,7 @@ pub fn pack_docker_compose(cmd: &crate::args::PackDockerComposeCmd) -> BundleRes
 /// - An `app-file` payload for the binary executable.
 pub fn pack_binary(cmd: &crate::args::PackBinaryCmd) -> BundleResult<()> {
     rugix_bundle::manifest::validate_app_name(&cmd.app)?;
-    let bundle_dir = tempfile::TempDir::new().whatever("unable to create temp directory")?;
+    let bundle_dir = private_temp_dir()?;
     let payloads_dir = bundle_dir.path().join("payloads");
     fs::create_dir_all(&payloads_dir).whatever("unable to create payloads directory")?;
 
@@ -539,7 +550,14 @@ pub fn pack_binary(cmd: &crate::args::PackBinaryCmd) -> BundleResult<()> {
         },
     ];
 
-    finalize_bundle(bundle_dir.path(), &cmd.output, &cmd.app, payloads)
+    finalize_bundle(
+        bundle_dir.path(),
+        &cmd.output,
+        &cmd.app,
+        payloads,
+        &cmd.encryption,
+        &cmd.versioning,
+    )
 }
 
 /// Pack a generic app into an app bundle.
@@ -549,7 +567,7 @@ pub fn pack_binary(cmd: &crate::args::PackBinaryCmd) -> BundleResult<()> {
 ///   extra included files/directories.
 pub fn pack_generic(cmd: &crate::args::PackGenericCmd) -> BundleResult<()> {
     rugix_bundle::manifest::validate_app_name(&cmd.app)?;
-    let bundle_dir = tempfile::TempDir::new().whatever("unable to create temp directory")?;
+    let bundle_dir = private_temp_dir()?;
     let payloads_dir = bundle_dir.path().join("payloads");
     fs::create_dir_all(&payloads_dir).whatever("unable to create payloads directory")?;
 
@@ -583,7 +601,14 @@ pub fn pack_generic(cmd: &crate::args::PackGenericCmd) -> BundleResult<()> {
         delta_encoding: None,
     }];
 
-    finalize_bundle(bundle_dir.path(), &cmd.output, &cmd.app, payloads)
+    finalize_bundle(
+        bundle_dir.path(),
+        &cmd.output,
+        &cmd.app,
+        payloads,
+        &cmd.encryption,
+        &cmd.versioning,
+    )
 }
 
 /// An arbitrary JSON document used while assembling an app bundle.
@@ -726,6 +751,14 @@ mod tests {
                 exports: Vec::new(),
             },
             metadata_file: None,
+            encryption: crate::args::EncryptArgs {
+                content_key: None,
+                cipher: None,
+            },
+            versioning: crate::args::VersioningArgs {
+                version: None,
+                products: Vec::new(),
+            },
             output: output.clone(),
         };
 
@@ -733,8 +766,10 @@ mod tests {
 
         let bundle_file = File::open(output).unwrap();
         let source = BundleSource::from_seekable(bundle_file).unwrap();
-        let reader = BundleReader::start(source, None).unwrap();
-        let components = reader.header().components.as_ref().unwrap();
+        let reader = BundleReader::start(source)
+            .map(BundleReader::inspect)
+            .unwrap();
+        let components = reader.header().unwrap().components.as_ref().unwrap();
 
         assert_eq!(components.files.len(), 2);
         assert_eq!(components.files[0].path, "app.toml");
@@ -744,5 +779,50 @@ mod tests {
             components.files[1].data.raw,
             br#"{"id":"app.test.runtime"}"#
         );
+    }
+
+    /// Verifies that the version and products given on the command line end up in the
+    /// header.
+    #[test]
+    fn app_bundle_carries_version_and_products() {
+        let tempdir = tempfile::tempdir().unwrap();
+        let orchestrator = tempdir.path().join("orchestrator");
+        fs::write(&orchestrator, b"#!/bin/sh\n").unwrap();
+        let output = tempdir.path().join("app.rugixb");
+        let pack = |version: &str| {
+            pack_generic(&crate::args::PackGenericCmd {
+                app: "test_app".to_owned(),
+                orchestrator: orchestrator.clone(),
+                includes: Vec::new(),
+                components: Vec::new(),
+                configuration: crate::args::PackConfigurationArgs {
+                    schema: None,
+                    default: None,
+                },
+                logs: crate::args::PackLogsArgs { format: None },
+                exports: crate::args::PackExportsArgs {
+                    exports: Vec::new(),
+                },
+                metadata_file: None,
+                encryption: crate::args::EncryptArgs {
+                    content_key: None,
+                    cipher: None,
+                },
+                versioning: crate::args::VersioningArgs {
+                    version: Some(version.to_owned()),
+                    products: vec!["gateway".to_owned(), "panel".to_owned()],
+                },
+                output: output.clone(),
+            })
+        };
+
+        pack("1.4.0").unwrap();
+        let source = BundleSource::from_seekable(File::open(&output).unwrap()).unwrap();
+        let reader = BundleReader::start(source)
+            .map(BundleReader::inspect)
+            .unwrap();
+        let header = reader.header().unwrap();
+        assert_eq!(header.version.as_deref(), Some("1.4.0"));
+        assert_eq!(header.products, ["gateway", "panel"]);
     }
 }

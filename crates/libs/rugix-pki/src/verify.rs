@@ -98,19 +98,32 @@ impl CmsVerifier {
     /// 2. Extracts and validates the certificate chain
     /// 3. Verifies the signature
     /// 4. Returns the encapsulated content if verification succeeds
-    pub fn verify(&self, cms_der: &[u8]) -> PkiResult<VerificationResult> {
-        verify_cms(cms_der, VerificationPolicy::TrustedRoot(self))
+    ///
+    /// The certificates must be valid at `time`, which the caller provides, so that this
+    /// crate never reads the clock.
+    pub fn verify(&self, cms_der: &[u8], time: SystemTime) -> PkiResult<VerificationResult> {
+        verify_cms(
+            cms_der,
+            VerificationPolicy::TrustedRoot(self, unix_time(time)?),
+        )
     }
 
     /// Verify against any configured root, decoding untrusted CMS only once.
+    ///
+    /// The certificates must be valid at `time`.
     pub fn verify_with_any_root(
         cms_der: &[u8],
         verifiers: &[Self],
+        time: SystemTime,
     ) -> PkiResult<VerificationResult> {
+        let time = unix_time(time)?;
         let signed_data = crate::decode::decode_cms(cms_der)?;
         let mut last_error = PkiError::SignatureVerification("no trusted roots provided".into());
         for verifier in verifiers {
-            match verify_signed_data(&signed_data, VerificationPolicy::TrustedRoot(verifier)) {
+            match verify_signed_data(
+                &signed_data,
+                VerificationPolicy::TrustedRoot(verifier, time),
+            ) {
                 Ok(result) => return Ok(result),
                 Err(error) => last_error = error,
             }
@@ -118,10 +131,15 @@ impl CmsVerifier {
         Err(last_error)
     }
 
-    /// Verify a DER-encoded CMS signature and check that the content matches expected
-    /// data.
-    pub fn verify_content(&self, cms_der: &[u8], expected_content: &[u8]) -> PkiResult<()> {
-        let result = self.verify(cms_der)?;
+    /// Verify a DER-encoded CMS signature with certificates valid at `time` and check
+    /// that the content matches expected data.
+    pub fn verify_content(
+        &self,
+        cms_der: &[u8],
+        expected_content: &[u8],
+        time: SystemTime,
+    ) -> PkiResult<()> {
+        let result = self.verify(cms_der, time)?;
         if result.content != expected_content {
             return Err(PkiError::ContentMismatch);
         }
@@ -146,8 +164,16 @@ pub fn verify_cms_with_certificate(cms_der: &[u8], signer_cert_pem: &[u8]) -> Pk
 /// Certificate validation required by the caller.
 #[derive(Clone, Copy)]
 enum VerificationPolicy<'a> {
-    TrustedRoot(&'a CmsVerifier),
+    /// A chain to the root with certificates valid at the given time.
+    TrustedRoot(&'a CmsVerifier, UnixTime),
     SignerCertificate(&'a Certificate),
+}
+
+/// Convert a verification time for certificate validity checks.
+fn unix_time(time: SystemTime) -> PkiResult<UnixTime> {
+    time.duration_since(SystemTime::UNIX_EPOCH)
+        .map(UnixTime::since_unix_epoch)
+        .map_err(|_| PkiError::ChainValidation("verification time is before the Unix epoch".into()))
 }
 
 /// Parse and verify an encapsulated CMS message under a certificate policy.
@@ -252,10 +278,13 @@ fn verify_signer_certificate(
 
     validate_end_entity_key_usage(signer_cert)?;
 
-    if let VerificationPolicy::TrustedRoot(CmsVerifier {
-        allowed_key_algorithms: Some(allowed),
-        ..
-    }) = policy
+    if let VerificationPolicy::TrustedRoot(
+        CmsVerifier {
+            allowed_key_algorithms: Some(allowed),
+            ..
+        },
+        _,
+    ) = policy
     {
         let spki = &signer_cert.tbs_certificate.subject_public_key_info;
         if !KeyAlgorithm::allows_spki(allowed, spki)
@@ -290,11 +319,12 @@ fn verify_signer_certificate(
     verify_cms_signature(content, signer_info, signer_cert)?;
 
     let chain_der = match policy {
-        VerificationPolicy::TrustedRoot(verifier) => validate_certificate_chain(
+        VerificationPolicy::TrustedRoot(verifier, time) => validate_certificate_chain(
             &signer_cert_der,
             embedded_certs,
             &verifier.root_cert,
             verifier.allowed_key_algorithms.as_deref(),
+            time,
         )?,
         VerificationPolicy::SignerCertificate(expected) => {
             if signer_cert != expected {
@@ -414,6 +444,7 @@ fn validate_certificate_chain(
     embedded_certs: &[Certificate],
     root_cert: &Certificate,
     allowed_key_algorithms: Option<&[KeyAlgorithm]>,
+    time: UnixTime,
 ) -> PkiResult<Vec<Vec<u8>>> {
     let root_der = root_cert
         .to_der()
@@ -432,11 +463,6 @@ fn validate_certificate_chain(
         .iter()
         .map(|der| CertificateDer::from_slice(der))
         .collect();
-
-    let time = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map(UnixTime::since_unix_epoch)
-        .map_err(|_| PkiError::ChainValidation("system clock is before the Unix epoch".into()))?;
 
     let usage = webpki::KeyUsage::required_if_present(
         const_oid::db::rfc5280::ID_KP_CODE_SIGNING.as_bytes(),
@@ -1010,7 +1036,11 @@ mod tests {
             assert!(
                 CmsVerifier::new(root.pem().as_bytes())
                     .unwrap()
-                    .verify(&cms)
+                    .verify(
+                        &cms,
+                        std::time::SystemTime::UNIX_EPOCH
+                            + std::time::Duration::from_secs(1_800_000_000)
+                    )
                     .is_err()
             );
         }

@@ -5,19 +5,28 @@
   "description": "Rugix Ctrl configuration.",
   "properties": {
     "signatures": {
-      "$ref": "#/$defs/rugix_bundle.signatures.SignaturesConfig"
+      "$ref": "#/$defs/rugix_bundle_core.signatures.SignaturesConfig"
     },
     "compatibility": {
       "$ref": "#/$defs/rugix_ctrl.config.CompatibilityConfig"
     },
     "install": {
       "$ref": "#/$defs/rugix_ctrl.config.InstallConfig"
+    },
+    "encryption": {
+      "$ref": "#/$defs/rugix_ctrl.config.EncryptionConfig"
+    },
+    "product": {
+      "type": "string"
+    },
+    "versions": {
+      "$ref": "#/$defs/rugix_ctrl.config.VersionsConfig"
     }
   },
   "required": [],
   "unevaluatedProperties": false,
   "$defs": {
-    "rugix_bundle.signatures.SignatureKeyAlgorithm": {
+    "rugix_bundle_core.signatures.SignatureKeyAlgorithm": {
       "enum": [
         "ecdsa-p256",
         "ecdsa-p384",
@@ -30,14 +39,14 @@
       ],
       "description": "Public key algorithm of a signing key."
     },
-    "rugix_bundle.signatures.SignaturePolicy": {
+    "rugix_bundle_core.signatures.SignaturePolicy": {
       "type": "object",
       "description": "Signatures that a bundle must carry.",
       "properties": {
         "signers": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/rugix_bundle.signatures.SignerRequirement"
+            "$ref": "#/$defs/rugix_bundle_core.signatures.SignerRequirement"
           }
         }
       },
@@ -46,7 +55,7 @@
       ],
       "unevaluatedProperties": false
     },
-    "rugix_bundle.signatures.SignaturesConfig": {
+    "rugix_bundle_core.signatures.SignaturesConfig": {
       "type": "object",
       "description": "Signatures that Rugix Ctrl requires of bundles.\n\nConfigure either `roots` and `algorithms`, which require one signature, or\n`policies`.",
       "properties": {
@@ -59,20 +68,20 @@
         "algorithms": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/rugix_bundle.signatures.SignatureKeyAlgorithm"
+            "$ref": "#/$defs/rugix_bundle_core.signatures.SignatureKeyAlgorithm"
           }
         },
         "policies": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/rugix_bundle.signatures.SignaturePolicy"
+            "$ref": "#/$defs/rugix_bundle_core.signatures.SignaturePolicy"
           }
         }
       },
       "required": [],
       "unevaluatedProperties": false
     },
-    "rugix_bundle.signatures.SignerRequirement": {
+    "rugix_bundle_core.signatures.SignerRequirement": {
       "type": "object",
       "description": "Signer that a policy requires.",
       "properties": {
@@ -85,7 +94,7 @@
         "algorithms": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/rugix_bundle.signatures.SignatureKeyAlgorithm"
+            "$ref": "#/$defs/rugix_bundle_core.signatures.SignatureKeyAlgorithm"
           }
         }
       },
@@ -104,11 +113,62 @@
       "required": [],
       "unevaluatedProperties": false
     },
+    "rugix_ctrl.config.DecryptionKeyConfig": {
+      "description": "Key with which Rugix Ctrl unwraps content keys.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "pre-shared"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "path"
+          ]
+        }
+      ]
+    },
+    "rugix_ctrl.config.EncryptionConfig": {
+      "type": "object",
+      "description": "Decryption of encrypted bundles.",
+      "properties": {
+        "keys": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rugix_ctrl.config.DecryptionKeyConfig"
+          }
+        }
+      },
+      "required": [],
+      "unevaluatedProperties": false
+    },
     "rugix_ctrl.config.InstallConfig": {
       "type": "object",
       "properties": {
         "auto-index": {
           "type": "boolean"
+        }
+      },
+      "required": [],
+      "unevaluatedProperties": false
+    },
+    "rugix_ctrl.config.VersionsConfig": {
+      "type": "object",
+      "description": "Minimum versions of system and app updates.",
+      "properties": {
+        "minimum-system": {
+          "type": "string"
+        },
+        "minimum-apps": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
         }
       },
       "required": [],

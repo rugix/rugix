@@ -22,6 +22,7 @@ use crate::BundleError;
 use crate::BundleResult;
 use crate::PAYLOAD_HEADER_SIZE_LIMIT;
 use crate::block_size_limit;
+use crate::encryption::BundleSealer;
 use crate::format;
 use crate::format::Bytes;
 use crate::manifest::BlockEncoding;
@@ -30,24 +31,33 @@ use crate::manifest::{self};
 pub mod block_index;
 pub(crate) mod block_table;
 
-/// Encode a payload file into `payload_data`.
+/// Encode a payload file into `payload_data`, encrypting its blocks with `sealing`.
 ///
 /// Returns the block encoding and the hash of the payload with `hash_algorithm`. Fails if
 /// the payload file changes while it is encoded, so that the hash always matches the
 /// encoded blocks.
-pub fn encode_payload_file(
+pub(crate) fn encode_payload_file(
     block_encoding: &BlockEncoding,
     payload_file: &Path,
     payload_data: &Path,
     hash_algorithm: HashAlgorithm,
+    sealing: Option<BlockSealing<'_>>,
 ) -> BundleResult<(format::BlockEncoding, HashDigest)> {
     encode_payload_file_with(
         block_encoding,
         payload_file,
         payload_data,
         hash_algorithm,
+        sealing,
         || Ok(()),
     )
+}
+
+/// Keys and position of a payload whose blocks are encrypted.
+#[derive(Clone, Copy)]
+pub(crate) struct BlockSealing<'keys> {
+    pub(crate) keys: &'keys BundleSealer,
+    pub(crate) payload: usize,
 }
 
 fn encode_payload_file_with(
@@ -55,6 +65,7 @@ fn encode_payload_file_with(
     payload_file: &Path,
     payload_data: &Path,
     hash_algorithm: HashAlgorithm,
+    sealing: Option<BlockSealing<'_>>,
     before_encoding: impl FnOnce() -> BundleResult<()>,
 ) -> BundleResult<(format::BlockEncoding, HashDigest)> {
     let (block_index, payload_hash) =
@@ -126,6 +137,14 @@ fn encode_payload_file_with(
                                 .whatever("unable to compress payload block")?
                             }
                             None => block_data,
+                        };
+                        let encoded = match sealing {
+                            Some(sealing) => {
+                                sealing
+                                    .keys
+                                    .seal_block(sealing.payload, idx as u64, encoded)?
+                            }
+                            None => encoded,
                         };
                         if encoded.byte_len() > block_size_limit {
                             return Err(BundleError::Limit.report(format!(
@@ -200,7 +219,7 @@ fn encode_payload_file_with(
     debug!("done processing blocks");
     let is_fixed_size_chunker = block_index.config().chunker.is_fixed();
     let is_compressed = block_encoding.compression.is_some();
-    let include_sizes = !is_fixed_size_chunker || is_compressed;
+    let include_sizes = !is_fixed_size_chunker || is_compressed || sealing.is_some();
     let encoding = format::BlockEncoding {
         hash_algorithm: block_index.config().hash_algorithm,
         deduplicated: deduplicate,
@@ -273,7 +292,7 @@ mod tests {
         std::fs::write(&payload, vec![0x5a; 8192]).unwrap();
         let encoding = BlockEncoding::new(ChunkerAlgorithm::Fixed { block_size_kib: 4 });
 
-        let result = encode_payload_file_with(&encoding, &payload, &encoded, SHA256, || {
+        let result = encode_payload_file_with(&encoding, &payload, &encoded, SHA256, None, || {
             std::fs::write(&payload, vec![0xa5; 8192]).unwrap();
             Ok(())
         });
@@ -289,7 +308,7 @@ mod tests {
         std::fs::write(&payload, vec![0x5a; 8192]).unwrap();
         let encoding = BlockEncoding::new(ChunkerAlgorithm::Fixed { block_size_kib: 4 });
 
-        let result = encode_payload_file_with(&encoding, &payload, &encoded, SHA256, || {
+        let result = encode_payload_file_with(&encoding, &payload, &encoded, SHA256, None, || {
             std::fs::OpenOptions::new()
                 .write(true)
                 .open(&payload)

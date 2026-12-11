@@ -14,7 +14,8 @@ fn verify_applies_configured_policies() {
     std::fs::write(
         path("bundle/rugix-bundle.toml"),
         "update-type = \"full\"\n[[payloads]]\nfilename = \"data\"\n\
-         delivery = { type = \"execute\", handler = [\"true\"] }\n",
+         delivery = { type = \"execute\", handler = [\"true\"] }\n\
+         block-encoding = { chunker = \"fixed-64\" }\n",
     )
     .unwrap();
     let run = |program: &str, args: &str| -> Output {

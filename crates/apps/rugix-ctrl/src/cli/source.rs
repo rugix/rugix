@@ -1,12 +1,14 @@
-//! Bundle sources and root certificates given on the command line.
+//! Bundle sources, root certificates, and key envelopes given on the command line.
 
 use std::fs;
 use std::fs::File;
 use std::io;
 use std::path::Path;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use reportify::ResultExt;
+use rugix_bundle::encryption::envelope::read_key_envelope_file;
 
 use crate::bundle::source::BundleInput;
 use crate::bundle::source::InstallSource;
@@ -57,4 +59,12 @@ pub(crate) fn resolve_cli_bundle_source(
 pub(crate) fn read_explicit_root_certificate(path: Option<&Path>) -> CtrlResult<Option<Vec<u8>>> {
     path.map(|path| fs::read(path).whatever("unable to read root certificate"))
         .transpose()
+}
+
+/// Read key envelope files given on the command line.
+pub(crate) fn read_key_envelopes(paths: &[PathBuf]) -> CtrlResult<Vec<Vec<u8>>> {
+    paths
+        .iter()
+        .map(|path| read_key_envelope_file(path).whatever("unable to read key envelope"))
+        .collect()
 }

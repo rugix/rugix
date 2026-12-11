@@ -24,7 +24,7 @@ use super::stlv::read_atom_head;
 /// limit.
 ///
 /// This could probably be improved to get better compile-time guarantees.
-pub struct Decoder<S> {
+pub(crate) struct Decoder<S> {
     /// Underlying bundle source.
     source: S,
     /// Remaining depth until the limit is reached.
@@ -37,7 +37,7 @@ pub struct Decoder<S> {
 
 impl<S: StlvRead> Decoder<S> {
     /// Construct a new decoder from the provided source with the given limits.
-    pub fn new(source: S, max_depth: usize, max_size: NumBytes) -> Self {
+    pub(crate) fn new(source: S, max_depth: usize, max_size: NumBytes) -> Self {
         Self {
             source,
             remaining_depth: max_depth,
@@ -47,18 +47,18 @@ impl<S: StlvRead> Decoder<S> {
     }
 
     /// Convert back into source.
-    pub fn into_inner(self) -> S {
+    pub(crate) fn into_inner(self) -> S {
         self.source
     }
 
     /// Decode a data structure.
-    pub fn decode<T: Decode>(&mut self) -> BundleResult<T> {
+    pub(crate) fn decode<T: Decode>(&mut self) -> BundleResult<T> {
         let atom = self.next_atom_head()?;
         T::decode(self, atom)
     }
 
     /// Read the next atom head.
-    pub fn next_atom_head(&mut self) -> BundleResult<AtomHead> {
+    pub(crate) fn next_atom_head(&mut self) -> BundleResult<AtomHead> {
         if self.value_length.is_some() {
             bail!("need to read or skip the current value before reading the next atom");
         }
@@ -85,7 +85,7 @@ impl<S: StlvRead> Decoder<S> {
     }
 
     /// Read the current value.
-    pub fn read_value(&mut self) -> BundleResult<Vec<u8>> {
+    pub(crate) fn read_value(&mut self) -> BundleResult<Vec<u8>> {
         let length = self
             .value_length
             .take()
@@ -102,7 +102,7 @@ impl<S: StlvRead> Decoder<S> {
     }
 
     /// Read the current value into an array.
-    pub fn read_value_array<const N: usize>(&mut self) -> BundleResult<[u8; N]> {
+    fn read_value_array<const N: usize>(&mut self) -> BundleResult<[u8; N]> {
         let length = self
             .value_length
             .take()
@@ -116,7 +116,7 @@ impl<S: StlvRead> Decoder<S> {
     }
 
     /// Skip current value or segment.
-    pub fn skip(&mut self, atom: AtomHead) -> BundleResult<()> {
+    pub(crate) fn skip(&mut self, atom: AtomHead) -> BundleResult<()> {
         match atom {
             AtomHead::Value { .. } => self.skip_value(),
             AtomHead::Start { tag } => self.skip_segment(tag),
@@ -125,7 +125,7 @@ impl<S: StlvRead> Decoder<S> {
     }
 
     /// Skip the current value.
-    pub fn skip_value(&mut self) -> BundleResult<()> {
+    fn skip_value(&mut self) -> BundleResult<()> {
         let length = self
             .value_length
             .take()
@@ -134,7 +134,7 @@ impl<S: StlvRead> Decoder<S> {
     }
 
     /// Skip the current segment.
-    pub fn skip_segment(&mut self, tag: Tag) -> BundleResult<()> {
+    fn skip_segment(&mut self, tag: Tag) -> BundleResult<()> {
         loop {
             let head = self.next_atom_head()?;
             match head {
@@ -164,13 +164,13 @@ impl<S: StlvRead> Decoder<S> {
 }
 
 /// Decode a value of the bundle format from bytes.
-pub fn decode_slice<T: Decode>(slice: &[u8]) -> BundleResult<T> {
+pub(crate) fn decode_slice<T: Decode>(slice: &[u8]) -> BundleResult<T> {
     let mut decoder = Decoder::new(slice, 32, NumBytes::new(slice.len() as u64));
     decoder.decode()
 }
 
 /// Value of the bundle format that can be decoded from STLV atoms.
-pub trait Decode: Sized {
+pub(crate) trait Decode: Sized {
     /// Decode a value starting with the given atom.
     fn decode<S: StlvRead>(decoder: &mut Decoder<S>, atom: AtomHead) -> BundleResult<Self>;
 

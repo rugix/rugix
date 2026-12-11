@@ -23,7 +23,6 @@ pub(crate) struct Cursor {
     reader: Option<BufReader<SourceReader>>,
     reader_end: u64,
     position: u64,
-    sequential_bytes: u64,
     max_range_size: u64,
     total_bytes: Option<NumBytes>,
 }
@@ -42,7 +41,6 @@ impl Cursor {
             reader,
             reader_end: 0,
             position: 0,
-            sequential_bytes: 0,
             max_range_size: max_range_size.get() as u64,
             total_bytes,
         }
@@ -70,11 +68,6 @@ impl Cursor {
             .ok_or_else(|| reportify::whatever!("bundle parser cannot move backwards"))?;
         self.skip(NumBytes::new(remaining))
     }
-
-    /// Keep prefetching sequential payload data across bounded ranges.
-    pub(crate) fn hint_sequential_bytes(&mut self, length: NumBytes) {
-        self.sequential_bytes = length.get();
-    }
 }
 
 impl StlvRead for Cursor {
@@ -87,11 +80,7 @@ impl StlvRead for Cursor {
                 return Ok(0);
             }
             if self.reader.is_none() || self.position == self.reader_end {
-                let length = self
-                    .sequential_bytes
-                    .max(buffer.len() as u64)
-                    .max(8192)
-                    .min(self.max_range_size);
+                let length = (buffer.len() as u64).max(8192).min(self.max_range_size);
                 let end = self.position.saturating_add(length).min(source.size());
                 self.reader_end = end;
                 self.reader = Some(BufReader::new(source.open_range(self.position..end)?));
@@ -103,7 +92,6 @@ impl StlvRead for Cursor {
             .expect("stream inputs have a reader and ranged inputs open one before reading");
         let read = Read::read(reader, buffer).whatever("unable to read bundle framing")?;
         self.position += read as u64;
-        self.sequential_bytes = self.sequential_bytes.saturating_sub(read as u64);
         Ok(read)
     }
 
@@ -118,7 +106,6 @@ impl StlvRead for Cursor {
             }
             self.position = position;
             self.reader = None;
-            self.sequential_bytes = 0;
             return Ok(());
         }
         let mut remaining = length.get();

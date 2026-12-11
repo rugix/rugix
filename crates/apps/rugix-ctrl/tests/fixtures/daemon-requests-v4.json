@@ -57,13 +57,14 @@
           101
         ],
         "insecure_skip_bundle_verification": false,
-        "insecure_allow_missing_block_index": false,
         "skip_compatibility_check": false,
+        "allow_downgrade": true,
         "app_configuration": {
           "port": 8080
         },
         "app_origin": null,
-        "skip_app_activation": false
+        "skip_app_activation": false,
+        "key_envelopes": []
       }
     }
   },
@@ -76,11 +77,12 @@
         "bundle_hash": null,
         "root_cert": null,
         "insecure_skip_bundle_verification": false,
-        "insecure_allow_missing_block_index": false,
         "skip_compatibility_check": false,
+        "allow_downgrade": false,
         "app_configuration": null,
         "app_origin": null,
-        "skip_app_activation": false
+        "skip_app_activation": false,
+        "key_envelopes": []
       }
     }
   },
@@ -159,7 +161,8 @@
       "configuration": {
         "port": 8080
       },
-      "skip_compatibility_check": true
+      "skip_compatibility_check": true,
+      "allow_downgrade": true
     }
   },
   {
@@ -185,7 +188,8 @@
     "operation": "rollback-app",
     "parameters": {
       "name": "example",
-      "skip_compatibility_check": false
+      "skip_compatibility_check": false,
+      "allow_downgrade": false
     }
   },
   {

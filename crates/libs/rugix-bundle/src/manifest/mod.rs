@@ -9,6 +9,7 @@ use reportify::ResultExt;
 use rugix_fs::path::ValidatedRelativePath;
 
 pub mod app_exports;
+pub mod versions;
 
 pub use crate::schema::compose;
 pub use crate::schema::manifest::*;
@@ -116,12 +117,24 @@ pub fn validate_app_name(name: &str) -> BundleResult<()> {
     Ok(())
 }
 
+/// Products that a bundle manifest lists.
+pub fn manifest_products(manifest: &BundleManifest) -> Vec<String> {
+    manifest
+        .products
+        .iter()
+        .flatten()
+        .map(|product| product.to_string())
+        .collect()
+}
+
 /// Validate every path, app name, and app delivery declared by a bundle manifest.
 ///
 /// App payloads must all name the same app. Rugix Ctrl installs an app bundle as one
 /// generation of one app, so a manifest naming several apps has no valid installation.
 /// Stored app files cannot carry a file mode.
 pub fn validate_manifest(manifest: &BundleManifest) -> BundleResult<()> {
+    versions::BundleVersions::parse(manifest.version.as_deref(), &manifest_products(manifest))
+        .whatever("invalid version or products in the bundle manifest")?;
     let mut declared_app: Option<&str> = None;
     for (payload_idx, payload) in manifest.payloads.iter().enumerate() {
         ValidatedRelativePath::new(payload.filename.clone())
