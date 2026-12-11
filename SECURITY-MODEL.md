@@ -42,8 +42,9 @@ fleet management service, an HTTP server, or a USB drive.
 
 A product uses the functions of Rugix Ctrl that it needs: system updates
 through redundant boot slots, incremental updates, apps, and state management.
-The protections of a function apply wherever the product uses it, and the
-threats to a function the product does not use are the product's own. Devices
+The protections that this model describes for a function apply only where the
+product uses it. A product without state management, for example, protects its
+state by its own means. Devices
 are often networked, physically accessible, unattended, and in service for ten
 years or longer. Rugix is designed for this: signature algorithms and trusted
 roots can be replaced with an update, and rollback protection keeps fixed
