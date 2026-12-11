@@ -11,6 +11,9 @@ on:
     tags:
       - "v*"
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
     inputs:
       publish:
@@ -130,21 +133,63 @@ jobs:
           path: binaries-${{ matrix.target }}.tar
           if-no-files-found: error
 
+  system_test_plan:
+    name: Plan System Tests
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Choose System Tests
+        id: plan
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          FULL: ${{ contains(github.event.pull_request.labels.*.name, 'full-system-tests') }}
+        run: |
+          set -euo pipefail
+          mode=full
+          if [[ "$EVENT" == pull_request ]]; then
+            mode=skip
+            if [[ "$DRAFT" != true ]]; then
+              if [[ "$FULL" == true ]]; then
+                mode=full
+              else
+                git diff --no-renames --name-only -z "$BASE_SHA" HEAD > "$RUNNER_TEMP/rugix-test-paths"
+                while IFS= read -r -d '' path; do
+                  if [[ ! "$path" =~ ^[^/]+\.md$ && "$path" != tests/README.md ]]; then
+                    mode=smoke
+                    break
+                  fi
+                done < "$RUNNER_TEMP/rugix-test-paths"
+              fi
+            fi
+          fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
   test:
     name: Test
+    if: needs.system_test_plan.outputs.mode != 'skip'
     runs-on: [self-hosted, si-large]
     permissions:
       contents: read
       packages: read
     needs:
       - build_binaries_linux
+      - system_test_plan
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Download Binaries
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: binaries-*
+          pattern: binaries-x86_64-unknown-linux-*
           path: build/binaries
           merge-multiple: true
       - name: Extract Binaries
@@ -164,6 +209,8 @@ jobs:
           find .
       - name: Run Tests
         shell: bash
+        env:
+          TEST_MODE: ${{ needs.system_test_plan.outputs.mode }}
         run: |
           set -euo pipefail
           export RUGIX_BAKERY_IMAGE="ghcr.io/rugix/rugix-bakery:branch-main"
@@ -172,7 +219,15 @@ jobs:
           export RUGIX_BUNDLER="$RUGIX_BINARIES_DIR/x86_64-unknown-linux-musl/rugix-bundler"
           podman pull "$RUGIX_BAKERY_IMAGE"
           mise install --locked python uv
-          mise run --skip-tools test:system -n 4
+          tests=()
+          if [[ "$TEST_MODE" == smoke ]]; then
+            tests+=(
+              test_ctrl_daemon.py::test_client_installs_verified_update
+              test_security_authenticity.py::test_unauthentic_bundles_are_refused
+              test_update_bundle.py::test_update_rolls_back_unless_committed
+            )
+          fi
+          mise run --skip-tools test:system -n 4 "${tests[@]}"
       - name: Upload Test Outputs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
