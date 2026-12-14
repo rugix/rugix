@@ -311,9 +311,8 @@ pub(crate) enum SignaturesCmd {
     },
     /// Verify the signatures of a bundle.
     ///
-    /// With root certificates, a signature must chain to one of them. With `--config`,
-    /// the signatures must satisfy the signature settings of a Rugix Ctrl configuration
-    /// file. Either way, the command applies the same check as Rugix Ctrl.
+    /// With `--config`, apply the signature settings from a Rugix Ctrl configuration
+    /// file. Otherwise require a signature that chains to one of the given roots.
     Verify {
         /// Accept only signatures with these key algorithms, such as `ml-dsa-65`.
         ///
@@ -321,6 +320,10 @@ pub(crate) enum SignaturesCmd {
         /// supported algorithms are accepted.
         #[clap(long = "algorithm", conflicts_with = "config")]
         algorithms: Vec<rugix_pki::KeyAlgorithm>,
+        /// Require a complete certificate revocation list (CRL) from each issuing CA
+        /// in the chain. Repeat for each CRL in PEM or DER encoding.
+        #[clap(long = "crl", value_name = "CRL", conflicts_with = "config")]
+        crls: Vec<PathBuf>,
         /// Apply the signature settings of a Rugix Ctrl configuration file.
         #[clap(long)]
         config: Option<PathBuf>,

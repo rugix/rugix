@@ -178,12 +178,20 @@ the header is authentic before it decrypts or installs anything:
 - **By signatures,** in normal operation. A signature counts only if its signer
   certificate chains to a root that the device trusts, is valid according to
   the device clock, is not a CA certificate, and permits digital signatures and
-  code signing where it declares key usages. The device's configuration lists
-  one or more policies, and a bundle is accepted if its signatures satisfy one
-  of them. A policy can restrict the key algorithms, for example to ML-DSA, and
-  can require several signatures from independent keys. Because the roots and
-  policies are part of the device's configuration, an update can replace them,
-  for example to retire a compromised root or to move to post-quantum
+  code signing where it declares key usages. If `signatures.crls` is set,
+  every signer and intermediate certificate in that chain needs a complete
+  certificate revocation list (CRL) signed by the key that issued it. The
+  issuer must permit certificate and CRL signing if it declares key usages.
+  A chain fails if any issuer lacks coverage or any authenticated list for
+  that issuer revokes the certificate. Another fully covered chain can still
+  qualify. An unreadable or malformed CRL disables all signature-based
+  acceptance. The device's configuration lists one or more policies, and a
+  bundle is accepted if its signatures satisfy one of them. A policy can
+  restrict the key algorithms, for example to ML-DSA, and can require several
+  signatures from independent keys.
+  Because the roots, CRLs, and policies are part of the device's configuration,
+  an update can replace them, for example to revoke a compromised signer
+  certificate, to retire a compromised root, or to move to post-quantum
   signatures during the many years that a device stays in service.
 - **By bundle hash,** if root passes the expected hash on the command line. The
   hash then replaces the signature policies, so it must come from a source
@@ -209,27 +217,35 @@ overrides of root or of a permitted daemon request. A Clippy lint in
 **Verification.**
 
 - System tests: `tests/test_security_authenticity.py` refuses unsigned bundles,
-  untrusted roots, modified headers, wrong bundle hashes, and expired or not
-  yet valid signer certificates. It checks that refused bundles preserve the
+  untrusted roots, modified headers, wrong bundle hashes, expired or not yet
+  valid signer certificates, revoked signer certificates, and signatures while
+  a configured CRL cannot be read. It checks that refused bundles preserve the
   spare partitions and the boot selection, including when `--root-cert`
   selects an unrelated root.
 - Unit tests: `crates/libs/rugix-bundle-core/tests/authenticity.rs` for
-  policies and overrides, `crates/libs/rugix-pki/tests/` for certificate checks
-  and ML-DSA, and the compile-fail tests in
+  policies, CRLs, and overrides, `crates/libs/rugix-pki/tests/` for certificate
+  checks, revocation, and ML-DSA, and the compile-fail tests in
   `crates/libs/rugix-bundle-core/src/compile_fail.rs` for the type boundary.
 - Fuzz targets: `bundle_metadata` and `cms_signature`.
 
 **Limits.** A signing key that satisfies a policy authorizes any bundle, and
 any bundle can run code as root, so a stolen key is as powerful as root. Rugix
-does not check certificate revocation; the limited validity of signer
-certificates, policies that require independent keys, and replacing a
-compromised root with an update limit the damage. Because devices check a
-certificate's validity at installation, not at signing, a shorter validity
-also means signing bundles again more often. Certificates without extended key usage are
-accepted, because the root decides what a certificate may sign, so devices
-should trust only a CA dedicated to update signing. An attacker who can set the
-device clock back can make an expired certificate valid again. Key custody and
-the device's time source belong to the product and cannot be tested here.
+checks revocation only against the configured CRLs. A revocation takes effect
+when the device receives the list, typically with a system update. Rugix
+ignores CRL expiry to allow offline updates and cannot detect replacement
+with an older signed list. Protect CRL files against rollback.
+
+Short signer certificate lifetimes and policies that require independent
+keys limit the damage until a revocation reaches a device. To distrust a
+root, remove it with a system update. A CRL revokes individual certificates,
+so a key with several certificates stays usable until each of them is
+revoked. Devices check certificate validity at installation time, so shorter
+lifetimes require signing bundles more often. Certificates without extended
+key usage are accepted because the root decides what a certificate may sign.
+Devices should trust only a CA dedicated to update signing. An attacker who
+can set the device clock back can make an expired certificate valid again.
+Key custody and the device's time source belong to the product and cannot
+be tested here.
 
 #### Integrity
 
@@ -377,7 +393,7 @@ product.
 | --- | --- | --- |
 | Bundle authentication | Required | Command line option as root, or `dangerously-insecure` for daemon clients |
 | Optional daemon operations | Disabled | Feature flag in `daemon.toml` |
-| Trusted roots and policies | None | Configure in `ctrl.toml` |
+| Trusted roots, CRLs, and policies | None | Configure in `ctrl.toml` |
 | Product and minimum versions | None | Configure in `ctrl.toml` |
 | Bundle encryption | Off | Encrypt when building, configure keys on devices |
 
@@ -489,7 +505,10 @@ explains each step.
   product line. Keep signing keys in an HSM or a protected CI environment,
   protect every key that satisfies a policy alike, limit the validity of signer
   certificates to how long their bundles stay in distribution, and plan root
-  rotation and recovery from a key compromise before devices ship.
+  rotation, revocation, and recovery from a key compromise before devices
+  ship. With revocation checking enabled, ship a CRL for each issuing CA
+  before using it, even if the CA has revoked no certificates yet. Distribute
+  an updated CRL after each revocation.
 - Declare the version and products of every bundle, configure the device's
   product and minimum versions, and raise the minimums in the update that
   fixes a vulnerability.
@@ -542,10 +561,10 @@ states which releases receive security fixes.
 ## What Is Not a Vulnerability
 
 Rugix does not aim to protect against root, isolate the code it runs, detect
-withheld updates ([T5](#t5)), hide the size or structure of bundles, check
-certificate revocation, provide boot integrity, or authenticate the users of
-app services. The following behaviors are therefore intended. If you are
-unsure, or if Rugix behaves differently than described here, please report
+withheld updates ([T5](#t5)), hide the size or structure of bundles, fetch
+certificate revocation information, provide boot integrity, or authenticate the
+users of app services. The following behaviors are therefore intended. If you
+are unsure, or if Rugix behaves differently than described here, please report
 privately anyway.
 
 - Anything that requires root, including changes to the configuration, the
@@ -556,9 +575,9 @@ privately anyway.
   meant for another kind of bundle ([T11](#t11)).
 - Installing an older or foreign authentic bundle that no configured product
   or minimum version forbids ([T4](#t4)).
-- Accepting a compromised certificate before it expires, or a certificate
-  without extended key usage that chains to a trusted root ([T9](#t9),
-  [T11](#t11)).
+- Accepting a compromised certificate before it expires unless a configured
+  CRL revokes it, or a certificate without extended key usage that chains to a
+  trusted root ([T9](#t9), [T11](#t11)).
 - Accepting a bundle that satisfies any one of several configured policies.
 - Effects of an incorrect device clock ([T14](#t14)).
 - The sizes, payload counts, and delta download ranges of encrypted bundles

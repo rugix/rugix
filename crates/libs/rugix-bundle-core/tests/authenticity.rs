@@ -126,6 +126,57 @@ fn key_algorithm_restrictions_apply_to_replacement_roots() {
     assert_eq!(bundle.authentication(), Authentication::ReplacementRoot);
 }
 
+/// When CRLs are configured, roots, policies and replacement roots all require
+/// coverage. A trusted hash still works when the configured CRL is malformed.
+#[test]
+fn crls_reject_signatures_of_revoked_signers() {
+    let authority = Authority::generate();
+    let other = Authority::generate();
+    let header = plain_header_raw();
+    let signatures = signatures_segment(vec![authority.sign(&header)]);
+    let with_crl = |settings: &str, crl: &[u8]| {
+        trust(
+            &format!("crls = [\"/root.crl\"]\n{settings}"),
+            &[("/root.crt", &authority.root_pem), ("/root.crl", crl)],
+            Vec::new(),
+        )
+    };
+    let roots = "roots = [\"/root.crt\"]\n";
+    let policies = "[[policies]]\nsigners = [{ roots = [\"/root.crt\"] }]\n";
+    let no_roots = "roots = []\n";
+    let authenticates = |trust: &TrustConfig, overrides: &Overrides| {
+        parse(&header, Some(&signatures), None)
+            .authenticate(trust, overrides, &[])
+            .is_ok()
+    };
+
+    for (crl, accepted) in [
+        (authority.crl(false), true),
+        (authority.crl(true), false),
+        (other.crl(false), false),
+        (b"invalid".to_vec(), false),
+    ] {
+        for settings in [roots, policies] {
+            assert_eq!(
+                authenticates(&with_crl(settings, &crl), &Overrides::none()),
+                accepted,
+                "{settings}"
+            );
+        }
+        assert_eq!(
+            authenticates(
+                &with_crl(no_roots, &crl),
+                &replacing_roots(&authority.root_pem)
+            ),
+            accepted
+        );
+    }
+    assert!(authenticates(
+        &with_crl(roots, b"invalid"),
+        &trusting(HashAlgorithm::Sha256.hash(&header))
+    ));
+}
+
 /// Verifies that a replacement root cannot override explicit signature policies, even
 /// together with a trusted hash or a skipped check.
 #[test]

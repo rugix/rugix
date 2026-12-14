@@ -85,14 +85,24 @@ mod tests {
 
     /// Unknown signature settings, which may restrict policies in later versions, and
     /// invalid signature settings make the configuration fail to load, while other
-    /// unknown settings are ignored. An empty legacy `roots` list stays valid.
+    /// unknown settings are ignored. An empty legacy `roots` list stays valid, and CRLs
+    /// combine with policies.
     #[test]
     fn signature_settings_are_validated_on_load() {
         let policy = "[[signatures.policies]]\nsigners = [{ roots = [\"/root.crt\"] }]\n";
         let error = |config: &str| format!("{:?}", parse_ctrl_config(config).unwrap_err());
-        assert!(parse_ctrl_config(&format!("{policy}[future]\nsetting = 1\n")).is_ok());
+        assert!(
+            parse_ctrl_config(&format!(
+                "[signatures]\ncrls = [\"/root.crl\"]\n{policy}[future]\nsetting = 1\n"
+            ))
+            .is_ok()
+        );
         assert!(parse_ctrl_config("[signatures]\nroots = []\n").is_ok());
         for (config, reason) in [
+            (
+                "[signatures]\ncrls = []\n".to_owned(),
+                "Configure at least one CRL or omit crls.",
+            ),
             (
                 format!("{policy}allow = {{ apps = [\"app\"] }}\n"),
                 "unsupported signature settings: signatures.policies[0].allow",

@@ -1,9 +1,9 @@
 //! Loading the device's trust anchors from `/etc/rugix/ctrl.toml`.
 //!
 //! This is the only place that creates a [`TrustConfig`]. It reads the signature
-//! settings, the root certificates they name, and the configured decryption keys of the
-//! root-owned device configuration. Changes here change what a device trusts, so this
-//! module is part of Rugix's audited critical path.
+//! settings, the root certificates and certificate revocation lists they name, and the
+//! configured decryption keys of the root-owned device configuration. Changes here change
+//! what a device trusts, so this module is part of Rugix's audited critical path.
 
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -62,9 +62,9 @@ impl DeviceConfiguration {
 
     /// Load the trust anchors that the configuration declares.
     ///
-    /// The root certificates and keys are read for each call, so that a running daemon
-    /// picks up replaced files, as it did before, and keeps keys in memory only while
-    /// an operation uses them.
+    /// The root certificates, CRLs, and keys are read for each call, so that a running
+    /// daemon picks up replaced files, as it did before, and keeps keys in memory
+    /// only while an operation uses them.
     pub(crate) fn trust(&self) -> CtrlResult<TrustConfig> {
         trust_from_config(&self.config)
     }
