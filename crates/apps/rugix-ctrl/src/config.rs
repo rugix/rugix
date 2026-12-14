@@ -93,13 +93,16 @@ mod tests {
         let error = |config: &str| format!("{:?}", parse_ctrl_config(config).unwrap_err());
         assert!(
             parse_ctrl_config(&format!(
-                "{policy}[[signatures.revocation]]\ncrl = \"/root.crl\"\n\
-                 issuer = \"/root.crt\"\n[future]\nsetting = 1\n"
+                "[signatures]\ncrls = [\"/root.crl\"]\n{policy}[future]\nsetting = 1\n"
             ))
             .is_ok()
         );
         assert!(parse_ctrl_config("[signatures]\nroots = []\n").is_ok());
         for (config, reason) in [
+            (
+                "[signatures]\ncrls = []\n".to_owned(),
+                "Configure at least one CRL or omit crls.",
+            ),
             (
                 format!("{policy}allow = {{ apps = [\"app\"] }}\n"),
                 "unsupported signature settings: signatures.policies[0].allow",

@@ -96,7 +96,8 @@ impl CmsVerifier {
         self
     }
 
-    /// Reject chains with a certificate that one of `lists` revokes.
+    /// With nonempty `lists`, require a CRL from every issuer and reject revoked
+    /// certificates.
     ///
     /// See [`RevocationList`] for which lists apply to a certificate.
     pub fn with_revocation_lists(mut self, lists: &[RevocationList]) -> Self {
@@ -110,7 +111,7 @@ impl CmsVerifier {
     ///
     /// 1. Parses the CMS structure
     /// 2. Verifies the signature with the signer certificate
-    /// 3. Builds a certificate chain to the root without revoked certificates
+    /// 3. Builds a chain to the root that satisfies the configured revocation checks
     /// 4. Returns the encapsulated content if verification succeeds
     ///
     /// The certificates must be valid at `time`, which the caller provides, so that this
@@ -445,8 +446,8 @@ fn signer_certificates<'a>(
     Ok(matching)
 }
 
-/// Build a certificate chain from signer to the root of `verifier` that the verifier's
-/// revocation lists do not revoke.
+/// Build a chain to the root of `verifier`. With CRLs configured, require coverage
+/// from every issuer and reject any chain containing a revoked certificate.
 ///
 /// With allowed key algorithms, every certificate signature in the chain must be made
 /// with a key of one of these algorithms.
@@ -485,8 +486,9 @@ fn validate_certificate_chain(
     };
 
     let trust_anchors = [trust_anchor];
-    let reject_revoked =
-        |path: &VerifiedPath<'_>| check_revocation(&verifier.revocation_lists, path);
+    let check_path_revocation = |path: &VerifiedPath<'_>| {
+        check_revocation(&verifier.revocation_lists, path, &verifier.root_cert)
+    };
     let verified_path = end_entity
         .verify_for_usage(
             &verification_algorithms,
@@ -495,7 +497,11 @@ fn validate_certificate_chain(
             time,
             usage,
             None,
-            Some(&reject_revoked),
+            if verifier.revocation_lists.is_empty() {
+                None
+            } else {
+                Some(&check_path_revocation)
+            },
         )
         .map_err(|e| PkiError::ChainValidation(format!("chain validation failed: {e:?}")))?;
 

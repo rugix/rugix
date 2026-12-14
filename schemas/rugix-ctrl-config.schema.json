@@ -26,23 +26,6 @@
   "required": [],
   "unevaluatedProperties": false,
   "$defs": {
-    "rugix_bundle_core.signatures.RevocationListConfig": {
-      "type": "object",
-      "description": "Certificate revocation list (CRL) and the certificate of the CA that issued it.",
-      "properties": {
-        "crl": {
-          "type": "string"
-        },
-        "issuer": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "crl",
-        "issuer"
-      ],
-      "unevaluatedProperties": false
-    },
     "rugix_bundle_core.signatures.SignatureKeyAlgorithm": {
       "enum": [
         "ecdsa-p256",
@@ -74,7 +57,7 @@
     },
     "rugix_bundle_core.signatures.SignaturesConfig": {
       "type": "object",
-      "description": "Signatures that Rugix Ctrl requires of bundles.\n\nConfigure either `roots` and `algorithms`, which require one signature, or\n`policies`. `revocation` applies to both.",
+      "description": "Signatures that Rugix Ctrl requires of bundles.\n\nConfigure either `roots` and `algorithms`, which require one signature, or\n`policies`. `crls` applies to both.",
       "properties": {
         "roots": {
           "type": "array",
@@ -94,10 +77,10 @@
             "$ref": "#/$defs/rugix_bundle_core.signatures.SignaturePolicy"
           }
         },
-        "revocation": {
+        "crls": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/rugix_bundle_core.signatures.RevocationListConfig"
+            "type": "string"
           }
         }
       },

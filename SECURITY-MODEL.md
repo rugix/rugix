@@ -178,16 +178,17 @@ the header is authentic before it decrypts or installs anything:
 - **By signatures,** in normal operation. A signature counts only if its signer
   certificate chains to a root that the device trusts, is valid according to
   the device clock, is not a CA certificate, and permits digital signatures and
-  code signing where it declares key usages. The device's configuration can
-  also list certificate revocation lists (CRLs), each with the certificate of
-  the CA that issued it. A signature then counts only through a chain in which
-  no certificate, other than the root, is revoked by a CRL of the key that
-  issued it. No signature counts if a configured CRL cannot be loaded or is not
-  signed with the key of its issuer certificate, so that a damaged CRL cannot
-  silently turn off revocation. The device's
-  configuration lists one or more policies, and a bundle is accepted if its
-  signatures satisfy one of them. A policy can restrict the key algorithms, for
-  example to ML-DSA, and can require several signatures from independent keys.
+  code signing where it declares key usages. If `signatures.crls` is set,
+  every signer and intermediate certificate in that chain needs a complete
+  certificate revocation list (CRL) signed by the key that issued it. The
+  issuer must permit certificate and CRL signing if it declares key usages.
+  A chain fails if any issuer lacks coverage or any authenticated list for
+  that issuer revokes the certificate. Another fully covered chain can still
+  qualify. An unreadable or malformed CRL disables all signature-based
+  acceptance. The device's configuration lists one or more policies, and a
+  bundle is accepted if its signatures satisfy one of them. A policy can
+  restrict the key algorithms, for example to ML-DSA, and can require several
+  signatures from independent keys.
   Because the roots, CRLs, and policies are part of the device's configuration,
   an update can replace them, for example to revoke a compromised signer
   certificate, to retire a compromised root, or to move to post-quantum
@@ -229,19 +230,22 @@ overrides of root or of a permitted daemon request. A Clippy lint in
 
 **Limits.** A signing key that satisfies a policy authorizes any bundle, and
 any bundle can run code as root, so a stolen key is as powerful as root. Rugix
-checks revocation only against the CRLs in the device's configuration, without
-fetching any: a revocation takes effect on a device once an update that ships
-the CRL is installed there. Until then, and for roots, which no CRL revokes,
-the limited validity of signer certificates, policies that require independent
-keys, and replacing a compromised root with an update limit the damage. A CRL
-revokes a certificate, not its key, so a key with several certificates stays
-usable until each of them is revoked. Because devices check a
-certificate's validity at installation, not at signing, a shorter validity
-also means signing bundles again more often. Certificates without extended key usage are
-accepted, because the root decides what a certificate may sign, so devices
-should trust only a CA dedicated to update signing. An attacker who can set the
-device clock back can make an expired certificate valid again. Key custody and
-the device's time source belong to the product and cannot be tested here.
+checks revocation only against the configured CRLs. A revocation takes effect
+when the device receives the list, typically with a system update. Rugix
+ignores CRL expiry to allow offline updates and cannot detect replacement
+with an older signed list. Protect CRL files against rollback.
+
+Short signer certificate lifetimes and policies that require independent
+keys limit the damage until a revocation reaches a device. To distrust a
+root, remove it with a system update. A CRL revokes individual certificates,
+so a key with several certificates stays usable until each of them is
+revoked. Devices check certificate validity at installation time, so shorter
+lifetimes require signing bundles more often. Certificates without extended
+key usage are accepted because the root decides what a certificate may sign.
+Devices should trust only a CA dedicated to update signing. An attacker who
+can set the device clock back can make an expired certificate valid again.
+Key custody and the device's time source belong to the product and cannot
+be tested here.
 
 #### Integrity
 
@@ -502,7 +506,9 @@ explains each step.
   protect every key that satisfies a policy alike, limit the validity of signer
   certificates to how long their bundles stay in distribution, and plan root
   rotation, revocation, and recovery from a key compromise before devices
-  ship. Ship a CRL in the update that follows a revocation.
+  ship. With revocation checking enabled, ship a CRL for each issuing CA
+  before using it, even if the CA has revoked no certificates yet. Distribute
+  an updated CRL after each revocation.
 - Declare the version and products of every bundle, configure the device's
   product and minimum versions, and raise the minimums in the update that
   fixes a vulnerability.

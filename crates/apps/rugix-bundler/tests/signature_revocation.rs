@@ -3,12 +3,8 @@
 use std::process::Command;
 use std::process::Output;
 
-/// A signature whose signer a CRL of an intermediate CA created by `openssl ca` revokes
-/// does not verify, with the CRL in PEM or DER encoding given with `--crl` or in a Rugix
-/// Ctrl configuration file, while a CRL without the signer does not prevent
-/// verification. The intermediate's CRL is accepted only with the intermediate's
-/// certificate as its issuer, and a configured CRL that cannot be read rejects every
-/// signature.
+/// Both CLI and configuration require coverage of the intermediate and signer.
+/// A revoked signer is refused even when an empty CRL is supplied first.
 #[test]
 fn verify_rejects_revoked_signers() {
     let dir = tempfile::tempdir().unwrap();
@@ -26,7 +22,9 @@ fn verify_rejects_revoked_signers() {
         path("ca.cnf"),
         "[ca]\ndefault_ca = intermediate\n[intermediate]\ndatabase = index.txt\n\
          crlnumber = crlnumber\ncertificate = intermediate.crt\n\
-         private_key = intermediate.key\ndefault_md = sha256\ndefault_crl_days = 30\n",
+         private_key = intermediate.key\ndefault_md = sha256\ndefault_crl_days = 30\n\
+         [scoped]\nissuingDistributionPoint = critical,@idp\n[idp]\n\
+         onlyCA = TRUE\nfullname = URI:http://example.com/ca.crl\n",
     )
     .unwrap();
     std::fs::write(path("index.txt"), "").unwrap();
@@ -47,10 +45,6 @@ fn verify_rejects_revoked_signers() {
         );
     };
     let bundler = env!("CARGO_BIN_EXE_rugix-bundler");
-    let fails = |args: &str| {
-        let output = run(bundler, args);
-        assert!(!output.status.success(), "{args} succeeded");
-    };
     for command in [
         "genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out root.key",
         "genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out intermediate.key",
@@ -63,7 +57,9 @@ fn verify_rejects_revoked_signers() {
         "req -x509 -key signer.key -CA intermediate.crt -CAkey intermediate.key \
          -out signer.crt -subj /CN=Signer -addext basicConstraints=critical,CA:FALSE \
          -addext keyUsage=digitalSignature",
+        "ca -config ca.cnf -cert root.crt -keyfile root.key -gencrl -out root.crl",
         "ca -config ca.cnf -gencrl -out empty.crl",
+        "ca -config ca.cnf -gencrl -crlexts scoped -out ca-only.crl",
         "ca -config ca.cnf -revoke signer.crt -crl_reason keyCompromise",
         "ca -config ca.cnf -gencrl -out revoked.crl",
         "crl -in revoked.crl -outform DER -out revoked.der",
@@ -77,34 +73,34 @@ fn verify_rejects_revoked_signers() {
          signer.key signed.rugixb",
     );
 
-    succeeds(
-        bundler,
-        "signatures verify --crl empty.crl intermediate.crt signed.rugixb root.crt",
-    );
-    fails("signatures verify --crl empty.crl root.crt signed.rugixb root.crt");
-    fails("signatures verify --crl revoked.crl intermediate.crt signed.rugixb root.crt");
-    fails(
-        "signatures verify --crl empty.crl intermediate.crt --crl revoked.der intermediate.crt \
-         signed.rugixb root.crt",
-    );
-    for (crl, issuer, accepted) in [
-        ("empty.crl", "intermediate.crt", true),
-        ("empty.crl", "root.crt", false),
-        ("revoked.crl", "intermediate.crt", false),
-        ("missing.crl", "intermediate.crt", false),
+    for (crls, accepted) in [
+        (vec!["root.crl", "empty.crl"], true),
+        (vec!["empty.crl"], false),
+        (vec!["root.crl"], false),
+        (vec!["root.crl", "revoked.crl"], false),
+        (vec!["root.crl", "ca-only.crl"], false),
+        (vec!["root.crl", "empty.crl", "missing.crl"], false),
+        (vec!["root.crl", "empty.crl", "revoked.der"], false),
     ] {
+        let options = crls
+            .iter()
+            .map(|file| format!("--crl {file}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let output = run(
+            bundler,
+            &format!("signatures verify {options} signed.rugixb root.crt"),
+        );
+        assert_eq!(output.status.success(), accepted, "{options}");
         std::fs::write(
             path("ctrl.toml"),
-            format!(
-                "[signatures]\nroots = [\"root.crt\"]\n\
-                 [[signatures.revocation]]\ncrl = \"{crl}\"\nissuer = \"{issuer}\"\n"
-            ),
+            format!("[signatures]\nroots = [\"root.crt\"]\ncrls = {crls:?}\n"),
         )
         .unwrap();
         let output = run(
             bundler,
             "signatures verify --config ctrl.toml signed.rugixb",
         );
-        assert_eq!(output.status.success(), accepted, "{crl} {issuer}");
+        assert_eq!(output.status.success(), accepted, "{crls:?}");
     }
 }

@@ -93,9 +93,8 @@ impl Authority {
         .to_vec()
     }
 
-    /// CRL of [`Authority::crl`], authenticated with this authority's certificate.
     fn list(&self, revoked: &[u64], next_update_year: i32) -> RevocationList {
-        RevocationList::new(&self.crl(revoked, next_update_year), &self.pem()).unwrap()
+        RevocationList::new(&self.crl(revoked, next_update_year)).unwrap()
     }
 
     /// PEM-encoded certificate.
@@ -144,19 +143,35 @@ fn ca_params(name: &str, serial: u64) -> CertificateParams {
     params
 }
 
-/// Verifies that the CRL of each CA in a chain revokes the certificates that the CA
-/// issued, that CRLs listing other certificates or of CAs outside the chain do not
-/// affect it, and that an expired CRL still revokes.
+/// Each issuer needs a CRL. An expired CRL provides coverage and still revokes
+/// certificates issued by that CA, even when other issuers reuse serial numbers.
 #[test]
 fn crls_revoke_signers_and_intermediates() {
     let root = Authority::root("Root");
     let upper = root.intermediate("Upper", 2);
     let lower = upper.intermediate("Lower", 3);
     let signer = lower.signer(4, &[&lower, &upper]);
-    let unrelated = Authority::root("Unrelated");
+    let root_crl = root.list(&[], 2100);
+    let upper_crl = upper.list(&[], 2100);
+    let lower_crl = lower.list(&[], 2001);
     for (index, (lists, accepted)) in [
         (vec![], true),
-        (vec![root.list(&[], 2100), upper.list(&[], 2100)], true),
+        (
+            vec![root_crl.clone(), upper_crl.clone(), lower_crl.clone()],
+            true,
+        ),
+        (vec![upper_crl.clone(), lower_crl.clone()], false),
+        (vec![root_crl.clone(), lower_crl.clone()], false),
+        (vec![root_crl.clone(), upper_crl.clone()], false),
+        (
+            vec![root.list(&[2], 2100), upper_crl.clone(), lower_crl.clone()],
+            false,
+        ),
+        (
+            vec![root_crl.clone(), upper.list(&[3], 2100), lower_crl],
+            false,
+        ),
+        (vec![root_crl, upper_crl, lower.list(&[4], 2001)], false),
         (
             vec![
                 root.list(&[3, 4], 2100),
@@ -165,12 +180,6 @@ fn crls_revoke_signers_and_intermediates() {
             ],
             true,
         ),
-        (vec![unrelated.list(&[2, 3, 4], 2100)], true),
-        (vec![root.list(&[2], 2100)], false),
-        (vec![upper.list(&[3], 2100)], false),
-        (vec![lower.list(&[4], 2100)], false),
-        (vec![lower.list(&[], 2001)], true),
-        (vec![lower.list(&[4], 2001)], false),
     ]
     .into_iter()
     .enumerate()
@@ -190,7 +199,8 @@ fn crls_apply_to_the_certificates_of_their_issuer_key() {
     let old_signer = old.signer(7, &[]);
     assert!(!old_signer.verifies(&old, &[old.list(&[], 2100), old_list.clone()]));
     let new_signer = new.signer(7, &[]);
-    assert!(new_signer.verifies(&new, std::slice::from_ref(&old_list)));
+    assert!(!new_signer.verifies(&new, std::slice::from_ref(&old_list)));
+    assert!(new_signer.verifies(&new, &[old_list.clone(), new.list(&[], 2100)]));
     assert!(!new_signer.verifies(&new, &[old_list, new.list(&[7], 2100)]));
 }
 
@@ -201,50 +211,45 @@ fn crls_revoke_certificates_not_keys() {
     let root = Authority::root("Root");
     let revoked = root.intermediate("Intermediate", 2);
     let reissued = root.reissue(&revoked, "Intermediate", 3);
-    let list = root.list(&[2], 2100);
-    let verifies = |intermediates: &[&Authority]| {
-        revoked
-            .signer(4, intermediates)
-            .verifies(&root, std::slice::from_ref(&list))
-    };
+    let lists = [root.list(&[2], 2100), revoked.list(&[], 2100)];
+    let verifies =
+        |intermediates: &[&Authority]| revoked.signer(4, intermediates).verifies(&root, &lists);
     assert!(!verifies(&[&revoked]));
     assert!(verifies(&[&reissued]));
     assert!(verifies(&[&revoked, &reissued]));
 }
 
-/// Verifies that CRLs are read in PEM and DER encoding and only if they name the subject
-/// of the given issuer certificate and are signed with its key, so that a damaged CRL or
-/// one of another CA, also with the same name, is rejected.
+/// Both encodings cover the signer. A damaged signature parses but cannot provide
+/// coverage, even when the CRL is empty.
 #[test]
-fn crls_load_only_with_the_certificate_of_their_issuer() {
+fn crls_are_authenticated_against_the_chain() {
     let root = Authority::root("Root");
-    let namesake = Authority::root("Root").pem();
-    let other = Authority::root("Other").pem();
-    let der = root.crl(&[2], 2100);
+    let signer = root.signer(2, &[]);
+    let mut der = root.crl(&[], 2100);
     let pem = pem_rfc7468::encode_string("X509 CRL", LineEnding::LF, &der).unwrap();
-    let mut damaged = der.clone();
-    *damaged.last_mut().unwrap() ^= 1;
-    let root_cert = root.pem();
-    for (index, (crl, issuer, loads)) in [
-        (pem.as_bytes(), &*root_cert, true),
-        (&der, &root_cert, true),
-        (&der, &namesake, false),
-        (&der, &other, false),
-        (&der, b"not a certificate".as_slice(), false),
-        (&damaged, &root_cert, false),
-        (&root_cert, &root_cert, false),
-        (root.cert.der().as_ref(), &root_cert, false),
-        (b"not a CRL".as_slice(), &root_cert, false),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        assert_eq!(
-            RevocationList::new(crl, issuer).is_ok(),
-            loads,
-            "case {index}"
-        );
+    for bytes in [&*der, pem.as_bytes()] {
+        assert!(signer.verifies(&root, &[RevocationList::new(bytes).unwrap()]));
     }
+    *der.last_mut().unwrap() ^= 1;
+    assert!(!signer.verifies(&root, &[RevocationList::new(&der).unwrap()]));
+    assert!(RevocationList::new(&root.pem()).is_err());
+    assert!(RevocationList::new(root.cert.der().as_ref()).is_err());
+}
+
+/// A CA with key usage restricted to issuing certificates cannot authenticate a CRL.
+#[test]
+fn issuer_must_permit_crl_signing() {
+    let root = Authority::root("Root");
+    let list = root.list(&[], 2100);
+    let mut params = ca_params("Root", 1);
+    params.key_usages = vec![rcgen::KeyUsagePurpose::KeyCertSign];
+    let restricted = Authority {
+        cert: params.self_signed(&root.key).unwrap(),
+        key: root.key,
+    };
+    let signer = restricted.signer(2, &[]);
+    assert!(signer.verifies(&restricted, &[]));
+    assert!(!signer.verifies(&restricted, &[list]));
 }
 
 /// Verifies that CRLs that `openssl ca` creates with keys of each supported kind revoke
@@ -291,7 +296,7 @@ fn openssl_crls_apply_with_every_key_algorithm() {
             .unwrap();
         let root = read("root.crt");
         for (crl, accepted) in [("empty.crl", true), ("revoked.crl", false)] {
-            let list = RevocationList::new(&read(crl), &root).unwrap();
+            let list = RevocationList::new(&read(crl)).unwrap();
             assert_eq!(
                 verifies(&signature, &root, &[list]),
                 accepted,
@@ -334,8 +339,10 @@ fn crls_apply_with_every_encoding_of_the_issuer_key() {
         "req -x509 -key signer.key -CA uncompressed.crt -CAkey intermediate.key \
          -out signer.crt -subj /CN=Signer -addext basicConstraints=critical,CA:FALSE"
             .to_owned(),
+        "ca -config ca.cnf -gencrl -out empty.crl".to_owned(),
         "ca -config ca.cnf -revoke signer.crt".to_owned(),
         "ca -config ca.cnf -gencrl -out revoked.crl".to_owned(),
+        "ca -config ca.cnf -cert root.crt -keyfile root.key -gencrl -out root.crl".to_owned(),
     ] {
         openssl(dir.path(), &command);
     }
@@ -351,7 +358,7 @@ fn crls_apply_with_every_encoding_of_the_issuer_key() {
     assert_eq!(point_format("uncompressed.crt"), 0x04);
     assert!(matches!(point_format("compressed.crt"), 0x02 | 0x03));
     let root = read("root.crt");
-    let crl = read("revoked.crl");
+    let root_list = RevocationList::new(&read("root.crl")).unwrap();
     for embedded in ["uncompressed.crt", "compressed.crt"] {
         let signature = CmsSignerBuilder::new(&read("signer.crt"), &read("signer.key"))
             .unwrap()
@@ -362,9 +369,13 @@ fn crls_apply_with_every_encoding_of_the_issuer_key() {
             .sign(b"metadata")
             .unwrap();
         assert!(verifies(&signature, &root, &[]), "{embedded}");
-        for issuer in ["uncompressed.crt", "compressed.crt"] {
-            let list = RevocationList::new(&crl, &read(issuer)).unwrap();
-            assert!(!verifies(&signature, &root, &[list]), "{embedded} {issuer}");
+        for (file, accepted) in [("empty.crl", true), ("revoked.crl", false)] {
+            let list = RevocationList::new(&read(file)).unwrap();
+            assert_eq!(
+                verifies(&signature, &root, &[root_list.clone(), list]),
+                accepted,
+                "{embedded} {file}"
+            );
         }
     }
 }

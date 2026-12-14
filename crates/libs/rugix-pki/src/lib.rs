@@ -100,7 +100,7 @@ pub enum PkiError {
     #[error("failed to parse certificate: {0}")]
     CertificateParse(String),
 
-    /// A certificate revocation list is invalid or not signed by a given CA.
+    /// A certificate revocation list could not be parsed or uses unsupported features.
     #[error("invalid certificate revocation list: {0}")]
     InvalidRevocationList(String),
 

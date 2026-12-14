@@ -7,11 +7,8 @@
 //! algorithms it accepts.
 //!
 //! [`DeviceSignatures::from_settings`] turns the signature settings of a device
-//! configuration and the root certificates, certificate revocation lists (CRLs), and
-//! CRL issuer certificates they name into policies. It performs no I/O: the caller reads
-//! the files listed by [`DeviceSignatures::file_paths`]. Each CRL is authenticated with
-//! its configured issuer certificate, and the chains to every root are checked against
-//! all CRLs.
+//! configuration and the root certificates and CRLs it names into policies. It performs
+//! no I/O. The caller reads the files listed by [`DeviceSignatures::file_paths`].
 //!
 //! Signatures larger than [`MAX_CMS_SIGNATURE_SIZE`] are ignored with a warning, so that
 //! the limit can be raised later without making bundles that carry larger signatures
@@ -86,15 +83,11 @@ pub struct DeviceSignatures {
 }
 
 impl DeviceSignatures {
-    /// Policies of signature settings, with the root certificates, CRLs, and CRL issuer
-    /// certificates in `files` by the paths that the settings name.
+    /// Load the configured roots and CRLs from `files`, indexed by path.
     ///
-    /// Roots that are missing from `files` or cannot be parsed are skipped with a
-    /// warning, so a signer without usable roots matches no signature. If a CRL or its
-    /// issuer certificate is missing or cannot be parsed, or the issuer certificate did
-    /// not issue the CRL, every root is skipped, so that no signature counts without the
-    /// check that the CRL would make. Without settings, there are no policies and no
-    /// bundle is accepted by its signatures.
+    /// Missing or invalid roots are skipped. A missing or malformed CRL disables all
+    /// roots, including replacements. The verifier checks CRL signatures and coverage
+    /// against each candidate chain.
     pub fn from_settings(
         settings: Option<&SignaturesConfig>,
         files: &BTreeMap<String, Vec<u8>>,
@@ -172,15 +165,11 @@ impl DeviceSignatures {
         }
     }
 
-    /// Paths of the root certificates, CRLs, and CRL issuer certificates that the
-    /// settings name.
+    /// Paths of all root certificates and CRLs named by the settings.
     pub fn file_paths(settings: &SignaturesConfig) -> Vec<&str> {
-        let revocation_paths = settings
-            .revocation
-            .iter()
-            .flatten()
-            .flat_map(|list| [&*list.crl, &*list.issuer]);
-        root_paths(settings).chain(revocation_paths).collect()
+        root_paths(settings)
+            .chain(settings.crls.iter().flatten().map(|path| &**path))
+            .collect()
     }
 
     /// The declared policies.
@@ -253,31 +242,26 @@ fn root_paths(settings: &SignaturesConfig) -> impl Iterator<Item = &str> {
         .map(|path| &**path)
 }
 
-/// Parse the CRLs of `settings` from `files` and authenticate them with their issuer
-/// certificates, or `None` with a warning if a CRL cannot be loaded.
+/// A missing or malformed list must never disable revocation checking.
 fn load_revocation_lists(
     settings: &SignaturesConfig,
     files: &BTreeMap<String, Vec<u8>>,
 ) -> Option<Vec<RevocationList>> {
     settings
-        .revocation
+        .crls
         .iter()
         .flatten()
-        .map(|config| {
-            let (crl, issuer): (&str, &str) = (&config.crl, &config.issuer);
-            let list: BundleResult<RevocationList> = match (files.get(crl), files.get(issuer)) {
-                (Some(crl), Some(issuer)) => {
-                    RevocationList::new(crl, issuer).whatever("unable to load CRL")
-                }
-                (None, _) => Err(reportify::whatever!("CRL is not available")),
-                (_, None) => Err(reportify::whatever!(
-                    "CRL issuer certificate is not available"
-                )),
-            };
-            list.inspect_err(|error| {
-                warn!(%crl, %issuer, ?error, "unable to load CRL, no signature counts");
-            })
-            .ok()
+        .map(|path| {
+            let path: &str = path;
+            let bytes = files.get(path).or_else(|| {
+                warn!(%path, "CRL is not available, no signature counts");
+                None
+            })?;
+            RevocationList::new(bytes)
+                .inspect_err(|error| {
+                    warn!(%path, ?error, "unable to load CRL, no signature counts");
+                })
+                .ok()
         })
         .collect()
 }

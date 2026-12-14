@@ -1,54 +1,41 @@
-//! Certificate revocation lists (CRLs) that verifiers check certificate chains against.
+//! Direct certificate revocation lists (CRLs) for CMS signature verification.
 //!
-//! A [`RevocationList`] is an X.509 CRL as defined in
-//! [RFC 5280](https://www.rfc-editor.org/rfc/rfc5280#section-5), authenticated when it is
-//! created: its signature must verify with the key of the CA certificate that the caller
-//! names as its issuer. A damaged list or a list signed with the wrong key therefore
-//! fails to load instead of silently revoking nothing.
+//! When configured, every signer and intermediate certificate needs a CRL signed by
+//! the key that issued it. We check all matching lists because webpki's built-in check
+//! picks the first authoritative list by name and scope. Several CAs can share a name
+//! during rotation, and a device can carry several lists from one CA.
 //!
-//! A [`CmsVerifier`] with revocation lists rejects a certificate chain if one of its
-//! certificates, other than the root, is listed by a list of its issuer. A list is the
-//! issuer's if it names the issuer and its signature verifies with the issuer's key in
-//! the chain, so that the lists of CAs with the same name do not apply to each other's
-//! certificates. If the embedded certificates form several chains to the root, a chain
-//! without revoked certificates suffices. Certificates whose issuer has no list are
-//! accepted.
-//!
-//! A list applies regardless of its next update time. An outdated list still revokes the
-//! certificates it lists, and a device that stays offline must not stop accepting updates
-//! once its lists are outdated. Serial numbers are unique per issuer, so a listed serial
-//! number revokes the certificate regardless of the scope that the list declares for
-//! itself.
-//!
-//! [`CmsVerifier`]: crate::CmsVerifier
+//! We ignore nextUpdate so that offline devices can still install updates. A listed
+//! certificate stays revoked as long as any authenticated list includes it.
 
-use std::iter;
 use std::sync::Arc;
 
 use der::Decode;
 use der::Encode;
 use der::Reader;
 use der::SliceReader;
-use der::Tag;
 use der::asn1::AnyRef;
 use der::asn1::BitStringRef;
-use rustls_pki_types::CertificateDer;
 use rustls_pki_types::SignatureVerificationAlgorithm;
 use rustls_pki_types::SubjectPublicKeyInfoDer;
-use rustls_pki_types::TrustAnchor;
 use webpki::Cert;
 use webpki::CertRevocationList;
 use webpki::OwnedCertRevocationList;
 use webpki::RawPublicKeyEntity;
 use webpki::VerifiedPath;
-use webpki::anchor_from_trusted_cert;
+use x509_cert::Certificate;
+use x509_cert::ext::pkix::KeyUsage;
 
 use crate::PkiError;
 use crate::PkiResult;
 use crate::pem;
 
-/// Authenticated certificate revocation list that a verifier checks certificate chains
-/// against.
+/// A parsed CRL. The verifier authenticates it against the issuer in each candidate
+/// chain before using it.
+///
+/// A list covers a certificate only if it names the issuer and verifies with the
+/// key that issued the certificate. If present, the issuer's key usage must allow
+/// certificate and CRL signing. All matching lists apply regardless of `nextUpdate`.
 #[derive(Clone)]
 pub struct RevocationList {
     inner: Arc<ParsedList>,
@@ -65,14 +52,9 @@ struct ParsedList {
 }
 
 impl RevocationList {
-    /// Parse a version 2 CRL in PEM encoding with the label `X509 CRL` or in DER
-    /// encoding, and authenticate it with `issuer`, the PEM-encoded certificate of the CA
-    /// that issued it.
-    ///
-    /// Fails unless the CRL names the subject of `issuer` as its issuer and is signed
-    /// with the key of `issuer`. Delta CRLs, indirect CRLs, CRLs partitioned by
-    /// revocation reason, and unsupported signature algorithms are rejected.
-    pub fn new(crl: &[u8], issuer: &[u8]) -> PkiResult<Self> {
+    /// Parse a complete version 2 CRL in PEM (label `X509 CRL`) or DER encoding.
+    /// Scoped, indirect and delta CRLs cannot establish coverage for an entire issuer.
+    pub fn new(crl: &[u8]) -> PkiResult<Self> {
         let invalid = PkiError::InvalidRevocationList;
         let der = match pem::parse(crl, "X509 CRL") {
             Ok(der) => der,
@@ -84,6 +66,11 @@ impl RevocationList {
             OwnedCertRevocationList::from_der(&der)
                 .map_err(|error| invalid(format!("{error:?}")))?,
         );
+        if crl.issuing_distribution_point().is_some() {
+            return Err(invalid(
+                "expected a complete CRL without an issuing distribution point".into(),
+            ));
+        }
         let (tbs_cert_list, signature_algorithm, signature) =
             decode_signed_parts(&der).map_err(|error| invalid(error.to_string()))?;
         let verification_algorithms = webpki::ALL_VERIFICATION_ALGS
@@ -100,40 +87,9 @@ impl RevocationList {
             signature,
             verification_algorithms,
         };
-        let certificate_error =
-            |error: webpki::Error| PkiError::CertificateParse(format!("{error:?}"));
-        let issuer = CertificateDer::from(pem::parse(issuer, "CERTIFICATE")?);
-        let anchor = anchor_from_trusted_cert(&issuer).map_err(certificate_error)?;
-        if anchor.subject.as_ref() != list.crl.issuer() {
-            return Err(invalid(
-                "the CRL's issuer is not the subject of the issuer certificate".into(),
-            ));
-        }
-        let issuer_spki = anchor_spki(&anchor).map_err(certificate_error)?;
-        let issuer_key = RawPublicKeyEntity::try_from(&issuer_spki).map_err(certificate_error)?;
-        if !list.is_signed_by(&issuer_key) {
-            return Err(invalid(
-                "the CRL is not signed with the key of the issuer certificate".into(),
-            ));
-        }
         Ok(Self {
             inner: Arc::new(list),
         })
-    }
-
-    /// Whether the list is a list of the issuer of `cert`, whose key is `issuer_key`, and
-    /// lists `cert`.
-    ///
-    /// The signature is checked last, as it is the most expensive check.
-    fn revokes(&self, cert: &Cert<'_>, issuer_key: &RawPublicKeyEntity<'_>) -> bool {
-        let list = &*self.inner;
-        list.crl.issuer() == cert.issuer()
-            && list
-                .crl
-                .find_serial(cert.serial())
-                .expect("owned lists parse their entries when they are created")
-                .is_some()
-            && list.is_signed_by(issuer_key)
     }
 }
 
@@ -147,39 +103,58 @@ impl ParsedList {
     }
 }
 
-/// Check that no list in `lists` revokes a certificate of `path`.
-///
-/// Webpki calls this for every candidate path and continues with the next candidate if
-/// it fails.
+/// Check one candidate path. Returning an error lets webpki try another chain.
 pub(crate) fn check_revocation(
     lists: &[RevocationList],
     path: &VerifiedPath<'_>,
+    root: &Certificate,
 ) -> Result<(), webpki::Error> {
-    // Webpki orders the intermediates from the end entity's issuer to the anchor.
-    let certs = iter::once(&**path.end_entity()).chain(path.intermediate_certificates());
-    let issuer_spkis = path
-        .intermediate_certificates()
-        .map(|cert| Ok(cert.subject_public_key_info()))
-        .chain(iter::once(anchor_spki(path.anchor())));
-    for (cert, issuer_spki) in certs.zip(issuer_spkis) {
-        let issuer_spki = issuer_spki?;
-        let issuer_key = RawPublicKeyEntity::try_from(&issuer_spki)?;
-        if lists.iter().any(|list| list.revokes(cert, &issuer_key)) {
+    let mut cert = &**path.end_entity();
+    for intermediate in path.intermediate_certificates() {
+        let issuer = Certificate::from_der(intermediate.der().as_ref())
+            .map_err(|_| webpki::Error::BadDer)?;
+        check_certificate(lists, cert, &issuer)?;
+        cert = intermediate;
+    }
+    check_certificate(lists, cert, root)
+}
+
+/// Require at least one authenticated list for this issuer and honor all of them.
+fn check_certificate(
+    lists: &[RevocationList],
+    cert: &Cert<'_>,
+    issuer: &Certificate,
+) -> Result<(), webpki::Error> {
+    let issuer = &issuer.tbs_certificate;
+    if let Some((_, usage)) = issuer
+        .get::<KeyUsage>()
+        .map_err(|_| webpki::Error::BadDer)?
+        && !(usage.key_cert_sign() && usage.crl_sign())
+    {
+        return Err(webpki::Error::IssuerNotCrlSigner);
+    }
+    let spki = SubjectPublicKeyInfoDer::from(
+        issuer
+            .subject_public_key_info
+            .to_der()
+            .map_err(|_| webpki::Error::BadDer)?,
+    );
+    let key = RawPublicKeyEntity::try_from(&spki)?;
+    let mut covered = false;
+    for list in lists {
+        let list = &list.inner;
+        if list.crl.issuer() != cert.issuer() || !list.is_signed_by(&key) {
+            continue;
+        }
+        covered = true;
+        if list.crl.find_serial(cert.serial())?.is_some() {
             return Err(webpki::Error::CertRevoked);
         }
     }
+    if !covered {
+        return Err(webpki::Error::UnknownRevocationStatus);
+    }
     Ok(())
-}
-
-/// DER-encoded subject public key info of `anchor`, whose value webpki keeps without its
-/// `SEQUENCE` header.
-fn anchor_spki(
-    anchor: &TrustAnchor<'_>,
-) -> Result<SubjectPublicKeyInfoDer<'static>, webpki::Error> {
-    AnyRef::new(Tag::Sequence, anchor.subject_public_key_info.as_ref())
-        .and_then(|key| key.to_der())
-        .map(SubjectPublicKeyInfoDer::from)
-        .map_err(|_| webpki::Error::BadDer)
 }
 
 /// Decode the DER-encoded `tbsCertList`, the contents of the signature's

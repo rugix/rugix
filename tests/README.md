@@ -91,13 +91,14 @@ must be valid at the time of installation.
 
 - System tests: `test_security_authenticity.py` refuses unsigned bundles,
   signatures without a trusted root, a modified header, a wrong bundle hash,
-  and signer certificates outside their validity period. It also refuses
-  signed bundles when `--root-cert` selects an unrelated root. These refusals
-  preserve the spare partitions and boot selection. The tests also install
+  and signer certificates that are revoked or outside their validity period.
+  It also refuses signed bundles when a configured CRL is missing or
+  `--root-cert` selects an unrelated root. Refusals preserve the spare
+  partitions and boot selection. The tests also install
   signed bundles, bundles with their hash, and unsigned bundles when root
   explicitly skips verification.
 - Unit tests: `crates/libs/rugix-bundle-core/tests/authenticity.rs`,
-  `crates/libs/rugix-pki/tests/security.rs` and `test_signatures.rs`, and
+  `crates/libs/rugix-pki/tests/` (including `revocation.rs`), and
   `signature_settings_decide_accepted_signatures` in Rugix Ctrl.
 - Fuzz targets: `bundle_metadata` and `cms_signature`.
 

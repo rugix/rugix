@@ -126,29 +126,21 @@ fn key_algorithm_restrictions_apply_to_replacement_roots() {
     assert_eq!(bundle.authentication(), Authentication::ReplacementRoot);
 }
 
-/// Verifies that configured CRLs reject the signatures of revoked signers, with roots,
-/// with policies, and with a replacement root, that a CRL of another CA with the same
-/// name does not, and that a CRL that cannot be loaded or that its configured issuer
-/// did not sign rejects every signature while a trusted hash still authenticates the
-/// header.
+/// When CRLs are configured, roots, policies and replacement roots all require
+/// coverage. A trusted hash still works when the configured CRL is malformed.
 #[test]
 fn crls_reject_signatures_of_revoked_signers() {
     let authority = Authority::generate();
     let other = Authority::generate();
     let header = plain_header_raw();
     let signatures = signatures_segment(vec![authority.sign(&header)]);
-    let with_issued_crl = |settings: &str, crl: &[u8], issuer: &str| {
+    let with_crl = |settings: &str, crl: &[u8]| {
         trust(
-            &format!("{settings}[[revocation]]\ncrl = \"/root.crl\"\nissuer = \"{issuer}\"\n"),
-            &[
-                ("/root.crt", &authority.root_pem),
-                ("/other.crt", &other.root_pem),
-                ("/root.crl", crl),
-            ],
+            &format!("crls = [\"/root.crl\"]\n{settings}"),
+            &[("/root.crt", &authority.root_pem), ("/root.crl", crl)],
             Vec::new(),
         )
     };
-    let with_crl = |settings: &str, crl: &[u8]| with_issued_crl(settings, crl, "/root.crt");
     let roots = "roots = [\"/root.crt\"]\n";
     let policies = "[[policies]]\nsigners = [{ roots = [\"/root.crt\"] }]\n";
     let no_roots = "roots = []\n";
@@ -161,6 +153,7 @@ fn crls_reject_signatures_of_revoked_signers() {
     for (crl, accepted) in [
         (authority.crl(false), true),
         (authority.crl(true), false),
+        (other.crl(false), false),
         (b"invalid".to_vec(), false),
     ] {
         for settings in [roots, policies] {
@@ -181,16 +174,6 @@ fn crls_reject_signatures_of_revoked_signers() {
     assert!(authenticates(
         &with_crl(roots, b"invalid"),
         &trusting(HashAlgorithm::Sha256.hash(&header))
-    ));
-
-    let other_crl = other.crl(true);
-    assert!(!authenticates(
-        &with_crl(roots, &other_crl),
-        &Overrides::none()
-    ));
-    assert!(authenticates(
-        &with_issued_crl(roots, &other_crl, "/other.crt"),
-        &Overrides::none()
     ));
 }
 

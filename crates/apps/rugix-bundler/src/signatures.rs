@@ -160,19 +160,13 @@ fn load_root_verifiers(
     Ok(roots)
 }
 
-/// Load the certificate revocation lists of `paths`, pairs of a CRL and the certificate
-/// of the CA that issued it.
 fn load_revocation_lists(paths: &[PathBuf]) -> BundleResult<Vec<RevocationList>> {
     paths
-        .as_chunks::<2>()
-        .0
         .iter()
-        .map(|[crl, issuer]| {
-            let read = |path: &PathBuf| {
-                std::fs::read(path).whatever_with(|_| format!("unable to read {path:?}"))
-            };
-            RevocationList::new(&read(crl)?, &read(issuer)?)
-                .whatever_with(|_| format!("unable to load CRL {crl:?} issued by {issuer:?}"))
+        .map(|path| {
+            let bytes =
+                std::fs::read(path).whatever_with(|_| format!("unable to read CRL {path:?}"))?;
+            RevocationList::new(&bytes).whatever_with(|_| format!("unable to load CRL {path:?}"))
         })
         .collect()
 }

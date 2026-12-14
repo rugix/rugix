@@ -9,8 +9,8 @@
 //!
 //! External signers sign the [`signed_metadata`] of a bundle. [`check_matches_bundle`]
 //! checks that a signature signs a given bundle and [`add_signature`] appends it.
-//! [`load_device_signatures`] reads the root certificates, certificate revocation lists
-//! (CRLs), and CRL issuer certificates that signature settings name.
+//! [`load_device_signatures`] reads the root certificates and CRLs that signature
+//! settings name.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -30,8 +30,8 @@ use crate::format::Bytes;
 use crate::format::SignedMetadata;
 use crate::metadata::rewrite_optional_metadata;
 
-/// Read the root certificates, CRLs, and CRL issuer certificates that `settings` name
-/// and create the device's policies.
+/// Read the root certificates and CRLs that `settings` name and create the device's
+/// policies.
 ///
 /// Files that cannot be read are treated as missing, see
 /// [`DeviceSignatures::from_settings`].

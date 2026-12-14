@@ -3,8 +3,9 @@
 A header is authentic if its signatures satisfy the configured signature settings,
 if it has the hash given with ``--bundle-hash``, or if root explicitly skips the
 check of an unencrypted bundle. Signer certificates must be valid at the time of
-installation and must not be revoked by a configured CRL. Refused bundles leave the
-boot selection unchanged.
+installation. When configured, CRLs must cover every signer and intermediate in
+the accepted chain without revoking any of them. Refused bundles leave the boot
+selection unchanged.
 """
 
 from __future__ import annotations
@@ -209,10 +210,7 @@ def test_signer_certificates_must_be_valid(
 def _crl_config(crl: str) -> str:
     """Rugix Ctrl configuration that verifies bundles with the test root and checks
     them against *crl*, which the test root issued."""
-    return (
-        f'{TEST_ROOT_CONFIG}[[signatures.revocation]]\ncrl = "{crl}"\n'
-        'issuer = "/etc/rugix/root.crt"\n'
-    )
+    return f'{TEST_ROOT_CONFIG}crls = ["{crl}"]\n'
 
 
 def _issue_root_crls(crls: Path) -> None:
