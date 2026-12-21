@@ -58,6 +58,8 @@ let
   flags = [
     "--app"
     name
+    "--version"
+    version
     "--health-check-timeout"
     (toString healthCheckTimeout)
     "--metadata-file"
