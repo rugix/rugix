@@ -13,6 +13,8 @@ let
     ;
   cfg = config.services.rugix;
   toml = pkgs.formats.toml { };
+  # Rugix Ctrl runs `docker` by name for Compose apps.
+  appRuntimePath = lib.optional cfg.apps.dockerCompose.enable config.virtualisation.docker.package;
 in
 
 {
@@ -87,6 +89,7 @@ in
           description = "Privileged Rugix Ctrl Operation Daemon";
           wantedBy = [ "multi-user.target" ];
           after = [ "local-fs.target" ];
+          path = appRuntimePath;
           serviceConfig = {
             Type = "simple";
             User = "root";
@@ -100,6 +103,7 @@ in
           wantedBy = [ "multi-user.target" ];
           after = [ "local-fs.target" ];
           unitConfig.DefaultDependencies = false;
+          path = appRuntimePath;
           serviceConfig = {
             Type = "oneshot";
             ExecStart = "${cfg.package}/bin/rugix-ctrl apps service-manager systemd restore-units";
@@ -117,6 +121,7 @@ in
             "rugix-apps-restore-units.service"
           ]
           ++ lib.optional cfg.apps.dockerCompose.enable "docker.service";
+          path = appRuntimePath;
           serviceConfig = {
             Type = "oneshot";
             ExecStart = "${cfg.package}/bin/rugix-ctrl apps recover";

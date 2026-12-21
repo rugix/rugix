@@ -46,7 +46,7 @@ All options are under `services.rugix`.
 | `package`                   | Rugix Ctrl package; defaults to `pkgs.rugix-ctrl`.                                                   |
 | `settings`                  | Rugix system configuration as a TOML-compatible attribute set.                                       |
 | `apps.enable`               | Restore app units during boot and recover interrupted transitions.                                   |
-| `apps.dockerCompose.enable` | Enable Rugix, app recovery, Docker, and Compose runtime component metadata.                          |
+| `apps.dockerCompose.enable` | Enable Rugix, app recovery, Docker on the services' path, and Compose runtime component metadata.    |
 | `daemon.enable`             | Start the privileged operation daemon with the `rugix-daemon` group.                                 |
 | `daemon.features`           | Opt into `factoryReset`, `systemCommit`, `systemReboot`, and `appLifecycle` operations individually. |
 

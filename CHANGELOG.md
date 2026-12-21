@@ -280,6 +280,10 @@
 
 ### Fixes
 
+- With `apps.dockerCompose.enable`, the NixOS module puts Docker on the path of the
+  daemon and the app services, so that daemon clients such as Rugix Admin can manage
+  Compose apps.
+
 - Rugix Ctrl prints JSON on a terminal with the fields in the same order as when its
   output is piped, and without colors if the terminal does not support them or
   `NO_COLOR` is set.
