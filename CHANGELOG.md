@@ -88,6 +88,9 @@
 - The installer in `installer/` is for development and evaluation only. Install
   Rugix Ctrl on production systems from the Debian package of a verified release.
 
+- The Nix packages build with nixpkgs 26.11, which links AWS-LC from nixpkgs
+  instead of building the vendored copy.
+
 ### Signed Updates
 
 - `signatures.policies` can require several signatures of a bundle, for example a
