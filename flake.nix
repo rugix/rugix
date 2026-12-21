@@ -57,7 +57,10 @@
               lockFile = ./Cargo.lock;
             };
             nativeBuildInputs = [ pkgs.pkg-config ];
-            buildInputs = [ pkgs.xz ];
+            buildInputs = [
+              pkgs.aws-lc
+              pkgs.xz
+            ];
             env.RUGIX_GIT_VERSION = version;
             doCheck = false;
             meta = {

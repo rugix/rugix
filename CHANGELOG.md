@@ -88,6 +88,9 @@
 - The installer in `installer/` is for development and evaluation only. Install
   Rugix Ctrl on production systems from the Debian package of a verified release.
 
+- The Nix packages build with nixpkgs 26.11, which links AWS-LC from nixpkgs
+  instead of building the vendored copy.
+
 ### Signed Updates
 
 - `signatures.policies` can require several signatures of a bundle, for example a
@@ -276,6 +279,10 @@
   to different sockets.
 
 ### Fixes
+
+- With `apps.dockerCompose.enable`, the NixOS module puts Docker on the path of the
+  daemon and the app services, so that daemon clients such as Rugix Admin can manage
+  Compose apps.
 
 - Rugix Ctrl prints JSON on a terminal with the fields in the same order as when its
   output is piped, and without colors if the terminal does not support them or
