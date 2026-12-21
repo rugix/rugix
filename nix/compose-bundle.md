@@ -60,7 +60,7 @@ A custom `rugixBundler` package can also be supplied at this step. Set
 | Argument             | Purpose                                                                           |
 | -------------------- | --------------------------------------------------------------------------------- |
 | `name`               | Rugix app identifier and output filename stem.                                    |
-| `version`            | Nix derivation version. Set application/component versions in their metadata too. |
+| `version`            | App bundle version, also used as the Nix derivation version.                      |
 | `compose`            | Compose configuration as a Nix attribute set.                                     |
 | `images`             | Docker archive derivations or paths, keyed by Compose service name.               |
 | `components`         | Optional list of component TOML/JSON files or directories.                        |
@@ -87,5 +87,5 @@ nix build .#checks.x86_64-linux.compose-bundle
 ```
 
 The check creates a real container archive, bundles and unpacks it, and verifies
-content tags, image metadata, preserved tags with pinning disabled, and failure
+the version, content tags, image metadata, preserved tags with pinning disabled, and failure
 when an archive is missing.

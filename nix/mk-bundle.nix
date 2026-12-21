@@ -21,9 +21,14 @@ assert lib.assertMsg (lib.all
   (filename: lib.all (part: part != "" && part != "." && part != "..") (lib.splitString "/" filename))
   (builtins.attrNames payloads)
 ) "mkBundle payload filenames must be relative paths without empty, dot, or parent segments";
+assert lib.assertMsg (
+  !(manifest ? version)
+) "mkBundle sets the manifest's version from its version argument; remove the manifest's version";
 
 let
-  manifestFile = (formats.toml { }).generate "${name}-manifest.toml" manifest;
+  manifestFile = (formats.toml { }).generate "${name}-manifest.toml" (
+    manifest // { inherit version; }
+  );
   stagePayloads = lib.concatStringsSep "\n" (
     lib.mapAttrsToList (filename: source: ''
       mkdir -p -- ${lib.escapeShellArg "bundle/payloads/${builtins.dirOf filename}"}
