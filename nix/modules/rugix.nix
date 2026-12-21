@@ -29,6 +29,16 @@ in
       description = "Rugix Ctrl system configuration written to /etc/rugix/system.toml.";
     };
 
+    ctrlSettings = mkOption {
+      inherit (toml) type;
+      default = { };
+      description = ''
+        Rugix Ctrl configuration written to /etc/rugix/ctrl.toml, such as the
+        product and minimum versions that bundles must match. Without settings,
+        the module writes no file.
+      '';
+    };
+
     apps.enable = mkEnableOption "Rugix Apps lifecycle and boot recovery";
 
     apps.dockerCompose.enable = mkEnableOption "Docker Compose Rugix Apps";
@@ -65,6 +75,9 @@ in
     (mkIf cfg.enable {
       environment.systemPackages = [ cfg.package ];
       environment.etc."rugix/system.toml".source = toml.generate "rugix-system.toml" cfg.settings;
+      environment.etc."rugix/ctrl.toml" = mkIf (cfg.ctrlSettings != { }) {
+        source = toml.generate "rugix-ctrl.toml" cfg.ctrlSettings;
+      };
 
       users.groups = mkIf cfg.daemon.enable {
         rugix-daemon = { };
