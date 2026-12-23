@@ -45,6 +45,7 @@ All options are under `services.rugix`.
 | `enable`                    | Install Rugix Ctrl and generate `/etc/rugix/system.toml`.                                            |
 | `package`                   | Rugix Ctrl package; defaults to `pkgs.rugix-ctrl`.                                                   |
 | `settings`                  | Rugix system configuration as a TOML-compatible attribute set.                                       |
+| `ctrlSettings`              | Rugix Ctrl configuration for `/etc/rugix/ctrl.toml`, such as `product` and minimum versions.         |
 | `apps.enable`               | Restore app units during boot and recover interrupted transitions.                                   |
 | `apps.dockerCompose.enable` | Enable Rugix, app recovery, Docker on the services' path, and Compose runtime component metadata.    |
 | `daemon.enable`             | Start the privileged operation daemon with the `rugix-daemon` group.                                 |

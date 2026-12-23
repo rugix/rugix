@@ -25,7 +25,8 @@ let
     ];
   };
 in
-# Use real archives and Skopeo to verify payloads, content tags, and archive-source pinning.
+# Use real archives and Skopeo to verify the version, payloads, content tags, and
+# archive-source pinning.
 pkgs.runCommand "compose-bundle-test"
   {
     nativeBuildInputs = bundle.nativeBuildInputs ++ [ pkgs.jq ];
@@ -35,6 +36,7 @@ pkgs.runCommand "compose-bundle-test"
     actual_hash=$(rugix-bundler hash ${bundle}/test-app.rugixb)
     test -n "$expected_hash"
     test "$actual_hash" = "$expected_hash"
+    rugix-bundler inspect ${bundle}/test-app.rugixb | grep -Fx 'Version: 1'
     rugix-bundler unpack ${bundle}/test-app.rugixb unpacked
     mkdir base
     tar -xf unpacked/payloads/base.tar -C base

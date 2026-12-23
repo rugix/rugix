@@ -8,6 +8,7 @@ let
     version = "1";
     manifest = {
       update-type = "full";
+      products = [ "test-device" ];
       payloads = [
         {
           filename = "nested/first payload";
@@ -36,7 +37,8 @@ let
     };
   };
 in
-# Verify that bundling preserves multiple payloads, nested filenames, and delivery settings.
+# Verify that bundling preserves multiple payloads, nested filenames, delivery
+# settings, and the version and products, which unpacking takes from the header.
 pkgs.runCommand "bundle-round-trip"
   {
     nativeBuildInputs = bundle.nativeBuildInputs ++ [ pkgs.python3 ];
@@ -56,6 +58,8 @@ pkgs.runCommand "bundle-round-trip"
     with open("unpacked/rugix-bundle.toml", "rb") as source:
         actual = tomllib.load(source)
     assert actual == expected, (actual, expected)
+    assert actual["version"] == "1", actual
+    assert actual["products"] == ["test-device"], actual
     PY
     touch "$out"
   ''

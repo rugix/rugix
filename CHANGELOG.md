@@ -23,6 +23,11 @@
 - `system info` shows the configured product and minimum system version.
   `apps info` shows the configured minimum and each generation's version,
   products, and reason for refusal, if any.
+- `rugix.lib.mkBundle` writes its `version` argument into the bundle manifest, and
+  `rugix.lib.mkComposeBundle` passes it to `--version`. Both previously used it only
+  for the derivation name. The manifest given to `mkBundle` must not set `version`.
+- The NixOS module writes `services.rugix.ctrlSettings` to `/etc/rugix/ctrl.toml`, for
+  example to set the `product`.
 
 ### Block Indices
 
