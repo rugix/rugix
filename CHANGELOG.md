@@ -83,6 +83,7 @@
 
 ### Packaging
 
+- Add Bash, Fish and Zsh completions for `rugix-ctrl`. The Debian packages install all three scripts.
 - Rugix Util moved to Rugix Bakery, its only user. Rugix's binary archives and Nix
   flake no longer include it.
 

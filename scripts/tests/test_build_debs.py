@@ -45,7 +45,12 @@ class DebianPackagingTests(unittest.TestCase):
             directory.mkdir(parents=True)
             for binary in ("rugix-ctrl", "rugix-bundler"):
                 (directory / binary).write_text("#!/bin/sh\nexit 0\n")
-        run("bash", str(cls.project / "scripts/build-debs.sh"))
+        completions = cls.project / "build/completions"
+        completions.mkdir()
+        for shell in ("bash", "fish", "zsh"):
+            (completions / f"rugix-ctrl.{shell}").write_text(shell)
+        run("bash", str(cls.project / "scripts/build-debs.sh"),
+            env=dict(os.environ, RUGIX_COMPLETIONS_DIR=str(completions)))
 
     def package(self, binary, architecture, libc):
         return self.project / "build/debs" / (
@@ -53,7 +58,7 @@ class DebianPackagingTests(unittest.TestCase):
         )
 
     def test_package_contents(self):
-        """Both libc variants ship boot services only in Rugix Ctrl packages."""
+        """Both libc variants ship completions and boot services only in Rugix Ctrl packages."""
         with tempfile.TemporaryDirectory() as temporary:
             for architecture, libc in TARGETS.values():
                 for binary in ("rugix-ctrl", "rugix-bundler"):
@@ -62,8 +67,15 @@ class DebianPackagingTests(unittest.TestCase):
                         root = Path(temporary) / f"{binary}-{libc}-{architecture}"
                         run("dpkg-deb", "--raw-extract", str(package), str(root))
                         self.assertTrue(os.access(root / "usr/bin" / binary, os.X_OK))
+                        scripts = {
+                            root / "usr/share/bash-completion/completions/rugix-ctrl": "bash",
+                            root / "usr/share/fish/vendor_completions.d/rugix-ctrl.fish": "fish",
+                            root / "usr/share/zsh/vendor-completions/_rugix-ctrl": "zsh",
+                        }
                         dependencies = run("dpkg-deb", "-f", str(package), "Depends")
                         if binary == "rugix-ctrl":
+                            for path, shell in scripts.items():
+                                self.assertEqual(path.read_text(), shell)
                             self.assertIn("init-system-helpers (>= 1.63)", dependencies)
                             self.assertIn("ca-certificates", dependencies)
                             for unit in UNITS:
@@ -74,6 +86,8 @@ class DebianPackagingTests(unittest.TestCase):
                             for script in ("postinst", "prerm", "postrm"):
                                 self.assertTrue(os.access(root / "DEBIAN" / script, os.X_OK))
                         else:
+                            for path in scripts:
+                                self.assertFalse(path.exists())
                             self.assertFalse((root / "usr/lib/systemd").exists())
                             self.assertFalse((root / "DEBIAN/postinst").exists())
                             self.assertNotIn("init-system-helpers", dependencies)

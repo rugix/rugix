@@ -90,6 +90,20 @@ build_deb() {
     local depends=""
     if [ "${binary_name}" = "rugix-ctrl" ]; then
         depends="ca-certificates, init-system-helpers (>= 1.63)"
+        if [ -z "${RUGIX_COMPLETIONS_DIR:-}" ]; then
+            (
+                cd "$PROJECT_DIR"
+                host=$(rustc --print host-tuple)
+                target_dir=${CARGO_TARGET_DIR:-target}
+                cargo build --locked --bin rugix-ctrl --target "$host" --target-dir "$target_dir"
+                bash scripts/build-completions.sh "$target_dir/$host/debug/rugix-ctrl"
+            )
+            RUGIX_COMPLETIONS_DIR="$PROJECT_DIR/build/completions"
+        fi
+        local share="$staging_dir/usr/share"
+        install -Dm644 "$RUGIX_COMPLETIONS_DIR/rugix-ctrl.bash" "$share/bash-completion/completions/rugix-ctrl"
+        install -Dm644 "$RUGIX_COMPLETIONS_DIR/rugix-ctrl.fish" "$share/fish/vendor_completions.d/rugix-ctrl.fish"
+        install -Dm644 "$RUGIX_COMPLETIONS_DIR/rugix-ctrl.zsh" "$share/zsh/vendor-completions/_rugix-ctrl"
         for unit in rugix-apps-restore-units.service rugix-apps-recover.service; do
             install -Dm644 "${PROJECT_DIR}/crates/apps/rugix-ctrl/assets/${unit}" \
                 "${staging_dir}/usr/lib/systemd/system/${unit}"

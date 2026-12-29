@@ -335,7 +335,7 @@ minimum versions, Rugix Ctrl installs any authentic bundle.
 **Guarantee.** Users other than root can only do what the privileged daemon
 allows. This addresses [T12](#t12) and [T13](#t13).
 
-**How it holds.** When root runs `rugix-ctrl`, it performs the operation itself
+**How it holds.** When root requests a device operation, `rugix-ctrl` performs it directly
 and applies the checks described above; command line options let root replace
 or skip a check explicitly. When any other user runs it, `rugix-ctrl` forwards
 the operation to the daemon. Only members of the daemon's socket group can
@@ -351,6 +351,10 @@ unless the daemon is configured with `dangerously-insecure = true`. The daemon
 limits the size of requests and how long it waits for them, only a client with
 an authentic bundle takes the update lock, and a closed connection cancels its
 operation.
+
+The local `rugix-ctrl completions` command prints a shell script from the
+built-in command definitions. It requires no privileges, reads no device
+state and makes no daemon requests.
 
 **Verification.**
 

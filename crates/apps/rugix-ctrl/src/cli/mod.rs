@@ -5,7 +5,9 @@
 //! that the daemon does not serve, such as managing slots, the boot flow, the state
 //! overlay, and wiping the data partition, call the system directly.
 
+use clap::CommandFactory;
 use clap::Parser;
+use clap_complete::Generator;
 use reportify::ResultExt;
 
 use crate::cli::args::Args;
@@ -33,6 +35,13 @@ pub fn main() -> CtrlResult<()> {
 
     let args = Args::parse();
     match &args.command {
+        Command::Completions { shell } => {
+            let mut command = Args::command().bin_name("rugix-ctrl");
+            command.build();
+            shell
+                .try_generate(&command, &mut std::io::stdout().lock())
+                .whatever("failed to write shell completions")?;
+        }
         Command::State(state_cmd) => state::run(state_cmd)?,
         Command::Update(update_cmd) => update::run(update_cmd)?,
         Command::Bundle(BundleCommand::Inspect {

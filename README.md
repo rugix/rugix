@@ -48,6 +48,14 @@ Works with Yocto, Buildroot, and other Linux build systems.
 
 [For details, check out Rugix Ctrl's documentation.](https://rugix.org/docs/ctrl)
 
+## Shell Completion
+
+For example, to enable completion in the current Bash session, run
+`source <(rugix-ctrl completions bash)`. The release also includes
+`rugix-ctrl.bash`, `rugix-ctrl.fish` and `rugix-ctrl.zsh`.
+See [Shell Completion](https://rugix.org/docs/ctrl/next/reference/shell-completion)
+for installation instructions.
+
 ## Rugix Admin
 
 [**Rugix Admin**](https://github.com/rugix/rugix-admin) complements Rugix Ctrl with a

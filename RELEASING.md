@@ -2,7 +2,7 @@
 
 Pushing a release tag runs the Build workflow. It runs formatting, lint, dependency,
 unit, packaging, and system-test checks and builds Linux binaries, macOS Rugix
-Bundler archives, Debian packages, and Debian source-package metadata. All checks
+Bundler archives, shell completion scripts, Debian packages, and Debian source-package metadata. All checks
 and builds must succeed before CI creates a draft GitHub release. CI writes
 `SHA256SUMS` for the assets and attests their build provenance, which records the
 workflow run and the commit that produced each asset. It then uploads the assets
