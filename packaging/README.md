@@ -9,7 +9,11 @@ mise run build x86_64-unknown-linux-musl
 mise run package:deb x86_64-unknown-linux-musl
 ```
 
-Packages are written to `build/debs/`.
+Packages are written to `build/debs/`. The Rugix Ctrl packages install Bash,
+Fish and Zsh completion scripts under `/usr/share/`. By default, packaging builds a native
+`rugix-ctrl` with Cargo to generate scripts even for cross-compiled targets.
+To reuse scripts from the same revision, set `RUGIX_COMPLETIONS_DIR` to the
+directory containing `rugix-ctrl.bash`, `rugix-ctrl.fish` and `rugix-ctrl.zsh`.
 
 Both `rugix-ctrl-gnu` and `rugix-ctrl-musl` include two systemd services:
 

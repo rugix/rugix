@@ -29,6 +29,13 @@ pub struct Args {
 
 #[derive(Debug, Parser)]
 pub enum Command {
+    /// Print a shell completion script to standard output.
+    ///
+    /// Bash, Fish and Zsh are supported. Other generators are best effort.
+    Completions {
+        #[arg(value_enum)]
+        shell: clap_complete::Shell,
+    },
     /// Run or inspect the privileged operation daemon.
     Daemon {
         /// Optional daemon inspection command.

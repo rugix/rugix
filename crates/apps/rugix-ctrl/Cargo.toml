@@ -12,6 +12,7 @@ publish = false
 [dependencies]
 byte-calc.workspace = true
 clap.workspace = true
+clap_complete.workspace = true
 hashbrown.workspace = true
 hex.workspace = true
 indexmap.workspace = true

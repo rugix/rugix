@@ -89,6 +89,16 @@ jobs:
         run: mise install --locked github:cross-rs/cross github:CycloneDX/cyclonedx-rust-cargo
       - name: Build Binaries
         run: mise run --skip-tools build ${{ matrix.target }}
+      - name: Generate and Test Shell Completions
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: bash scripts/build-completions.sh build/binaries/${{ matrix.target }}/rugix-ctrl
+      - name: Upload Shell Completions
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: completions
+          path: build/completions/
+          if-no-files-found: error
       - name: Upload Artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -270,7 +280,14 @@ jobs:
           mkdir -p ${{ matrix.target }}
           tar -xf binaries-${{ matrix.target }}.tar -C ${{ matrix.target }}
           rm -f binaries-${{ matrix.target }}.tar
+      - name: Download Shell Completions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: completions
+          path: build/completions
       - name: Build Debian Packages
+        env:
+          RUGIX_COMPLETIONS_DIR: build/completions
         run: mise run --skip-tools package:deb ${{ matrix.target }}
       - name: Upload Artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -331,6 +348,11 @@ jobs:
           pattern: binaries-*
           path: build/binaries
           merge-multiple: true
+      - name: Download Shell Completions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: completions
+          path: build/binaries
       - name: Download Debian Packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

@@ -78,7 +78,7 @@ def preview(root: Path, tag: str) -> None:
     print(
         "Assets: Linux binaries and SBOMs, macOS Rugix Bundler archives, Debian packages,"
     )
-    print("        Debian source-package metadata, SHA256SUMS")
+    print("        Debian source-package metadata, shell completions, SHA256SUMS")
     print(f"\n{release.notes}\n")
     try:
         print(generated_notes(release))
