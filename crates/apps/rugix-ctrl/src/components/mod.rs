@@ -44,9 +44,7 @@ use crate::schema::output::DuplicateComponentProblemOutput;
 use crate::schema::output::LoadedComponentOutput;
 use crate::schema::output::UnsatisfiedRequirementProblemOutput;
 
-pub(crate) mod admission;
 mod format;
-pub(crate) mod versions;
 
 const SYSTEM_COMPONENTS_DIR: &str = "/usr/lib/rugix/components";
 const LOCAL_COMPONENTS_DIR: &str = "/etc/rugix/components";
@@ -1306,6 +1304,52 @@ version = "2.0.0"
             output.components[0].source.kind,
             ComponentSourceKindOutput::Synthetic
         ));
+    }
+
+    /// Verifies that declared component files need distinct normalized paths with a known
+    /// extension and valid content.
+    #[test]
+    fn declared_component_files_are_validated() {
+        let bundle_component_declarations = |files: &[(&str, &[u8])]| {
+            let bundle = BundleComponents::new(
+                files
+                    .iter()
+                    .map(|(path, data)| BundleComponentFile::new(*path, data.to_vec()))
+                    .collect(),
+            );
+            super::bundle_component_declarations(&bundle)
+        };
+        let component = b"id = \"a\"\n".as_slice();
+        for path in [
+            "",
+            "/a.toml",
+            "./a.toml",
+            "x/../a.toml",
+            "x//a.toml",
+            "a\\b.toml",
+            "a.yaml",
+        ] {
+            assert!(
+                bundle_component_declarations(&[(path, component)]).is_err(),
+                "{path:?}"
+            );
+        }
+        assert!(
+            bundle_component_declarations(&[("a.toml", component), ("a.toml", component)]).is_err()
+        );
+        assert!(bundle_component_declarations(&[("a.toml", b"not toml".as_slice())]).is_err());
+        let declared = bundle_component_declarations(&[
+            ("z.json", br#"{"id": "z"}"#.as_slice()),
+            ("nested/a.toml", component),
+        ])
+        .unwrap();
+        assert_eq!(
+            declared
+                .iter()
+                .map(|(path, _)| path.as_str())
+                .collect::<Vec<_>>(),
+            ["nested/a.toml", "z.json"]
+        );
     }
 
     /// Installing bundle component metadata recreates its relative paths in the component

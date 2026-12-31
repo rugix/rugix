@@ -8,7 +8,6 @@
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-use crate::components::admission::AdmissionPolicy;
 use reportify::ResultExt;
 use rugix_bundle::encryption::PreSharedKey;
 use rugix_bundle::encryption::load_pre_shared_key;
@@ -16,6 +15,7 @@ use rugix_bundle::signature::load_device_signatures;
 use rugix_bundle_core::TrustConfig;
 use tracing::warn;
 
+use crate::admission::AdmissionPolicy;
 use crate::config::bundle_policy;
 use crate::config::load_ctrl_config;
 use crate::error::CtrlResult;

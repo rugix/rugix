@@ -12,7 +12,6 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::path::PathBuf;
 
-use crate::components::admission::AdmissionPolicy;
 use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
@@ -43,6 +42,7 @@ use super::admit_bundle;
 use super::enforce_bundle_component_policy;
 use super::require_compatible_components;
 use super::require_streamable;
+use crate::admission::AdmissionPolicy;
 use crate::apps::files::GenerationFiles;
 use crate::apps::manager::AppManager;
 use crate::error::CtrlResult;

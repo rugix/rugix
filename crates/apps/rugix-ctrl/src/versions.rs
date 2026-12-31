@@ -2,14 +2,14 @@
 
 use std::collections::BTreeMap;
 
+use anyver::Version;
 use rugix_bundle::manifest::versions::BundleVersions;
 use rugix_bundle_core::Scope;
-use rugix_component_set::Version;
 
 /// Device policy for the versions and products of bundles.
 ///
-/// Part of the [`AdmissionPolicy`](crate::AdmissionPolicy), which only the device
-/// configuration creates.
+/// Part of the [`AdmissionPolicy`](crate::admission::AdmissionPolicy), which only the
+/// device configuration creates.
 #[derive(Debug, Clone, Default)]
 pub struct BundlePolicy {
     product: Option<String>,

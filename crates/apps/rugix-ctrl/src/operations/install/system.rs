@@ -7,7 +7,6 @@ use std::io::Write;
 use std::path::Path;
 use std::process::Child;
 
-use crate::components::admission::AdmissionPolicy;
 use reportify::ErrorExt;
 use reportify::ResultExt;
 use reportify::bail;
@@ -39,6 +38,7 @@ use super::ProgressCursors;
 use super::SystemRebootMode;
 use super::admit_bundle;
 use super::require_streamable;
+use crate::admission::AdmissionPolicy;
 use crate::error::CtrlResult;
 use crate::flags::clear_flag;
 use crate::hooks::HooksLoader;
