@@ -22,6 +22,7 @@ use crate::cli::exec::execute_operation_with;
 use crate::cli::source::read_explicit_root_certificate;
 use crate::cli::source::read_key_envelopes;
 use crate::cli::source::resolve_cli_bundle_source;
+use crate::components::ComponentSource;
 use crate::error::CtrlResult;
 use crate::operations::apps::ActivateApp;
 use crate::operations::apps::DeactivateApp;
@@ -279,9 +280,13 @@ pub(crate) fn run(cmd: &AppsCommand) -> CtrlResult<()> {
         }
         AppsCommand::Recover => {
             let manager = load_cli_app_manager()?;
-            let policy = crate::trust::DeviceConfiguration::load()?.admission_policy()?;
+            let device = crate::trust::DeviceConfiguration::load()?;
+            let policy = device.admission_policy()?;
             manager
-                .recover_all(policy.bundles())
+                .recover_all(
+                    policy.bundles(),
+                    ComponentSource::from_config(device.config()),
+                )
                 .whatever("recovery failed")?;
         }
         AppsCommand::CreateIndex {

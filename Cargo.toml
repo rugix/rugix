@@ -87,6 +87,8 @@ si-fs = "0.2.0"
 si-observability = { version = "0.2.0", features = ["clap4"] }
 sidex = { version = "0.6.2", features = ["serde-1"] }
 sidex-build-rs = "0.6.2"
+# TODO: Use the released version 0.4.0 before merging.
+system-runtime-spec = { git = "https://github.com/rugix/system-runtime-spec", rev = "cc2685ae3348b30a57afccd8c024b5872bfa4ba6" }
 xscript = "0.4.0"
 
 # Rugix-specific crates.
@@ -95,7 +97,6 @@ rugix-bundle-core = { path = "crates/libs/rugix-bundle-core" }
 rugix-bundle = { path = "crates/libs/rugix-bundle" }
 rugix-chunker = { path = "crates/libs/rugix-chunker" }
 rugix-cli = { path = "crates/libs/rugix-cli" }
-rugix-component-set = { path = "crates/libs/rugix-component-set" }
 rugix-disk = { path = "crates/libs/rugix-disk" }
 rugix-fs = { path = "crates/libs/rugix-fs" }
 rugix-store = { path = "crates/libs/rugix-store" }

@@ -13,6 +13,10 @@ let
     ;
   cfg = config.services.rugix;
   toml = pkgs.formats.toml { };
+  json = pkgs.formats.json { };
+  usesSystemRuntime = (cfg.ctrlSettings.compatibility.source or null) == "system-runtime";
+  componentsDir = if usesSystemRuntime then "system-runtime/components" else "rugix/components";
+  ctrlVersion = lib.removePrefix "v" (lib.getVersion cfg.package);
   # Rugix Ctrl runs `docker` by name for Compose apps.
   appRuntimePath = lib.optional cfg.apps.dockerCompose.enable config.virtualisation.docker.package;
 in
@@ -64,11 +68,38 @@ in
 
       virtualisation.docker.enable = true;
 
-      environment.etc."rugix/components/docker-compose.toml".source =
-        toml.generate "rugix-docker-compose-component.toml"
+      environment.etc."${componentsDir}/docker-compose.json".source =
+        json.generate "docker-compose-component.json"
           {
             id = "runtime.docker-compose";
             version = pkgs.docker-compose.version;
+          };
+    })
+
+    (mkIf (cfg.enable && usesSystemRuntime) {
+      # Rugix Ctrl provides this component only for the other component source.
+      environment.etc."system-runtime/components/rugix-host.json".source =
+        json.generate "rugix-host-component.json"
+          {
+            id = "rugix.host";
+            provides = [
+              {
+                id = "host.arch";
+                value = pkgs.stdenv.hostPlatform.rust.platform.arch;
+              }
+            ]
+            ++ lib.optional (ctrlVersion != "") (
+              if builtins.match "[0-9]+([.][0-9]+)+([-+].*)?" ctrlVersion != null then
+                {
+                  id = "rugix.ctrl";
+                  version = ctrlVersion;
+                }
+              else
+                {
+                  id = "rugix.ctrl";
+                  value = ctrlVersion;
+                }
+            );
           };
     })
 

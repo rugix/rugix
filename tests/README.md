@@ -175,9 +175,9 @@ security property.
 
 - System tests: `test_compatibility.py` refuses updates that break an installed
   component or require missing hardware before they take effect, and installs
-  one as root with `--skip-compatibility-check`. `test_compatibility_apps.py`
-  refuses an app bundle that requires missing hardware and leaves the app
-  uninstalled.
+  one as root with `--skip-compatibility-check`, for both component sources.
+  `test_compatibility_apps.py` refuses an app bundle that requires missing
+  hardware and leaves the app uninstalled.
 - Unit tests cover scope derivation in `crates/libs/rugix-bundle-core/tests/scope.rs`
   and component checks in Rugix Ctrl's `components` module. The installer tests
   verify that undeclared system updates can be decided without loading components.

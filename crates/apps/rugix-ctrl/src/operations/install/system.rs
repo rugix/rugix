@@ -39,6 +39,8 @@ use super::SystemRebootMode;
 use super::admit_bundle;
 use super::require_streamable;
 use crate::admission::AdmissionPolicy;
+use crate::components::ComponentSource;
+use crate::components::InstalledComponents;
 use crate::error::CtrlResult;
 use crate::flags::clear_flag;
 use crate::hooks::HooksLoader;
@@ -77,7 +79,7 @@ pub(crate) fn install_payloads(
         admission_policy,
         || {
             let apps = crate::apps::open_manager().whatever("unable to open app manager")?;
-            crate::components::InstalledComponents::load(&apps)
+            InstalledComponents::load(&apps, ComponentSource::from_config(config))
         },
         options,
         BundleKind::System,

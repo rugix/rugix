@@ -60,4 +60,19 @@ record InstallConfig {
 record CompatibilityConfig {
     /// Require update bundles to carry component metadata.
     require_bundle_components?: bool,
+    /// Source of the components of the system and the device. Defaults to `rugix`.
+    source?: ComponentSourceConfig,
+}
+
+/// Source of the components of the system and the device.
+///
+/// Rugix Ctrl reads the components of apps and bundles independently of the source.
+#[json(tagged = externally, rename_all = "kebab-case")]
+variant ComponentSourceConfig {
+    /// The `rugix/components` directories below `/usr/lib`, `/etc`, and `/run`, and the
+    /// component `rugix.host`, which Rugix Ctrl provides. Deprecated.
+    Rugix,
+    /// The directories of the System Runtime Specification, such as
+    /// `/usr/lib/system-runtime/components`.
+    SystemRuntime,
 }

@@ -1,4 +1,6 @@
-//! Rugix component declaration format.
+//! Rugix component declaration format in TOML.
+//!
+//! Component declarations in JSON follow the System Runtime Specification.
 
 /// A component participating in compatibility checks.
 record ComponentDeclaration {

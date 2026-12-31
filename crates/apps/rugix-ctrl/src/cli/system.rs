@@ -21,6 +21,9 @@ use crate::cli::args::SystemCommand;
 use crate::cli::args::UnstableCommand;
 use crate::cli::args::UtilsCommand;
 use crate::cli::exec::execute_operation;
+use crate::components::ComponentSource;
+use crate::components::InstalledComponents;
+use crate::config::load_ctrl_config;
 use crate::error::CtrlResult;
 use crate::flags::clear_flag;
 use crate::flags::set_flag;
@@ -31,6 +34,7 @@ use crate::operations::system::RebootSystem;
 use crate::paths::DEFERRED_SPARE_REBOOT_FLAG;
 use crate::payload_db::{self};
 use crate::schema::output::BlockDeviceInfo;
+use crate::schema::output::ComponentDiagnosticSeverityOutput;
 use crate::system::System;
 use crate::system::boot_groups::BootGroup;
 use crate::system::slots::SlotKind;
@@ -57,15 +61,13 @@ pub(crate) fn run(sys_cmd: &SystemCommand) -> CtrlResult<()> {
 pub(crate) fn run_components(cmd: &ComponentsCommand) -> CtrlResult<()> {
     match cmd {
         ComponentsCommand::List => {
-            let components =
-                crate::components::InstalledComponents::load(&load_cli_app_manager()?)?;
+            let components = load_components()?;
             let output = components.output();
             rugix_cli::json::print_json(&output, false)
                 .whatever("unable to write component list to stdout")?;
         }
         ComponentsCommand::Info { component } => {
-            let components =
-                crate::components::InstalledComponents::load(&load_cli_app_manager()?)?;
+            let components = load_components()?;
             let output = components.output_for_component(component)?;
             rugix_cli::json::print_json(&output, false)
                 .whatever("unable to write component info to stdout")?;
@@ -75,6 +77,16 @@ pub(crate) fn run_components(cmd: &ComponentsCommand) -> CtrlResult<()> {
                 let consistent = output.consistent;
                 rugix_cli::json::print_json(&output, false)
                     .whatever("unable to write component check report to stdout")?;
+                for diagnostic in output.diagnostics.iter().flatten() {
+                    let severity = match diagnostic.severity {
+                        ComponentDiagnosticSeverityOutput::Error => "error",
+                        ComponentDiagnosticSeverityOutput::Warning => "warning",
+                    };
+                    match &diagnostic.path {
+                        Some(path) => eprintln!("{severity}: {path}: {}", diagnostic.message),
+                        None => eprintln!("{severity}: {}", diagnostic.message),
+                    }
+                }
                 Ok(consistent)
             });
             match check {
@@ -88,6 +100,15 @@ pub(crate) fn run_components(cmd: &ComponentsCommand) -> CtrlResult<()> {
         }
     };
     Ok(())
+}
+
+/// Load the installed components from the configured source.
+fn load_components() -> CtrlResult<InstalledComponents> {
+    let config = load_ctrl_config()?;
+    InstalledComponents::load(
+        &load_cli_app_manager()?,
+        ComponentSource::from_config(&config),
+    )
 }
 
 /// Run a `unstable` subcommand.

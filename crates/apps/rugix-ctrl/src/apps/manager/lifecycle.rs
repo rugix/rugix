@@ -15,6 +15,8 @@ use crate::apps::AppsResult;
 use crate::apps::manifest;
 use crate::apps::orchestrators;
 use crate::apps::orchestrators::AppContext;
+use crate::components::ComponentSource;
+use crate::components::InstalledComponents;
 use crate::schema::apps::AppConfiguration;
 use crate::schema::apps::AppState;
 use crate::schema::apps::AppStateActive;
@@ -31,8 +33,14 @@ impl AppManager {
     ///
     /// Recovery restores the generation that was active before an interrupted or failed
     /// switch without checking its version. It continues a switch to another generation
-    /// only if that generation's version and product are accepted under `policy`.
-    pub fn recover_app(&self, lock: &AppLock, policy: &BundlePolicy) -> AppsResult<()> {
+    /// only if that generation's version and product are accepted under `policy`, and it
+    /// adds no problems to the components of `source` and the apps.
+    pub fn recover_app(
+        &self,
+        lock: &AppLock,
+        policy: &BundlePolicy,
+        source: ComponentSource,
+    ) -> AppsResult<()> {
         let app_name = lock.app();
         let state = self.read_state(app_name)?;
         self.sync_current_generation(app_name, &state)?;
@@ -49,7 +57,7 @@ impl AppManager {
                 let mut to =
                     to.map(|generation| AppDeployment::new(generation, to_configuration_revision));
                 if from != to
-                    && (self.recovery_adds_component_problems(app_name, to)?
+                    && (self.recovery_adds_component_problems(app_name, to, source)?
                         || (from.map(|deployment| deployment.generation)
                             != to.map(|deployment| deployment.generation)
                             && self.recovery_refuses_version(policy, lock, to)?))
@@ -142,7 +150,7 @@ impl AppManager {
                     }
                     // The app contributes no components in the error state, so other apps
                     // may have claimed them meanwhile.
-                    if self.recovery_adds_component_problems(app_name, Some(target))? {
+                    if self.recovery_adds_component_problems(app_name, Some(target), source)? {
                         warn!(
                             app = app_name,
                             target = target.generation,
@@ -188,8 +196,9 @@ impl AppManager {
         &self,
         app: &str,
         target: Option<AppDeployment>,
+        source: ComponentSource,
     ) -> AppsResult<bool> {
-        let installed = crate::components::InstalledComponents::load(self)
+        let installed = InstalledComponents::load(self, source)
             .whatever("unable to load installed components")?;
         let generation = target
             .map(|target| {
@@ -224,7 +233,7 @@ impl AppManager {
     ///
     /// Acquires the lock for each app internally, and the activation lock while an app
     /// recovers, so that recoveries check compatibility like other app changes.
-    pub fn recover_all(&self, policy: &BundlePolicy) -> AppsResult<()> {
+    pub fn recover_all(&self, policy: &BundlePolicy, source: ComponentSource) -> AppsResult<()> {
         let apps = self.list_apps()?;
         for app_name in &apps {
             match self
@@ -232,7 +241,7 @@ impl AppManager {
                 .and_then(|lock| Ok((self.lock_activation(&lock)?, lock)))
             {
                 Ok((_activation, lock)) => {
-                    if let Err(e) = self.recover_app(&lock, policy) {
+                    if let Err(e) = self.recover_app(&lock, policy, source) {
                         warn!(app = %app_name, "recovery failed: {e:?}");
                     }
                 }

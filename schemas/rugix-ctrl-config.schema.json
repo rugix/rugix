@@ -114,10 +114,20 @@
       "properties": {
         "require-bundle-components": {
           "type": "boolean"
+        },
+        "source": {
+          "$ref": "#/$defs/rugix_ctrl.config.ComponentSourceConfig"
         }
       },
       "required": [],
       "unevaluatedProperties": false
+    },
+    "rugix_ctrl.config.ComponentSourceConfig": {
+      "enum": [
+        "rugix",
+        "system-runtime"
+      ],
+      "description": "Source of the components of the system and the device.\n\nRugix Ctrl reads the components of apps and bundles independently of the source."
     },
     "rugix_ctrl.config.DecryptionKeyConfig": {
       "description": "Key with which Rugix Ctrl unwraps content keys.",

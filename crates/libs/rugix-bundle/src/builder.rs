@@ -422,6 +422,15 @@ fn collect_bundle_component_files(
         }
 
         let relative_path = normalize_bundle_component_path(root, &path)?;
+        if path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("toml"))
+        {
+            tracing::warn!(
+                file = relative_path,
+                "TOML component files are deprecated; use JSON instead"
+            );
+        }
         let data = std::fs::read(&path)
             .whatever("unable to read bundle component file")
             .field_debug("path", &path)?;

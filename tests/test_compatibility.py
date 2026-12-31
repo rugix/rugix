@@ -3,7 +3,8 @@ after it are consistent, unless root explicitly skips the check.
 
 The device declares the component ``system.test-os`` at version 2 and an agent
 that works with versions 2 and 3 of it. The bundles are incremental updates whose
-script records that it ran.
+script records that it ran. The results do not depend on where the device declares
+its components.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from pathlib import Path
 import pytest
 from rugix_testkit import Bundler, RugixCtrl, VMHandle
 
-from support import exists, refused
+from support import exists, refused, write_ctrl_config
 
 MANIFEST = """\
 update-type = "incremental"
@@ -29,11 +30,22 @@ handler = ["/bin/bash", "-"]
 chunker = "fixed-64"
 """
 DEVICE_COMPONENTS = {
-    "test-os.toml": 'id = "system.test-os"\nversion = "2"\n',
-    "agent.toml": (
-        'id = "service.test-agent"\nversion = "1"\n\n'
-        '[[requires]]\nid = "system.test-os"\nversion = ">=2, <4"\n'
-    ),
+    "rugix": {
+        "/etc/rugix/components/test-os.toml": 'id = "system.test-os"\nversion = "2"\n',
+        "/etc/rugix/components/agent.toml": (
+            'id = "service.test-agent"\nversion = "1"\n\n'
+            '[[requires]]\nid = "system.test-os"\nversion = ">=2, <4"\n'
+        ),
+    },
+    "system-runtime": {
+        "/etc/system-runtime/components/test-os.json": (
+            '{"id": "system.test-os", "version": "2"}'
+        ),
+        "/etc/system-runtime/components/agent.json": (
+            '{"id": "service.test-agent", "version": "1",'
+            ' "requires": [{"id": "system.test-os", "version": ">=2, <4"}]}'
+        ),
+    },
 }
 
 
@@ -81,15 +93,13 @@ def bundles(bundler: Bundler, rugix_project: Path) -> dict[str, Path]:
     }
 
 
-@pytest.fixture
-def device_vm(vm: VMHandle) -> VMHandle:
-    """A VM with the device's components."""
-    vm.run(["mkdir", "-p", "/etc/rugix/components"], hide=True)
-    for name, content in DEVICE_COMPONENTS.items():
-        vm.run(
-            ["sh", "-c", f"printf '%s' '{content}' >/etc/rugix/components/{name}"],
-            hide=True,
-        )
+@pytest.fixture(params=DEVICE_COMPONENTS)
+def device_vm(vm: VMHandle, request: pytest.FixtureRequest) -> VMHandle:
+    """A VM with the device's components in the directories of one component source."""
+    write_ctrl_config(vm, f'[compatibility]\nsource = "{request.param}"\n')
+    for path, content in DEVICE_COMPONENTS[request.param].items():
+        vm.run(["mkdir", "-p", str(Path(path).parent)], hide=True)
+        vm.run(["sh", "-c", f"printf '%s' '{content}' >{path}"], hide=True)
     return vm
 
 
