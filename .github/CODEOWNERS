@@ -9,7 +9,6 @@
 
 # The store, compatibility and version checks, and disk operations.
 /crates/libs/rugix-store/ @koehlma
-/crates/libs/rugix-component-set/ @koehlma
 /crates/libs/rugix-version/ @koehlma
 /crates/libs/rugix-disk/ @koehlma
 

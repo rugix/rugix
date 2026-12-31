@@ -1704,13 +1704,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rugix-component-set"
-version = "0.1.0"
-dependencies = [
- "anyver",
-]
-
-[[package]]
 name = "rugix-ctrl"
 version = "0.1.0"
 dependencies = [
@@ -1731,7 +1724,6 @@ dependencies = [
  "rugix-bundle",
  "rugix-bundle-core",
  "rugix-cli",
- "rugix-component-set",
  "rugix-disk",
  "rugix-fs",
  "rugix-pki",
@@ -1745,6 +1737,7 @@ dependencies = [
  "si-observability",
  "sidex",
  "sidex-build-rs",
+ "system-runtime-spec",
  "tar",
  "tempfile",
  "toml",
@@ -2411,6 +2404,20 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "system-runtime-spec"
+version = "0.4.0"
+source = "git+https://github.com/rugix/system-runtime-spec?rev=cc2685ae3348b30a57afccd8c024b5872bfa4ba6#cc2685ae3348b30a57afccd8c024b5872bfa4ba6"
+dependencies = [
+ "anyver",
+ "rustix",
+ "serde",
+ "sidex",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tracing",
 ]
 
 [[package]]
