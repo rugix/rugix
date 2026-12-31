@@ -58,4 +58,7 @@ include and enable the app restoration and recovery systemd units. For all
 releases, the installer writes local copies in `/etc/systemd/system/` that
 override the packaged units. This also supports older packages without units.
 The local recovery unit waits for `rugix-docker-runtime-components.service`,
-which publishes Docker runtime capabilities for app dependency checks.
+which publishes Docker runtime capabilities for app dependency checks. The service
+writes them to the runtime component directory that Rugix Ctrl reads: by default
+`/run/rugix/components`, or `/run/system-runtime/components` if
+`/etc/rugix/ctrl.toml` sets `source = "system-runtime"` under `[compatibility]`.

@@ -76,13 +76,18 @@
 
         wrapWithXdelta =
           drv:
-          pkgs.runCommand drv.name { nativeBuildInputs = [ pkgs.makeWrapper ]; } ''
-            mkdir -p $out/bin
-            for bin in ${drv}/bin/*; do
-              makeWrapper "$bin" "$out/bin/$(basename "$bin")" \
-                --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.xdelta ]}
-            done
-          '';
+          pkgs.runCommand drv.name
+            {
+              inherit (drv) version;
+              nativeBuildInputs = [ pkgs.makeWrapper ];
+            }
+            ''
+              mkdir -p $out/bin
+              for bin in ${drv}/bin/*; do
+                makeWrapper "$bin" "$out/bin/$(basename "$bin")" \
+                  --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.xdelta ]}
+              done
+            '';
       in
       {
         devShells = {

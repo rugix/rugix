@@ -54,3 +54,19 @@ All options are under `services.rugix`.
 Enable flags default to false. App recovery and daemon options require Rugix to
 be enabled. The module leaves the decision to commit system updates to the device
 configuration or an authorized daemon client.
+
+## Component Declarations
+
+With `apps.dockerCompose.enable`, the module declares the component
+`runtime.docker-compose`, so that apps can require a version of Docker Compose. It
+writes the declaration to the directory that Rugix Ctrl reads. To use the directories of
+the [System Runtime Specification](https://github.com/rugix/system-runtime-spec), select
+them as the component source:
+
+```nix
+services.rugix.ctrlSettings.compatibility.source = "system-runtime";
+```
+
+With this source, the module also declares the component `rugix.host` with the
+architecture of the device and the version of Rugix Ctrl. Move your own declarations
+from `/etc/rugix/components` to JSON files in `/etc/system-runtime/components`.
