@@ -34,6 +34,7 @@ use crate::operations::system::RebootSystem;
 use crate::paths::DEFERRED_SPARE_REBOOT_FLAG;
 use crate::payload_db::{self};
 use crate::schema::output::BlockDeviceInfo;
+use crate::schema::output::ComponentDiagnosticSeverityOutput;
 use crate::system::System;
 use crate::system::boot_groups::BootGroup;
 use crate::system::slots::SlotKind;
@@ -76,6 +77,16 @@ pub(crate) fn run_components(cmd: &ComponentsCommand) -> CtrlResult<()> {
                 let consistent = output.consistent;
                 rugix_cli::json::print_json(&output, false)
                     .whatever("unable to write component check report to stdout")?;
+                for diagnostic in output.diagnostics.iter().flatten() {
+                    let severity = match diagnostic.severity {
+                        ComponentDiagnosticSeverityOutput::Error => "error",
+                        ComponentDiagnosticSeverityOutput::Warning => "warning",
+                    };
+                    match &diagnostic.path {
+                        Some(path) => eprintln!("{severity}: {path}: {}", diagnostic.message),
+                        None => eprintln!("{severity}: {}", diagnostic.message),
+                    }
+                }
                 Ok(consistent)
             });
             match check {

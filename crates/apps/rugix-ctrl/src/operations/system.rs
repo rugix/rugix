@@ -1,5 +1,7 @@
 //! Operations concerning the Rugix system and its components.
 
+use std::path::Path;
+
 use reportify::ResultExt;
 use serde::Deserialize;
 use serde::Serialize;
@@ -117,7 +119,13 @@ fn check_components(
     source: ComponentSource,
 ) -> CtrlResult<ComponentsCheckOutput> {
     let components = InstalledComponents::load(apps, source)?;
-    Ok(components.check_output())
+    let mut output = components.check_output();
+    let warnings = components.warnings(source, Path::new("/"));
+    if !warnings.is_empty() {
+        let diagnostics = output.diagnostics.into_iter().flatten();
+        output.diagnostics = Some(diagnostics.chain(warnings).collect());
+    }
+    Ok(output)
 }
 
 fn commit_system() -> CtrlResult<()> {

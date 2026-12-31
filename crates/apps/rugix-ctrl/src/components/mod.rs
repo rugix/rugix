@@ -279,6 +279,59 @@ impl InstalledComponents {
             .any(|problem| !existing.contains(problem)))
     }
 
+    /// Warnings about component files on a system with the given root directory that are
+    /// ignored or in a deprecated directory, where `source` is the source of the
+    /// installed components.
+    pub fn warnings(&self, source: ComponentSource, root: &Path) -> Vec<ComponentDiagnosticOutput> {
+        let loaded = (0..self.records.components().count())
+            .map(|position| self.path(position))
+            .collect::<HashSet<_>>();
+        let is_ignored = |path: &Path| {
+            fs::canonicalize(path).map_or(true, |path| !loaded.contains(path.as_path()))
+        };
+        let mut warnings = Vec::new();
+        for directories in [ComponentSource::Rugix, ComponentSource::SystemRuntime] {
+            for ComponentLocation { path, .. } in directories.roots(root) {
+                let message = match (source, directories) {
+                    (ComponentSource::Rugix, ComponentSource::Rugix)
+                        if may_contain_files(&path, |_| true) =>
+                    {
+                        "this component directory is deprecated; declare the components in \
+                         the `system-runtime` directories and set `compatibility.source` to \
+                         \"system-runtime\""
+                    }
+                    (ComponentSource::Rugix, ComponentSource::SystemRuntime)
+                        if may_contain_files(&path, |_| true) =>
+                    {
+                        "the components in this directory are ignored because \
+                         `compatibility.source` is not \"system-runtime\""
+                    }
+                    (ComponentSource::SystemRuntime, ComponentSource::Rugix)
+                        if may_contain_files(&path, is_ignored) =>
+                    {
+                        "components in this directory are ignored because \
+                         `compatibility.source` is \"system-runtime\""
+                    }
+                    (ComponentSource::SystemRuntime, ComponentSource::SystemRuntime)
+                        if may_contain_files(&path, is_toml_file) =>
+                    {
+                        "the TOML files in this directory are ignored; components must be \
+                         JSON files"
+                    }
+                    _ => continue,
+                };
+                warnings.push(
+                    ComponentDiagnosticOutput::new(
+                        ComponentDiagnosticSeverityOutput::Warning,
+                        message.to_owned(),
+                    )
+                    .with_path(Some(path.to_string_lossy().into_owned().into())),
+                );
+            }
+        }
+        warnings
+    }
+
     fn root_outputs(&self) -> Vec<ComponentRootOutput> {
         self.roots
             .iter()
@@ -753,6 +806,11 @@ fn diagnostic_outputs(diagnostics: &[Diagnostic]) -> Option<Seq<ComponentDiagnos
     (!outputs.is_empty()).then(|| outputs.into())
 }
 
+/// Whether a component directory contains files that match, or cannot be read.
+fn may_contain_files(directory: &Path, matches: impl Fn(&Path) -> bool) -> bool {
+    find_component_files(directory).map_or(true, |files| files.iter().any(|file| matches(file)))
+}
+
 fn to_json(component: &ComponentDeclaration) -> JsonValue {
     sidex::formats::json::to_value(component).expect("component declarations are valid JSON")
 }
@@ -835,6 +893,11 @@ fn is_component_file(path: &Path) -> bool {
         .is_some_and(|extension| {
             extension.eq_ignore_ascii_case("toml") || extension.eq_ignore_ascii_case("json")
         })
+}
+
+fn is_toml_file(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("toml"))
 }
 
 fn is_regular_file(path: &Path) -> CtrlResult<bool> {
@@ -1536,6 +1599,57 @@ version = "2.0.0"
             ["old", "rugix.host"]
         );
         assert_eq!(ids(InstalledComponents::discover(root.path())), ["new"]);
+    }
+
+    /// Warnings name the directories whose files are deprecated or ignored, and only
+    /// those.
+    #[test]
+    fn warnings_name_deprecated_and_ignored_directories() {
+        let root = system_root([
+            ("usr/lib/rugix/components/old.toml", "id = \"old\""),
+            ("etc/rugix/components/shared.json", r#"{"id": "shared"}"#),
+            ("etc/system-runtime/components/new.json", r#"{"id": "new"}"#),
+            (
+                "etc/system-runtime/directories/rugix.json",
+                r#"{"components": ["/etc/rugix/components"]}"#,
+            ),
+            ("run/system-runtime/components/old.toml", "id = \"old\""),
+        ]);
+        let paths = |components: InstalledComponents, source| {
+            components
+                .warnings(source, root.path())
+                .into_iter()
+                .map(|warning| {
+                    Path::new(&*warning.path.unwrap())
+                        .strip_prefix(root.path())
+                        .unwrap()
+                        .to_owned()
+                })
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            paths(
+                InstalledComponents::load_rugix(root.path()).unwrap(),
+                ComponentSource::Rugix
+            ),
+            [
+                Path::new("usr/lib/rugix/components"),
+                Path::new("etc/rugix/components"),
+                Path::new("etc/system-runtime/components"),
+                Path::new("run/system-runtime/components"),
+            ]
+        );
+        assert_eq!(
+            paths(
+                InstalledComponents::discover(root.path()),
+                ComponentSource::SystemRuntime
+            ),
+            [
+                Path::new("usr/lib/rugix/components"),
+                Path::new("run/system-runtime/components"),
+            ]
+        );
     }
 
     /// System updates replace the components of the image. Components of the device and

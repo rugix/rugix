@@ -40,8 +40,13 @@
   sources.
 - `rugix-ctrl components list` and `rugix-ctrl components check` show files and
   directories that were skipped or used despite a problem in `diagnostics`.
-- This is a breaking change: component, capability, and claim IDs must not contain
-  spaces or control characters. Rugix Ctrl refuses such declarations with an error.
+- The `rugix/components` directories below `/usr/lib`, `/etc`, and `/run` and TOML
+  component files are deprecated. They continue to work in all 1.x versions.
+  `rugix-ctrl components check` warns about these directories and about component files
+  that it ignores. Rugix Bundler warns about TOML component files.
+- This is a breaking change: the IDs of components, capabilities, and claims must
+  consist of ASCII letters, digits, and punctuation, without spaces. Rugix Ctrl refuses
+  other declarations with an error.
 
 ### Block Indices
 
