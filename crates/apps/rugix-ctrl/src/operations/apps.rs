@@ -21,6 +21,8 @@ use super::install::version_override;
 use super::local::ExecutionContext;
 use crate::apps::logs::LogQuery;
 use crate::apps::manager::AppManager;
+use crate::components::ComponentSource;
+use crate::components::InstalledComponents;
 use crate::error::CtrlResult;
 use crate::schema::apps::AppConfiguration;
 use crate::schema::apps::AppState;
@@ -225,6 +227,7 @@ impl Operation for ActivateApp {
         context.with_app_manager(|manager| {
             activate_app(
                 manager,
+                ComponentSource::from_config(context.config()),
                 policy.bundles(),
                 self.name,
                 self.generation,
@@ -256,7 +259,13 @@ impl Operation for DeactivateApp {
         events: &mut dyn EventSink<Self::Event>,
     ) -> CtrlResult<Self::Output> {
         context.with_app_manager(|manager| {
-            deactivate_app(manager, &self.name, self.skip_compatibility_check, events)
+            deactivate_app(
+                manager,
+                ComponentSource::from_config(context.config()),
+                &self.name,
+                self.skip_compatibility_check,
+                events,
+            )
         })
     }
 }
@@ -329,6 +338,7 @@ impl Operation for RollbackApp {
         context.with_app_manager(|manager| {
             rollback_app(
                 manager,
+                ComponentSource::from_config(context.config()),
                 policy.bundles(),
                 &self.name,
                 self.skip_compatibility_check,
@@ -358,7 +368,13 @@ impl Operation for RemoveApp {
         events: &mut dyn EventSink<Self::Event>,
     ) -> CtrlResult<Self::Output> {
         context.with_app_manager(|manager| {
-            remove_app(manager, &self.name, self.skip_compatibility_check, events)
+            remove_app(
+                manager,
+                ComponentSource::from_config(context.config()),
+                &self.name,
+                self.skip_compatibility_check,
+                events,
+            )
         })
     }
 }
@@ -573,6 +589,7 @@ fn created_at(generation: &crate::schema::apps::AppGeneration) -> Option<String>
 )]
 fn activate_app(
     manager: &AppManager,
+    source: ComponentSource,
     policy: &BundlePolicy,
     app: String,
     generation: Option<u64>,
@@ -599,7 +616,7 @@ fn activate_app(
     if skip_compatibility_check {
         warn!("skipping app compatibility check");
     } else {
-        check_app_generation_compatibility(manager, &app, generation, events)?;
+        check_app_generation_compatibility(manager, source, &app, generation, events)?;
     }
     let mut attempted = false;
     let activation = manager.activate_generation(
@@ -637,6 +654,7 @@ fn activate_app(
 
 fn deactivate_app(
     manager: &AppManager,
+    source: ComponentSource,
     app: &str,
     skip_compatibility_check: bool,
     events: &mut dyn EventSink<AppLifecycleEvent>,
@@ -648,7 +666,7 @@ fn deactivate_app(
     if skip_compatibility_check {
         warn!("skipping app compatibility check");
     } else {
-        check_app_removal_compatibility(manager, app, events)?;
+        check_app_removal_compatibility(manager, source, app, events)?;
     }
     manager
         .deactivate(&lock)
@@ -671,6 +689,7 @@ fn stop_app(manager: &AppManager, app: &str) -> CtrlResult<()> {
 
 fn rollback_app(
     manager: &AppManager,
+    source: ComponentSource,
     policy: &BundlePolicy,
     app: &str,
     skip_compatibility_check: bool,
@@ -687,7 +706,7 @@ fn rollback_app(
         let generation = manager
             .rollback_target_generation(app)
             .whatever("unable to determine rollback target generation")?;
-        check_app_generation_compatibility(manager, app, generation, events)?;
+        check_app_generation_compatibility(manager, source, app, generation, events)?;
     }
     manager
         .rollback(&lock, policy, version_override, || {
@@ -698,6 +717,7 @@ fn rollback_app(
 
 fn remove_app(
     manager: &AppManager,
+    source: ComponentSource,
     app: &str,
     skip_compatibility_check: bool,
     events: &mut dyn EventSink<AppLifecycleEvent>,
@@ -709,7 +729,7 @@ fn remove_app(
     if skip_compatibility_check {
         warn!("skipping app compatibility check");
     } else {
-        check_app_removal_compatibility(manager, app, events)?;
+        check_app_removal_compatibility(manager, source, app, events)?;
     }
     manager.remove_app(&lock).whatever("unable to remove app")?;
     // Garbage collection waits for unrelated installations, which must not hold up
@@ -753,11 +773,12 @@ fn collect_store_garbage(manager: &AppManager) {
 
 fn check_app_generation_compatibility(
     manager: &AppManager,
+    source: ComponentSource,
     app: &str,
     generation: u64,
     events: &mut dyn EventSink<AppLifecycleEvent>,
 ) -> CtrlResult<()> {
-    let installed = crate::components::InstalledComponents::load(manager)
+    let installed = InstalledComponents::load(manager, source)
         .whatever("unable to load installed components")?;
     let component_root = manager
         .generation_dir(app, generation)
@@ -771,6 +792,7 @@ fn check_app_generation_compatibility(
 
 fn check_app_removal_compatibility(
     manager: &AppManager,
+    source: ComponentSource,
     app: &str,
     events: &mut dyn EventSink<AppLifecycleEvent>,
 ) -> CtrlResult<()> {
@@ -781,7 +803,7 @@ fn check_app_removal_compatibility(
     {
         return Ok(());
     }
-    let installed = crate::components::InstalledComponents::load(manager)
+    let installed = InstalledComponents::load(manager, source)
         .whatever("unable to load installed components")?;
     require_compatible_components(installed.check_app_removal(app), events)
 }

@@ -2,6 +2,7 @@
 //! Apps.
 
 use std::fs;
+use std::path::Path;
 use std::path::PathBuf;
 
 use reportify::ResultExt;
@@ -313,6 +314,11 @@ impl AppManager {
     /// Path to the lock file of an app.
     fn lock_path(&self, app_name: &str) -> PathBuf {
         self.locks_dir.join(app_name)
+    }
+
+    /// Directory that contains the directories of the apps.
+    pub fn apps_dir(&self) -> &Path {
+        &self.apps_dir
     }
 
     /// Path to the directory of an app.

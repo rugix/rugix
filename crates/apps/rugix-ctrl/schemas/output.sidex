@@ -283,6 +283,8 @@ record ComponentsOutput {
     roots: [ComponentRootOutput],
     /// Components loaded from the scanned roots.
     components: [LoadedComponentOutput],
+    /// Files and directories that were skipped or used despite a problem.
+    diagnostics?: [ComponentDiagnosticOutput],
 }
 
 /// Output of the component consistency check command.
@@ -291,10 +293,32 @@ record ComponentsCheckOutput {
     roots: [ComponentRootOutput],
     /// Components loaded from the scanned roots.
     components: [LoadedComponentOutput],
-    /// Whether the loaded component set is internally consistent.
+    /// Whether the loaded component set is internally consistent and no component was
+    /// skipped because of an error.
     consistent: bool,
     /// Problems found while checking the component set.
     problems: [ComponentProblemOutput],
+    /// Files and directories that were skipped or used despite a problem.
+    diagnostics?: [ComponentDiagnosticOutput],
+}
+
+/// File or directory that was skipped or used despite a problem.
+record ComponentDiagnosticOutput {
+    /// Whether the problem makes the component set inconsistent.
+    severity: ComponentDiagnosticSeverityOutput,
+    /// Description of the problem.
+    message: string,
+    /// Path of the file or directory, if known.
+    path?: string,
+}
+
+/// Severity of a component diagnostic.
+#[json(tagged = externally)]
+variant ComponentDiagnosticSeverityOutput {
+    /// A component may be missing.
+    Error,
+    /// The components account for the problem.
+    Warning,
 }
 
 /// Root directory scanned for component metadata.

@@ -11,6 +11,8 @@ use super::NoEvent;
 use super::Operation;
 use super::local::ExecutionContext;
 use crate::apps::manager::AppManager;
+use crate::components::ComponentSource;
+use crate::components::InstalledComponents;
 use crate::error::CtrlResult;
 use crate::hooks::HooksLoader;
 use crate::schema::output::ComponentsCheckOutput;
@@ -61,7 +63,8 @@ impl Operation for CheckComponents {
         _input: Self::Input,
         _events: &mut dyn EventSink<Self::Event>,
     ) -> CtrlResult<Self::Output> {
-        context.with_app_manager(check_components)
+        let source = ComponentSource::from_config(context.config());
+        context.with_app_manager(|manager| check_components(manager, source))
     }
 }
 
@@ -109,8 +112,11 @@ fn query_system(system: &System) -> CtrlResult<SystemInfoOutput> {
     crate::system::info::state_from_system(system)
 }
 
-fn check_components(apps: &AppManager) -> CtrlResult<ComponentsCheckOutput> {
-    let components = crate::components::InstalledComponents::load(apps)?;
+fn check_components(
+    apps: &AppManager,
+    source: ComponentSource,
+) -> CtrlResult<ComponentsCheckOutput> {
+    let components = InstalledComponents::load(apps, source)?;
     Ok(components.check_output())
 }
 

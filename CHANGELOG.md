@@ -29,6 +29,20 @@
 - The NixOS module writes `services.rugix.ctrlSettings` to `/etc/rugix/ctrl.toml`, for
   example to set the `product`.
 
+### Component Compatibility
+
+- Rugix Ctrl can read the components of the system from the directories of the
+  [System Runtime Specification](https://github.com/rugix/system-runtime-spec), such
+  as `/usr/lib/system-runtime/components`. Set `source = "system-runtime"` under
+  `[compatibility]` in `/etc/rugix/ctrl.toml`. Rugix Ctrl then ignores the
+  `rugix/components` directories below `/usr/lib`, `/etc`, and `/run`, and does not
+  provide the component `rugix.host`. Components of apps and bundles work with both
+  sources.
+- `rugix-ctrl components list` and `rugix-ctrl components check` show files and
+  directories that were skipped or used despite a problem in `diagnostics`.
+- This is a breaking change: component, capability, and claim IDs must not contain
+  spaces or control characters. Rugix Ctrl refuses such declarations with an error.
+
 ### Block Indices
 
 - This is a breaking change: every payload needs a block encoding, so that devices

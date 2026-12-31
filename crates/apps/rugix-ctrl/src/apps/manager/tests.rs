@@ -14,6 +14,7 @@ use super::AppLock;
 use super::AppManager;
 use super::finalize_generation_with;
 use crate::apps::files::GenerationFiles;
+use crate::components::ComponentSource;
 use crate::schema::apps::AppGeneration;
 use crate::schema::apps::AppGenerationVersions;
 use crate::schema::apps::AppState;
@@ -165,14 +166,18 @@ fn recovery_reconciles_current_generation_links() {
     )
     .unwrap();
     let current = manager.app_dir("example").join("current");
-    manager.recover_app(&lock, &BundlePolicy::new()).unwrap();
+    manager
+        .recover_app(&lock, &BundlePolicy::new(), ComponentSource::default())
+        .unwrap();
     assert_eq!(
         std::fs::read_link(&current).unwrap(),
         std::path::Path::new("generations/1")
     );
     std::fs::remove_file(&current).unwrap();
     std::os::unix::fs::symlink("generations/999", &current).unwrap();
-    manager.recover_app(&lock, &BundlePolicy::new()).unwrap();
+    manager
+        .recover_app(&lock, &BundlePolicy::new(), ComponentSource::default())
+        .unwrap();
     assert_eq!(
         std::fs::read_link(&current).unwrap(),
         std::path::Path::new("generations/1")
@@ -182,10 +187,16 @@ fn recovery_reconciles_current_generation_links() {
         serde_json::to_vec(&AppState::Inactive).unwrap(),
     )
     .unwrap();
-    manager.recover_app(&lock, &BundlePolicy::new()).unwrap();
+    manager
+        .recover_app(&lock, &BundlePolicy::new(), ComponentSource::default())
+        .unwrap();
     assert!(std::fs::symlink_metadata(&current).is_err());
     std::fs::write(&current, "keep").unwrap();
-    assert!(manager.recover_app(&lock, &BundlePolicy::new()).is_err());
+    assert!(
+        manager
+            .recover_app(&lock, &BundlePolicy::new(), ComponentSource::default())
+            .is_err()
+    );
     assert_eq!(std::fs::read_to_string(&current).unwrap(), "keep");
 }
 
@@ -371,7 +382,9 @@ fn failed_activation_and_rollback_persist_error_state() {
     assert!(std::fs::symlink_metadata(&current).is_err());
     std::os::unix::fs::symlink("generations/1", &current).unwrap();
     let lock = manager.lock_app("example").unwrap();
-    manager.recover_app(&lock, &BundlePolicy::new()).unwrap();
+    manager
+        .recover_app(&lock, &BundlePolicy::new(), ComponentSource::default())
+        .unwrap();
     assert!(std::fs::symlink_metadata(&current).is_err());
 }
 
@@ -422,7 +435,9 @@ fn interrupted_switch_is_recovered_to_the_requested_deployment() {
     std::fs::remove_file(&current).unwrap();
     std::os::unix::fs::symlink("generations/2", &current).unwrap();
     let lock = manager.lock_app("example").unwrap();
-    manager.recover_app(&lock, &BundlePolicy::new()).unwrap();
+    manager
+        .recover_app(&lock, &BundlePolicy::new(), ComponentSource::default())
+        .unwrap();
     assert!(matches!(
         manager.read_state("example").unwrap(),
         AppState::Active(AppStateActive {
@@ -1157,7 +1172,9 @@ fn recovery_skips_generations_with_conflicting_components() {
     manager
         .write_state("example", &AppState::Error(AppStateError::new(1, "failed")))
         .unwrap();
-    manager.recover_app(&lock, &BundlePolicy::new()).unwrap();
+    manager
+        .recover_app(&lock, &BundlePolicy::new(), ComponentSource::default())
+        .unwrap();
     assert!(matches!(
         manager.read_state("example").unwrap(),
         AppState::Error(_)
@@ -1167,7 +1184,9 @@ fn recovery_skips_generations_with_conflicting_components() {
     let other = manager.lock_app("other").unwrap();
     manager.deactivate(&other).unwrap();
     drop(other);
-    manager.recover_app(&lock, &BundlePolicy::new()).unwrap();
+    manager
+        .recover_app(&lock, &BundlePolicy::new(), ComponentSource::default())
+        .unwrap();
     assert!(matches!(
         manager.read_state("example").unwrap(),
         AppState::Active(_)
@@ -1214,14 +1233,20 @@ fn recovery_stops_rejected_switch_targets_before_rolling_back() {
         AppState::Switching(AppStateSwitching::new().with_from(Some(1)).with_to(Some(2)));
     manager.write_state("example", &switching).unwrap();
     std::fs::write(manager.app_dir("example").join("fail"), "").unwrap();
-    assert!(manager.recover_app(&lock, &BundlePolicy::new()).is_err());
+    assert!(
+        manager
+            .recover_app(&lock, &BundlePolicy::new(), ComponentSource::default())
+            .is_err()
+    );
     assert!(matches!(
         manager.read_state("example").unwrap(),
         AppState::Switching(state) if state.to == Some(2)
     ));
 
     std::fs::remove_file(manager.app_dir("example").join("fail")).unwrap();
-    manager.recover_app(&lock, &BundlePolicy::new()).unwrap();
+    manager
+        .recover_app(&lock, &BundlePolicy::new(), ComponentSource::default())
+        .unwrap();
     assert!(matches!(
         manager.read_state("example").unwrap(),
         AppState::Active(state) if state.generation == 1
@@ -1396,7 +1421,9 @@ fn other_orchestrators_do_not_take_over_workloads() {
         "#!/bin/sh\n[ \"$1\" = activate ] && exit 1\n[ \"$1\" = deactivate ] && touch \"$RUGIX_APP_DIR/stopped\" && exit 1\nexit 0\n",
     )
     .unwrap();
-    manager.recover_app(&lock, &BundlePolicy::new()).unwrap();
+    manager
+        .recover_app(&lock, &BundlePolicy::new(), ComponentSource::default())
+        .unwrap();
     assert!(matches!(
         manager.read_state("example").unwrap(),
         AppState::Error(state) if state.from == Some(1) && state.to == 2
@@ -1474,7 +1501,9 @@ fn recovery_restores_the_previous_generation_instead_of_a_refused_one() {
                 &AppState::Switching(AppStateSwitching::new().with_from(Some(1)).with_to(Some(2))),
             )
             .unwrap();
-        manager.recover_app(&lock, &policy).unwrap();
+        manager
+            .recover_app(&lock, &policy, ComponentSource::default())
+            .unwrap();
         assert!(
             matches!(
                 manager.read_state("example").unwrap(),

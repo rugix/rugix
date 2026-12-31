@@ -45,6 +45,8 @@ use super::require_streamable;
 use crate::admission::AdmissionPolicy;
 use crate::apps::files::GenerationFiles;
 use crate::apps::manager::AppManager;
+use crate::components::ComponentSource;
+use crate::components::InstalledComponents;
 use crate::error::CtrlResult;
 use crate::operations::EventSink;
 use crate::payload_db;
@@ -74,7 +76,7 @@ pub(crate) fn install_payloads(
     let versions = admit_bundle(
         bundle_reader.bundle(),
         admission_policy,
-        || crate::components::InstalledComponents::load(app_manager),
+        || InstalledComponents::load(app_manager, ComponentSource::from_config(config)),
         options,
         BundleKind::App,
         events,
@@ -520,7 +522,7 @@ fn check_app_bundle_compatibility(
             "app bundle does not declare components, checking removal of touched app components"
         );
     }
-    let installed = crate::components::InstalledComponents::load(app_manager)
+    let installed = InstalledComponents::load(app_manager, ComponentSource::from_config(config))
         .whatever("unable to load installed components")?;
     let output = installed
         .check_app_update(app_name, bundle_components)

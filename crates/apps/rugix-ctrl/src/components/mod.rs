@@ -20,7 +20,10 @@ use reportify::whatever;
 use rugix_bundle::format::BundleComponents;
 use rugix_bundle_core::Scope;
 use sidex::types::JsonValue;
+use sidex::types::Seq;
 use system_runtime_spec::Records;
+use system_runtime_spec::types::common::Diagnostic;
+use system_runtime_spec::types::common::Severity;
 use system_runtime_spec::types::component::CapabilityDeclaration;
 use system_runtime_spec::types::component::CapabilitySelectorDeclaration;
 use system_runtime_spec::types::component::CompatibilityProblem;
@@ -28,10 +31,14 @@ use system_runtime_spec::types::component::ComponentDeclaration;
 
 use crate::apps::manager::AppManager;
 use crate::error::CtrlResult;
+use crate::schema::config::ComponentSourceConfig;
+use crate::schema::config::Config;
 use crate::schema::output::CapabilityOutput;
 use crate::schema::output::CapabilitySelectorOutput;
 use crate::schema::output::ClaimOutput;
 use crate::schema::output::ComponentConflictProblemOutput;
+use crate::schema::output::ComponentDiagnosticOutput;
+use crate::schema::output::ComponentDiagnosticSeverityOutput;
 use crate::schema::output::ComponentOutput;
 use crate::schema::output::ComponentProblemOutput;
 use crate::schema::output::ComponentRefOutput;
@@ -47,46 +54,115 @@ use crate::schema::output::UnsatisfiedRequirementProblemOutput;
 
 mod format;
 
-const SYSTEM_COMPONENTS_DIR: &str = "/usr/lib/rugix/components";
-const LOCAL_COMPONENTS_DIR: &str = "/etc/rugix/components";
-const RUNTIME_COMPONENTS_DIR: &str = "/run/rugix/components";
 const SYNTHETIC_COMPONENT_ROOT: &str = "rugix:synthetic";
+
+/// Source of the components of the system and the device.
+///
+/// The sources are exclusive. Combining them would show components twice if a system
+/// declares them for both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ComponentSource {
+    /// The deprecated directories of Rugix Ctrl and the synthetic component `rugix.host`.
+    #[default]
+    Rugix,
+    /// The directories of the System Runtime Specification.
+    SystemRuntime,
+}
+
+impl ComponentSource {
+    /// Source that the device configuration selects.
+    pub fn from_config(config: &Config) -> Self {
+        match config
+            .compatibility
+            .as_ref()
+            .and_then(|compatibility| compatibility.source.as_ref())
+        {
+            None | Some(ComponentSourceConfig::Rugix) => Self::Rugix,
+            Some(ComponentSourceConfig::SystemRuntime) => Self::SystemRuntime,
+        }
+    }
+
+    /// Standard component roots of the source on a system with the given root directory.
+    fn roots(self, root: &Path) -> Vec<ComponentLocation> {
+        let directory = match self {
+            Self::Rugix => "rugix/components",
+            Self::SystemRuntime => "system-runtime/components",
+        };
+        [
+            (ComponentSourceKindOutput::System, "usr/lib"),
+            (ComponentSourceKindOutput::Local, "etc"),
+            (ComponentSourceKindOutput::Runtime, "run"),
+        ]
+        .into_iter()
+        .map(|(kind, prefix)| ComponentLocation::new(kind, root.join(prefix).join(directory)))
+        .collect()
+    }
+}
 
 /// Installed components loaded from all active component roots.
 #[derive(Debug, Clone)]
 pub struct InstalledComponents {
     roots: Vec<ComponentLocation>,
-    /// Component declarations. Each has a path below the root that it was loaded from.
+    /// Locations of components outside `roots`, which directory configurations can add.
+    other_locations: Vec<ComponentLocation>,
+    /// Component declarations. Each has a path below one of the locations.
     records: Records,
 }
 
 impl InstalledComponents {
-    /// Load installed components from the standard Rugix component roots.
-    pub fn load(apps: &AppManager) -> CtrlResult<Self> {
+    /// Load installed components from the given source and from the active apps.
+    pub fn load(apps: &AppManager, source: ComponentSource) -> CtrlResult<Self> {
+        let root = Path::new("/");
+        let mut components = match source {
+            ComponentSource::Rugix => Self::load_rugix(root)?,
+            // Directory configurations can add the directories of apps for other readers.
+            ComponentSource::SystemRuntime => {
+                Self::discover(root).without_files_below(apps.apps_dir())
+            }
+        };
+        components.load_active_app_roots(apps)?;
+        Ok(components)
+    }
+
+    /// Load the components of the deprecated source below a root directory.
+    fn load_rugix(root: &Path) -> CtrlResult<Self> {
         let mut components = Self {
             roots: Vec::new(),
+            other_locations: Vec::new(),
             records: Records::new(),
         };
-        components.load_root(ComponentLocation::new(
-            ComponentSourceKindOutput::System,
-            SYSTEM_COMPONENTS_DIR,
-        ))?;
-        components.load_root(ComponentLocation::new(
-            ComponentSourceKindOutput::Local,
-            LOCAL_COMPONENTS_DIR,
-        ))?;
-        components.load_root(ComponentLocation::new(
-            ComponentSourceKindOutput::Runtime,
-            RUNTIME_COMPONENTS_DIR,
-        ))?;
-        components.load_active_app_roots(apps)?;
+        for root in ComponentSource::Rugix.roots(root) {
+            components.load_root(root)?;
+        }
         components.load_synthetic_components();
         Ok(components)
+    }
+
+    /// Discover the components of the System Runtime Specification below a root
+    /// directory.
+    ///
+    /// Files that cannot be used are skipped with a diagnostic, which makes the
+    /// components inconsistent. An update that replaces such a file can still be
+    /// installed.
+    fn discover(root: &Path) -> Self {
+        let location = |kind, path: &str| ComponentLocation::new(kind, root.join(path));
+        Self {
+            roots: ComponentSource::SystemRuntime.roots(root),
+            other_locations: vec![
+                location(ComponentSourceKindOutput::System, "usr"),
+                location(ComponentSourceKindOutput::Runtime, "run"),
+                location(ComponentSourceKindOutput::Local, ""),
+            ],
+            records: Records::discover(root),
+        }
     }
 
     /// Build inventory output for all loaded components.
     pub fn output(&self) -> ComponentsOutput {
         ComponentsOutput::new(self.root_outputs().into(), self.component_outputs().into())
+            .with_diagnostics(diagnostic_outputs(
+                &self.records.check_compatibility().diagnostics,
+            ))
     }
 
     /// Build inventory output for components with the given component ID.
@@ -119,6 +195,7 @@ impl InstalledComponents {
             report.consistent,
             problems,
         )
+        .with_diagnostics(diagnostic_outputs(&report.diagnostics))
     }
 
     /// Check the component inventory that would remain after a bundle is installed.
@@ -292,9 +369,21 @@ impl InstalledComponents {
                 .filter(|root| !remove(root))
                 .cloned()
                 .collect(),
+            other_locations: self.other_locations.clone(),
             records: self
                 .records
                 .with_replaced_files(|path| remove(&self.source(path)), &Records::new()),
+        }
+    }
+
+    fn without_files_below(&self, directory: &Path) -> Self {
+        let directory = fs::canonicalize(directory).unwrap_or_else(|_| directory.to_owned());
+        Self {
+            roots: self.roots.clone(),
+            other_locations: self.other_locations.clone(),
+            records: self
+                .records
+                .with_replaced_files(|path| path.starts_with(&directory), &Records::new()),
         }
     }
 
@@ -309,6 +398,7 @@ impl InstalledComponents {
             .collect::<HashSet<_>>();
         Self {
             roots: self.roots.clone(),
+            other_locations: self.other_locations.clone(),
             records: self
                 .records
                 .with_replaced_files(|path| replaced.contains(path), &Records::new()),
@@ -374,13 +464,14 @@ impl InstalledComponents {
             .expect("components are added with their path")
     }
 
-    /// Location of a file or directory below one of the roots.
+    /// Location of a file or directory below one of the known locations.
     fn source(&self, path: &Path) -> ComponentLocation {
         self.roots
             .iter()
+            .chain(&self.other_locations)
             .find(|root| path.starts_with(&root.path))
             .map(|root| root.file_location(path.to_owned()))
-            .expect("components are added with their root")
+            .expect("components are below a known location")
     }
 }
 
@@ -644,6 +735,22 @@ fn selector_output(selector: &CapabilitySelectorDeclaration) -> CapabilitySelect
     CapabilitySelectorOutput::new(selector.id.clone())
         .with_version(version.map(Into::into))
         .with_value(selector.value.clone().map(Into::into))
+}
+
+/// Convert diagnostics to their public representation, if there are any.
+fn diagnostic_outputs(diagnostics: &[Diagnostic]) -> Option<Seq<ComponentDiagnosticOutput>> {
+    let outputs = diagnostics
+        .iter()
+        .map(|diagnostic| {
+            let severity = match diagnostic.severity {
+                Severity::Error => ComponentDiagnosticSeverityOutput::Error,
+                Severity::Warning => ComponentDiagnosticSeverityOutput::Warning,
+            };
+            ComponentDiagnosticOutput::new(severity, diagnostic.message.clone())
+                .with_path(diagnostic.path.clone().map(Into::into))
+        })
+        .collect::<Vec<_>>();
+    (!outputs.is_empty()).then(|| outputs.into())
 }
 
 fn to_json(component: &ComponentDeclaration) -> JsonValue {
@@ -1381,11 +1488,178 @@ version = "2.0.0"
         );
     }
 
+    /// The device configuration selects the source, and existing configurations keep
+    /// the deprecated one.
+    #[test]
+    fn configuration_selects_the_component_source() {
+        for (config, source) in [
+            ("", ComponentSource::Rugix),
+            (
+                "[compatibility]\nrequire-bundle-components = true",
+                ComponentSource::Rugix,
+            ),
+            (
+                "[compatibility]\nsource = \"rugix\"",
+                ComponentSource::Rugix,
+            ),
+            (
+                "[compatibility]\nsource = \"system-runtime\"",
+                ComponentSource::SystemRuntime,
+            ),
+        ] {
+            let config = toml::from_str::<Config>(config).unwrap();
+            assert_eq!(ComponentSource::from_config(&config), source);
+        }
+    }
+
+    /// Each source reads only its own directories. Only the deprecated source provides
+    /// `rugix.host`.
+    #[test]
+    fn component_sources_are_exclusive() {
+        let root = system_root([
+            ("usr/lib/rugix/components/old.toml", "id = \"old\""),
+            (
+                "usr/lib/system-runtime/components/new.json",
+                r#"{"id": "new"}"#,
+            ),
+        ]);
+
+        let ids = |components: InstalledComponents| {
+            components
+                .component_outputs()
+                .into_iter()
+                .map(|component| component.component.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ids(InstalledComponents::load_rugix(root.path()).unwrap()),
+            ["old", "rugix.host"]
+        );
+        assert_eq!(ids(InstalledComponents::discover(root.path())), ["new"]);
+    }
+
+    /// System updates replace the components of the image. Components of the device and
+    /// at runtime remain, and overrides from the device apply to the updated image.
+    #[test]
+    fn system_updates_replace_discovered_image_components() {
+        let root = system_root([
+            (
+                "usr/lib/system-runtime/components/api.json",
+                r#"{"id": "api", "owner": "acme", "provides": [{"id": "api.v1"}]}"#,
+            ),
+            (
+                "usr/lib/system-runtime/directories/vendor.json",
+                r#"{"components": ["/usr/share/vendor/components"]}"#,
+            ),
+            (
+                "usr/share/vendor/components/vendor.json",
+                r#"{"id": "vendor", "owner": "vendor"}"#,
+            ),
+            (
+                "etc/system-runtime/components/site.json",
+                r#"{"id": "site", "owner": "site", "requires": [{"id": "api.v1"}]}"#,
+            ),
+            (
+                "run/system-runtime/components/docker.json",
+                r#"{"id": "docker", "owner": "docker"}"#,
+            ),
+        ]);
+        let installed = InstalledComponents::discover(root.path());
+        let check = |api: &str| {
+            let api = ComponentDeclaration::new("api")
+                .with_owner(Some("acme".into()))
+                .with_provides(Some(vec![CapabilityDeclaration::new(api)]));
+            installed.check_update(&Scope::System, Some(vec![("api.json".into(), api)]))
+        };
+
+        assert!(installed.check_output().consistent);
+        let update = check("api.v1");
+        assert!(update.consistent);
+        let mut ids = update
+            .components
+            .iter()
+            .map(|component| component.component.id.as_str())
+            .collect::<Vec<_>>();
+        ids.sort();
+        assert_eq!(ids, ["api", "docker", "site"]);
+        assert!(!check("api.v2").consistent);
+    }
+
+    /// A file that cannot be used makes the components inconsistent until an update
+    /// replaces it.
+    #[test]
+    fn unusable_discovered_files_make_components_inconsistent() {
+        let root = system_root([("usr/lib/system-runtime/components/broken.json", "{")]);
+        let installed = InstalledComponents::discover(root.path());
+
+        let check = installed.check_output();
+        assert!(!check.consistent);
+        let diagnostics = check.diagnostics.unwrap();
+        assert_eq!(diagnostics.len(), 1);
+        assert!(matches!(
+            diagnostics[0].severity,
+            ComponentDiagnosticSeverityOutput::Error
+        ));
+        assert!(
+            diagnostics[0]
+                .path
+                .as_ref()
+                .is_some_and(|path| path.ends_with("broken.json"))
+        );
+
+        let update = installed.check_update(&Scope::System, None);
+        assert!(update.consistent);
+        assert!(update.diagnostics.is_none());
+    }
+
+    /// Components of an app count once if a directory configuration adds them too.
+    #[test]
+    fn discovered_app_components_are_not_loaded_twice() {
+        let root = system_root([
+            (
+                "usr/lib/system-runtime/directories/rugix-apps.json",
+                r#"{"components": ["/var/lib/rugix/apps/*/generations/1/.rugix/components"]}"#,
+            ),
+            (
+                "var/lib/rugix/apps/web/generations/1/.rugix/components/app.json",
+                r#"{"id": "app.web"}"#,
+            ),
+        ]);
+        let apps_dir = root.path().join("var/lib/rugix/apps");
+        let discovered = InstalledComponents::discover(root.path());
+        assert_eq!(discovered.component_outputs().len(), 1);
+
+        let mut installed = discovered.without_files_below(&apps_dir);
+        installed
+            .load_root(ComponentLocation::app(
+                "web".into(),
+                1,
+                apps_dir.join("web/generations/1/.rugix/components"),
+            ))
+            .unwrap();
+
+        let components = installed.component_outputs();
+        assert_eq!(components.len(), 1);
+        assert_eq!(components[0].source.app.as_deref(), Some("web"));
+    }
+
+    /// Create a root directory with the given files.
+    fn system_root<const N: usize>(files: [(&str, &str); N]) -> tempfile::TempDir {
+        let root = tempfile::tempdir().unwrap();
+        for (path, content) in files {
+            let path = root.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, content).unwrap();
+        }
+        root
+    }
+
     fn installed<const N: usize>(
         components: [(ComponentLocation, ComponentDeclaration); N],
     ) -> InstalledComponents {
         let mut installed = InstalledComponents {
             roots: Vec::new(),
+            other_locations: Vec::new(),
             records: Records::new(),
         };
         for (source, component) in components {

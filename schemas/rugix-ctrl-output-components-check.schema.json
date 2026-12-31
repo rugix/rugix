@@ -24,6 +24,12 @@
       "items": {
         "$ref": "#/$defs/rugix_ctrl.output.ComponentProblemOutput"
       }
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/rugix_ctrl.output.ComponentDiagnosticOutput"
+      }
     }
   },
   "required": [
@@ -84,6 +90,33 @@
         "id"
       ],
       "unevaluatedProperties": false
+    },
+    "rugix_ctrl.output.ComponentDiagnosticOutput": {
+      "type": "object",
+      "description": "File or directory that was skipped or used despite a problem.",
+      "properties": {
+        "severity": {
+          "$ref": "#/$defs/rugix_ctrl.output.ComponentDiagnosticSeverityOutput"
+        },
+        "message": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "severity",
+        "message"
+      ],
+      "unevaluatedProperties": false
+    },
+    "rugix_ctrl.output.ComponentDiagnosticSeverityOutput": {
+      "enum": [
+        "Error",
+        "Warning"
+      ],
+      "description": "Severity of a component diagnostic."
     },
     "rugix_ctrl.output.ComponentOutput": {
       "type": "object",
