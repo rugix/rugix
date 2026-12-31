@@ -1,8 +1,5 @@
 //! Activation, start and stop, rollback, and recovery of app deployments.
 
-use crate::components::versions::BundlePolicy;
-use crate::components::versions::VersionOverride;
-use crate::components::versions::check_versions;
 use reportify::ResultExt;
 use rugix_bundle_core::Scope;
 use tracing::error;
@@ -25,6 +22,9 @@ use crate::schema::apps::AppStateError;
 use crate::schema::apps::AppStateStarting;
 use crate::schema::apps::AppStateStopping;
 use crate::schema::apps::AppStateSwitching;
+use crate::versions::BundlePolicy;
+use crate::versions::VersionOverride;
+use crate::versions::check_versions;
 
 impl AppManager {
     /// Check for and recover any interrupted transition for a single app.

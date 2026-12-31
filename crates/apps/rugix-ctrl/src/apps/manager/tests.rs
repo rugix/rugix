@@ -4,7 +4,6 @@
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 
-use crate::components::versions::BundlePolicy;
 use rugix_fs::path::ValidatedRelativePath;
 use rugix_store::DEFAULT_CHUNKER;
 use rugix_store::DEFAULT_HASH_ALGORITHM;
@@ -22,6 +21,7 @@ use crate::schema::apps::AppStateActive;
 use crate::schema::apps::AppStateError;
 use crate::schema::apps::AppStateSwitching;
 use crate::schema::apps::AppsConfig;
+use crate::versions::BundlePolicy;
 
 fn setup_generation(manager: &AppManager, app: &str, generation: u64, script: &str) {
     let dir = manager.generation_dir(app, generation).unwrap();
@@ -1424,8 +1424,8 @@ fn setup_versioned_generation(
     .unwrap();
 }
 
-fn version(version: &str) -> rugix_component_set::Version {
-    rugix_component_set::Version::parse(version).unwrap()
+fn version(version: &str) -> anyver::Version {
+    anyver::Version::parse(version).unwrap()
 }
 
 /// Verifies that the versions of a generation survive Rugix Ctrl releases without

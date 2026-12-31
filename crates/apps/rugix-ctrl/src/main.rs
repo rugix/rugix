@@ -3,6 +3,7 @@
 //! The binary runs early-boot initialization when invoked as the init process
 //! and otherwise dispatches the Rugix Ctrl command-line interface.
 
+mod admission;
 mod apps;
 mod bundle;
 mod cli;
@@ -21,6 +22,7 @@ mod schema;
 mod state;
 mod system;
 mod trust;
+mod versions;
 
 fn main() {
     http_source::setup_tls();

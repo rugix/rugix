@@ -1714,6 +1714,7 @@ dependencies = [
 name = "rugix-ctrl"
 version = "0.1.0"
 dependencies = [
+ "anyver",
  "byte-calc",
  "clap",
  "clap_complete",

@@ -2,15 +2,15 @@
 
 use std::fs;
 
-use crate::components::versions::BundlePolicy;
+use anyver::Version;
 use reportify::ResultExt;
 use reportify::bail;
 use rugix_bundle_core::signatures::validate_signatures_config;
-use rugix_component_set::Version;
 use sidex::decode::PathSegment;
 
 use crate::error::CtrlResult;
 use crate::schema::config::Config;
+use crate::versions::BundlePolicy;
 
 /// Path of the configuration file.
 const CTRL_CONFIG_PATH: &str = "/etc/rugix/ctrl.toml";

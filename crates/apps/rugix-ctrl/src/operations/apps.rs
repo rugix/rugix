@@ -1,8 +1,5 @@
 //! Operations concerning installed applications.
 
-use crate::components::versions::BundlePolicy;
-use crate::components::versions::VersionOverride;
-use crate::components::versions::check_versions;
 use indexmap::IndexMap;
 use reportify::ResultExt;
 use reportify::bail;
@@ -36,6 +33,9 @@ use crate::schema::output::AppListEntryOutput;
 use crate::schema::output::AppLogRecord;
 use crate::schema::output::ComponentsCheckOutput;
 use crate::schema::output::GenerationInfoOutput;
+use crate::versions::BundlePolicy;
+use crate::versions::VersionOverride;
+use crate::versions::check_versions;
 
 /// List installed applications.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]

@@ -5,11 +5,11 @@
 //! This is the only place that creates bundle verification overrides, so it is part of
 //! Rugix's audited critical path.
 
-use crate::components::admission::AdmissionOverride;
-use crate::components::versions::VersionOverride;
 use rugix_bundle_core::Overrides;
 
 use super::BundleInstallOptions;
+use crate::admission::AdmissionOverride;
+use crate::versions::VersionOverride;
 
 /// Overrides that the verification options of an authorized installation request.
 #[expect(

@@ -4,7 +4,6 @@ use std::fs;
 use std::io;
 use std::io::Write;
 
-use crate::components::admission::AdmissionPolicy;
 use reportify::ResultExt;
 use reportify::bail;
 use reportify::whatever;
@@ -33,6 +32,7 @@ pub(crate) use self::overrides::version_override;
 use super::EventSink;
 use super::Operation;
 use super::local::ExecutionContext;
+use crate::admission::AdmissionPolicy;
 use crate::apps::manager::AppManager;
 use crate::bundle::source::BundleInput;
 use crate::bundle::source::BundleSourceResult;
@@ -40,7 +40,6 @@ use crate::bundle::source::InstallSource;
 use crate::bundle::source::with_bundle_source;
 use crate::components::InstalledComponents;
 use crate::components::bundle_component_declarations;
-use crate::components::versions::check_versions;
 use crate::error::CtrlResult;
 use crate::schema::apps::AppConfiguration;
 use crate::schema::apps::AppOrigin;
@@ -50,6 +49,7 @@ use crate::system::System;
 use crate::system::boot_groups::BootGroup;
 use crate::system::deferred_reboot::set_deferred_reboot_target;
 use crate::system::process::lock_update;
+use crate::versions::check_versions;
 
 /// Install a system or application bundle.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -521,6 +521,14 @@ fn admit_bundle(
         .scope()
         .whatever("unable to check component compatibility")?;
     let header = bundle.header();
+    let versions = BundleVersions::parse(header.version.as_deref(), &header.products)
+        .whatever::<crate::error::CtrlError>("invalid version or products in the bundle header")
+        .whatever("unable to check bundle admission")?;
+    let version_skip = version_override(options.allow_downgrade);
+    let version_skipped =
+        check_versions(policy.bundles(), &scope, &versions, version_skip.as_ref())
+            .map_err(|rejection| whatever!("{rejection}"))?;
+
     let skip = admission_override(options);
     let declares_components = header.components.is_some();
     let needs_installed = skip.is_none()
@@ -530,9 +538,6 @@ fn admit_bundle(
         .then(load_installed)
         .transpose()
         .whatever("unable to load installed components")?;
-    let versions = BundleVersions::parse(header.version.as_deref(), &header.products)
-        .whatever::<crate::error::CtrlError>("invalid version or products in the bundle header")
-        .whatever("unable to check bundle admission")?;
     let declared = header
         .components
         .as_ref()
@@ -540,10 +545,6 @@ fn admit_bundle(
         .transpose()
         .whatever::<crate::error::CtrlError>("invalid bundle component metadata")
         .whatever("unable to check bundle admission")?;
-    let version_skip = version_override(options.allow_downgrade);
-    let version_skipped =
-        check_versions(policy.bundles(), &scope, &versions, version_skip.as_ref())
-            .map_err(|rejection| whatever!("{rejection}"))?;
     let skip_reason = if skip.is_some() {
         Some("explicit --skip-compatibility-check option")
     } else if !declares_components && policy.requires_bundle_components() {
