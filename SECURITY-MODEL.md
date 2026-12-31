@@ -321,7 +321,7 @@ again when a generation is explicitly activated or rolled back to.
   system updates below the minimum or for another product without changing
   the device. `tests/test_security_rollback_apps.py` refuses such app bundles
   and the activation of such generations.
-- Unit tests: `crates/apps/rugix-ctrl/src/components/versions.rs`.
+- Unit tests: `crates/apps/rugix-ctrl/src/versions.rs`.
 
 **Limits.** A vulnerable version stays installable until the integrator raises
 the minimum. The minimums are part of the system image, so installing a newer
@@ -329,6 +329,11 @@ version does not raise them. An app that is already running keeps running after
 its minimum is raised. The bootloader's fallback to the previous slot after a
 failed trial boot does not check the minimums. Without a configured product and
 minimum versions, Rugix Ctrl installs any authentic bundle.
+
+The component compatibility check does not contribute to this guarantee. It
+catches mistakes, such as an update for the wrong hardware, based on what
+components declare about themselves. Do not use version requirements between
+components to prevent downgrades.
 
 #### Local Users
 
@@ -579,6 +584,8 @@ privately anyway.
   meant for another kind of bundle ([T11](#t11)).
 - Installing an older or foreign authentic bundle that no configured product
   or minimum version forbids ([T4](#t4)).
+- Installing an authentic bundle whose components declare incorrect or
+  incomplete compatibility information.
 - Accepting a compromised certificate before it expires unless a configured
   CRL revokes it, or a certificate without extended key usage that chains to a
   trusted root ([T9](#t9), [T11](#t11)).

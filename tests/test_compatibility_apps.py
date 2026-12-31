@@ -1,4 +1,4 @@
-"""Admission of apps: Rugix Ctrl installs and activates an app generation only if
+"""Compatibility of apps: Rugix Ctrl installs and activates an app generation only if
 the installed components stay consistent with it, unless root explicitly skips
 the check.
 """
@@ -14,7 +14,7 @@ from rugix_testkit import Bundler, VMHandle
 
 from support import apps, exists, refused, wait_for_app_state
 
-APP_NAME = "admission-app"
+APP_NAME = "compatibility-app"
 ORCHESTRATOR = """\
 #!/bin/bash
 set -euo pipefail
@@ -60,7 +60,7 @@ def _pack(
 
 @pytest.fixture(scope="module")
 def app_dir(rugix_project: Path) -> Path:
-    directory = rugix_project / "build" / "admission-apps"
+    directory = rugix_project / "build" / "compatibility-apps"
     directory.mkdir(parents=True, exist_ok=True)
     return directory
 
