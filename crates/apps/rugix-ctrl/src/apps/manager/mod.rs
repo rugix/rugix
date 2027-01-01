@@ -21,6 +21,7 @@ use crate::schema::apps::AppDirectoryFormat;
 use crate::schema::apps::AppGeneration;
 use crate::schema::apps::AppState;
 use crate::schema::apps::AppsConfig;
+use crate::schema::apps::ContainerRuntime;
 use crate::schema::output::AppLogRecord;
 
 mod gc;
@@ -174,6 +175,8 @@ pub struct AppManager {
     store: Store,
     /// Resolved service manager name.
     service_manager: String,
+    /// Device-wide runtime for Compose apps.
+    container_runtime: ContainerRuntime,
 }
 
 impl AppManager {
@@ -185,6 +188,9 @@ impl AppManager {
             locks_dir: PathBuf::from(APP_LOCKS_DIR),
             store,
             service_manager,
+            container_runtime: apps_config
+                .container_runtime
+                .unwrap_or(ContainerRuntime::Docker),
         }
     }
 
@@ -394,6 +400,7 @@ impl AppManager {
             configuration: configuration.value.as_ref(),
             recovery: false,
             service_manager: &self.service_manager,
+            container_runtime: &self.container_runtime,
             manifest: &manifest,
         };
         orchestrator
@@ -427,6 +434,7 @@ impl AppManager {
             configuration: configuration.value.as_ref(),
             recovery: false,
             service_manager: &self.service_manager,
+            container_runtime: &self.container_runtime,
             manifest: &manifest,
         };
         let sources = orchestrator

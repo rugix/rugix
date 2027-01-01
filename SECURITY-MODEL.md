@@ -75,13 +75,19 @@ Rugix **trusts**:
 - **The configuration.** `/etc/rugix/ctrl.toml`, `/etc/rugix/daemon.toml`, the
   hooks, and the system configuration come from the integrator. The product
   must protect them like the rest of its system, typically by shipping them in
-  the system image.
+  the system image. This includes `/etc/rugix/apps.toml`, which selects the
+  container runtime for Compose apps; neither bundles nor daemon clients make
+  that selection.
 - **The integrator's keys.** Whoever holds a signing key that satisfies a
   device's signature policy decides what the device runs. The integrator
   keeps these keys secret.
 - **The code that Rugix runs.** Hooks and the update handlers that bundles name
   run as root, and app workloads run with the privileges that their
   orchestrator configuration grants. Rugix does not isolate this code.
+- **The container runtime.** In Podman mode the Docker CLI and Compose plugin
+  connect to the rootful Podman API at `/run/podman/podman.sock`. The integrator
+  must protect that socket and its parent directory from untrusted processes;
+  access to the API grants control over the rootful runtime.
 - **The device clock,** which Rugix uses to check whether certificates are
   valid. The product keeps it approximately correct.
 

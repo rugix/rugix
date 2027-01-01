@@ -48,6 +48,26 @@ Works with Yocto, Buildroot, and other Linux build systems.
 
 [For details, check out Rugix Ctrl's documentation.](https://rugix.org/docs/ctrl)
 
+### Runtime for Docker Compose apps
+
+Rugix Ctrl uses Docker by default. To run the same `docker-compose` app
+bundles on Podman instead, set the device's `/etc/rugix/apps.toml`:
+
+```toml
+container-runtime = "podman"
+```
+
+Install the Docker CLI and its Compose plugin (not a `podman-docker` shim),
+and enable the rootful Podman API socket at `/run/podman/podman.sock` (on
+systemd, `systemctl enable --now podman.socket`). Rugix Ctrl uses that socket
+for both Compose and image operations. Use versions of the CLI, Compose
+plugin, and Podman that support the same Docker API, and validate app health
+checks, status, logs, and rollback on your target. Rugix Ctrl does not fall
+back to Docker if the Podman socket is unavailable.
+
+Choose the runtime before deploying apps. Changing it does not migrate
+existing containers, images, or runtime-managed volumes.
+
 ## Shell Completion
 
 For example, to enable completion in the current Bash session, run

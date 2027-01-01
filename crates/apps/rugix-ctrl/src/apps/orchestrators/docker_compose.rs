@@ -30,6 +30,7 @@ use crate::apps::logs;
 use crate::apps::logs::LogQuery;
 use crate::apps::logs::LogSource;
 use crate::apps::logs::LogSourceFormat;
+use crate::schema::apps::ContainerRuntime;
 
 /// Name of the env file written into the generation directory.
 const ENV_FILE: &str = "rugix-app.env";
@@ -49,6 +50,20 @@ const ACTIVATION_LOGS_PATH: &str = ".rugix/activation-logs.jsonl";
 
 /// Number of most recent log records to save when Compose activation fails.
 const ACTIVATION_LOG_RECORDS: NonZeroUsize = NonZeroUsize::new(500).unwrap();
+
+/// Build a Docker CLI command for the device's configured runtime.
+fn docker_cmd(runtime: &ContainerRuntime) -> Command {
+    let mut cmd = Command::new("docker");
+    match runtime {
+        ContainerRuntime::Docker => {}
+        ContainerRuntime::Podman => {
+            // An explicit host takes precedence over environment and stored contexts,
+            // including for the Compose plugin.
+            cmd.args(["--host", "unix:///run/podman/podman.sock"]);
+        }
+    }
+    cmd
+}
 
 /// Docker Compose orchestrator.
 pub struct DockerCompose;
@@ -78,7 +93,7 @@ impl DockerCompose {
 
     /// Build a `docker compose` command with the right project name, file, and env file.
     fn compose_cmd(ctx: &AppContext) -> AppsResult<Command> {
-        let mut cmd = Command::new("docker");
+        let mut cmd = docker_cmd(ctx.container_runtime);
         cmd.arg("compose");
         cmd.arg("--project-name").arg(ctx.app_name);
         cmd.arg("-f")
@@ -155,7 +170,7 @@ impl DockerCompose {
                 if path.extension().and_then(|e| e.to_str()) == Some("tar") {
                     info!(image = ?path, "loading docker image");
                     let image = fs::File::open(&path).whatever("unable to open docker image")?;
-                    load_image(image, &path.to_string_lossy())?;
+                    load_image(ctx.container_runtime, image, &path.to_string_lossy())?;
                 }
             }
         }
@@ -170,7 +185,7 @@ impl DockerCompose {
             info!(image = %file.path, "loading docker image from store");
             let path = ValidatedRelativePath::new(file.path.clone())
                 .whatever("invalid docker image path")?;
-            load_image(ctx.files.open(&path)?, &file.path)?;
+            load_image(ctx.container_runtime, ctx.files.open(&path)?, &file.path)?;
         }
         Ok(())
     }
@@ -327,7 +342,7 @@ impl DockerCompose {
         }
         info!(app = ctx.app_name, ?tags, "removing docker images");
         // Keep Docker's listing of removed layers out of Rugix Ctrl's stdout.
-        let status = Command::new("docker")
+        let status = docker_cmd(ctx.container_runtime)
             .args(["image", "rm"])
             .args(&tags)
             .stdout(Stdio::null())
@@ -496,10 +511,10 @@ impl Orchestrator for DockerCompose {
 /// Describe the logs of the containers of an app's Compose project.
 fn container_log_sources(ctx: &AppContext, query: &LogQuery) -> AppsResult<Vec<LogSource>> {
     let generations_dir = ctx.app_dir.join("generations");
-    let sources = project_containers(ctx.app_name)?
+    let sources = project_containers(ctx)?
         .into_iter()
         .map(|container| {
-            let mut command = Command::new("docker");
+            let mut command = docker_cmd(ctx.container_runtime);
             command
                 .args(["logs", "--timestamps"])
                 .arg(format!("--tail={}", query.lines));
@@ -568,8 +583,9 @@ struct ProjectContainer {
 /// List the containers of an app's Compose project, including stopped ones.
 ///
 /// The containers are ordered by service.
-fn project_containers(app_name: &str) -> AppsResult<Vec<ProjectContainer>> {
-    let output = Command::new("docker")
+fn project_containers(ctx: &AppContext) -> AppsResult<Vec<ProjectContainer>> {
+    let app_name = ctx.app_name;
+    let output = docker_cmd(ctx.container_runtime)
         .args(["ps", "--all", "--no-trunc", "--filter"])
         .arg(format!("label=com.docker.compose.project={app_name}"))
         .args([
@@ -607,8 +623,8 @@ fn project_containers(app_name: &str) -> AppsResult<Vec<ProjectContainer>> {
 }
 
 /// Stream an image archive into `docker image load`.
-fn load_image(mut image: impl Read, name: &str) -> AppsResult<()> {
-    let mut child = Command::new("docker")
+fn load_image(runtime: &ContainerRuntime, mut image: impl Read, name: &str) -> AppsResult<()> {
+    let mut child = docker_cmd(runtime)
         .arg("image")
         .arg("load")
         .stdin(Stdio::piped())
@@ -792,8 +808,28 @@ mod tests {
     use super::AppContext;
     use super::AppStatus;
     use super::DockerCompose;
+    use super::docker_cmd;
     use super::parse_status;
     use crate::apps::files::GenerationFiles;
+    use crate::schema::apps::ContainerRuntime;
+
+    #[test]
+    fn podman_runtime_pins_the_docker_cli_to_the_podman_socket() {
+        let docker = docker_cmd(&ContainerRuntime::Docker);
+        assert_eq!(docker.get_program(), "docker");
+        assert_eq!(docker.get_args().len(), 0);
+
+        let mut podman = docker_cmd(&ContainerRuntime::Podman);
+        podman.args(["compose", "ps"]);
+        assert_eq!(podman.get_program(), "docker");
+        assert_eq!(
+            podman
+                .get_args()
+                .map(|arg| arg.to_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["--host", "unix:///run/podman/podman.sock", "compose", "ps"]
+        );
+    }
 
     /// Verifies that exited containers count as failed unless they completed or all
     /// containers stopped, and that output that cannot be read is unknown.
@@ -876,6 +912,7 @@ mod tests {
             configuration: Some(&configuration),
             recovery: false,
             service_manager: "systemd",
+            container_runtime: &ContainerRuntime::Docker,
             manifest: &manifest,
         };
         let mut command = Command::new("docker");
