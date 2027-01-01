@@ -51,3 +51,28 @@ fn detect_service_manager() -> String {
 pub fn apps_dir() -> PathBuf {
     crate::state::state_dir().join("apps")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::AppsConfig;
+    use crate::schema::apps::ContainerRuntime;
+
+    #[test]
+    fn apps_config_accepts_only_known_container_runtimes() {
+        assert!(AppsConfig::default().container_runtime.is_none());
+        let parse = |runtime: &str| toml::from_str::<AppsConfig>(runtime);
+        assert!(matches!(
+            parse("container-runtime = 'docker'")
+                .unwrap()
+                .container_runtime,
+            Some(ContainerRuntime::Docker)
+        ));
+        assert!(matches!(
+            parse("container-runtime = 'podman'")
+                .unwrap()
+                .container_runtime,
+            Some(ContainerRuntime::Podman)
+        ));
+        assert!(parse("container-runtime = 'unknown'").is_err());
+    }
+}

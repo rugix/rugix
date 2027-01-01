@@ -5,6 +5,17 @@ record AppsConfig {
     ///
     /// Defaults to `"none"`.
     service_manager?: string,
+    /// Container runtime for Docker Compose apps. Defaults to Docker.
+    container_runtime?: ContainerRuntime,
+}
+
+/// Device-wide runtime for Docker Compose apps.
+#[json(tagged = externally, rename_all = "lowercase")]
+variant ContainerRuntime {
+    /// Use Docker with its existing CLI configuration.
+    Docker,
+    /// Use the rootful Podman Docker-compatible socket via the Docker CLI.
+    Podman,
 }
 
 /// Format of an app directory, persisted in `.rugix/format.json`.

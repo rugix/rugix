@@ -11,6 +11,7 @@ use super::logs::LogSource;
 use crate::schema::apps::AppConfiguration;
 pub use crate::schema::apps::AppStatus;
 pub use crate::schema::apps::AppStatusMessage;
+use crate::schema::apps::ContainerRuntime;
 
 mod binary;
 mod docker_compose;
@@ -38,6 +39,8 @@ pub struct AppContext<'cx> {
     pub recovery: bool,
     /// The system's configured service manager (e.g., `"systemd"`, `"none"`).
     pub service_manager: &'cx str,
+    /// Device-wide runtime for Compose apps.
+    pub container_runtime: &'cx ContainerRuntime,
     /// The parsed app manifest (`app.toml`).
     pub manifest: &'cx AppManifest,
 }

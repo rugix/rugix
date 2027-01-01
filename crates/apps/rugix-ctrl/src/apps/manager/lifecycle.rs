@@ -568,6 +568,7 @@ impl AppManager {
             configuration: configuration.value.as_ref(),
             recovery,
             service_manager: &self.service_manager,
+            container_runtime: &self.container_runtime,
             manifest: &manifest,
         };
 
@@ -616,6 +617,7 @@ impl AppManager {
             configuration: configuration.value.as_ref(),
             recovery,
             service_manager: &self.service_manager,
+            container_runtime: &self.container_runtime,
             manifest: &manifest,
         };
 
@@ -718,6 +720,7 @@ impl AppManager {
             configuration: configuration.value.as_ref(),
             recovery,
             service_manager: &self.service_manager,
+            container_runtime: &self.container_runtime,
             manifest: &manifest,
         };
         orchestrator
@@ -750,6 +753,7 @@ impl AppManager {
             configuration: configuration.value.as_ref(),
             recovery,
             service_manager: &self.service_manager,
+            container_runtime: &self.container_runtime,
             manifest: &manifest,
         };
         orchestrator.stop(&ctx).whatever("orchestrator stop failed")
